@@ -1392,6 +1392,8 @@ struct ItemMetadataPage {
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
     .backgroundColor(this.colors().scrim)
+    // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
+    .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
     .onClick(() => {
       this.confirmKind = '';
       this.pendingCandidate = null;

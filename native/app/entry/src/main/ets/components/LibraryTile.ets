@@ -45,6 +45,12 @@ export struct LibraryTile {
         .textAlign(TextAlign.Start)
     }
     .width(ThemeConstants.LIBRARY_TILE_WIDTH)
+    // 按下变暗：与 MediaCard 保持同一套按压反馈
+    .stateStyles({
+      pressed: {
+        .opacity(0.82)
+      }
+    })
     .onClick(() => {
       this.onTap();
     })

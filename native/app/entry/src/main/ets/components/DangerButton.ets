@@ -31,7 +31,7 @@ export struct DangerButton {
       .backgroundColor(this.colors().errorLight)
       .border({
         width: 1,
-        color: '#33E84026',
+        color: ThemeConstants.withAlpha(this.colors().error, 0.2),
         radius: ThemeConstants.BUTTON_RADIUS
       })
       .stateStyles({

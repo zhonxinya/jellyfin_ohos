@@ -85,7 +85,7 @@ export struct MediaCard {
             .width('100%')
             .height(3)
             .borderRadius(2)
-            .backgroundColor('#33FFFFFF')
+            .backgroundColor(this.colors().overlayControl)
             .margin({ left: 4, right: 4, bottom: 4 })
           }
         }
@@ -98,7 +98,7 @@ export struct MediaCard {
             .fontWeight(FontWeight.Medium)
             .fontColor(Color.White)
             .padding({ left: 5, right: 5, top: 2, bottom: 2 })
-            .backgroundColor('#B3000000')
+            .backgroundColor(this.colors().badgeScrim)
             .borderRadius(5)
             .margin({ top: 5, right: 5 })
         }
@@ -116,7 +116,7 @@ export struct MediaCard {
             .width(56)
             .height(56)
             .backgroundColor(this.colors().brandPrimary)
-            .shadow({ radius: 10, color: '#66000000', offsetX: 0, offsetY: 3 })
+            .shadow({ radius: 10, color: this.colors().shadowColor, offsetX: 0, offsetY: 3 })
             .onClick(() => {
               this.onQuickPlay();
             })
@@ -164,6 +164,12 @@ export struct MediaCard {
     .height('100%')
     .justifyContent(FlexAlign.Start)
     .alignItems(HorizontalAlign.Start)
+    // 按下变暗：点卡片要有即时的手感反馈（此前只有点击回调，视觉上毫无反应）
+    .stateStyles({
+      pressed: {
+        .opacity(0.82)
+      }
+    })
     .onClick(() => {
       this.onTap();
     })

@@ -4275,7 +4275,7 @@ struct PlayerPage {
         Column()
           .width('100%')
           .height('100%')
-          .backgroundColor('#000000')
+          .backgroundColor(this.colors().videoBackground)
           .opacity(this.brightnessSimOpacity())
           .hitTestBehavior(HitTestMode.None)
       }
@@ -4296,7 +4296,7 @@ struct PlayerPage {
         Column() {
           Text(this.subtitleText)
             .fontSize(20)
-            .fontColor('#FFFFFF')
+            .fontColor(this.colors().onOverlay)
             .textAlign(TextAlign.Center)
             .backgroundColor('#99000000')
             .padding({ left: 12, right: 12, top: 6, bottom: 6 })

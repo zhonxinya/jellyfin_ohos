@@ -8,7 +8,8 @@ import { MediaItem } from '../models/MediaItem';
 import { ItemsQueryOptions } from '../common/ItemsQueryOptions';
 import { MediaItemMenu } from '../common/MediaItemMenu';
 import { PageHeader } from '../components/PageHeader';
-import { LoadingState } from '../components/LoadingState';
+import { GridSkeleton } from '../components/Skeleton';
+import { WindowLayout } from '../common/WindowLayout';
 import { EmptyState } from '../components/EmptyState';
 import { MediaCollectionView, MediaViewToggle } from '../components/MediaCollectionView';
 import { ChipButton } from '../components/ChipButton';
@@ -225,7 +226,30 @@ export struct LibraryContentView {
     query.enableTotalRecordCount = true;
   }
 
-  private async loadPage(more: boolean): Promise<void> {
+  /**
+   * 骨架占位块尺寸跟随真实栅格（列数与列宽都随窗口变化），
+   * 否则骨架显示 3 列、真实列表却是 4 列，内容到位时会明显跳一下。
+   */
+  private skeletonTileWidth(): number {
+    return WindowLayout.cardWidth(WindowLayout.gridColumns());
+  }
+
+  private skeletonTileHeight(): number {
+    return Math.floor(this.skeletonTileWidth() / ThemeConstants.POSTER_RATIO) + 60;
+  }
+
+  /**
+   * 下拉刷新：不清空列表、不切整页转圈 —— 保留当前内容静默重载第一页，
+   * 用户在刷新过程中还能看到旧数据（刷新失败也不丢内容）。
+   */
+  private async pullRefresh(): Promise<void> {
+    this.startIndex = 0;
+    this.hasMore = true;
+    this.footerTriggered = false;
+    await this.loadPage(false, true);
+  }
+
+  private async loadPage(more: boolean, silent: boolean = false): Promise<void> {
     const tabKey: string = this.currentTabKey();
     if (more) {
       if (!this.hasMore || this.loadingMore || tabKey === 'suggestions') {
@@ -233,7 +257,10 @@ export struct LibraryContentView {
       }
       this.loadingMore = true;
     } else {
-      this.status = UiState.LOADING;
+      // 静默刷新时保持现状（列表继续显示旧数据），只有首屏/切页签才整页转圈
+      if (!silent) {
+        this.status = UiState.LOADING;
+      }
       this.errorMsg = '';
     }
 
@@ -293,7 +320,8 @@ export struct LibraryContentView {
     this.loadingMore = false;
     this.footerTriggered = false;
     if (!result.ok) {
-      if (!more) {
+      // 静默刷新失败且还有旧内容：保留旧数据继续展示，不清屏
+      if (!more && (!silent || this.items.length === 0)) {
         this.status = UiState.ERROR;
         this.errorMsg = result.message.length > 0 ? result.message : '加载失败';
       }
@@ -322,7 +350,7 @@ export struct LibraryContentView {
     } catch (err) {
       // 解析异常也必须落到终态，否则界面永远停在"加载中"且分页标志位卡死
       this.loadingMore = false;
-      if (!more) {
+      if (!more && (!silent || this.items.length === 0)) {
         this.status = UiState.ERROR;
         this.errorMsg = `加载失败：${(err as Error).message}`;
       }
@@ -418,19 +446,20 @@ export struct LibraryContentView {
    * 排序选择 —— 由手写全屏遮罩改为系统 ActionMenu。
    *
    * 参考项目对"单选项列表"一律用 `showActionMenu`（设置页主题选择、管理页行操作等都是这样），
-   * 不再自己搭遮罩 + 卡片 + 按钮列表；颜色用品牌色/错误色的字面量（与参考项目一致）。
+   * 不再自己搭遮罩 + 卡片 + 按钮列表；颜色取当前主题的品牌色/错误色（跟随强调色切换）。
    */
   private openSortMenu(): void {
     const ctx = this.getUIContext();
+    const accent: string = this.colors().brandPrimary;
     ctx.getPromptAction().showActionMenu({
       title: '排序方式',
       buttons: [
-        { text: '名称 (A-Z)', color: '#007DFF' },
-        { text: '名称 (Z-A)', color: '#007DFF' },
-        { text: '最新添加', color: '#007DFF' },
-        { text: '最早添加', color: '#007DFF' },
-        { text: '首播时间（新→旧）', color: '#007DFF' },
-        { text: '首播时间（旧→新）', color: '#007DFF' }
+        { text: '名称 (A-Z)', color: accent },
+        { text: '名称 (Z-A)', color: accent },
+        { text: '最新添加', color: accent },
+        { text: '最早添加', color: accent },
+        { text: '首播时间（新→旧）', color: accent },
+        { text: '首播时间（旧→新）', color: accent }
       ]
     }).then((result) => {
       const idx: number = result.index;
@@ -651,7 +680,13 @@ export struct LibraryContentView {
 
         if (this.status !== UiState.SUCCESS) {
           if (this.status === UiState.LOADING || this.status === UiState.REFRESHING) {
-            LoadingState()
+            // 首屏用骨架屏占位（列数/尺寸与真实栅格一致），内容到位时布局不跳
+            GridSkeleton({
+              columns: WindowLayout.gridColumns(),
+              tileWidth: this.skeletonTileWidth(),
+              tileHeight: this.skeletonTileHeight(),
+              count: WindowLayout.gridColumns() * 3
+            })
           } else if (this.status === UiState.ERROR) {
             EmptyState({
               message: this.errorMsg.length > 0 ? this.errorMsg : '加载失败',
@@ -669,6 +704,8 @@ export struct LibraryContentView {
             viewMode: this.viewMode,
             loadingMore: this.loadingMore,
             hasMore: this.hasMore,
+            // 下拉刷新：静默重载第一页，刷新期间保留现有内容
+            onRefresh: (): Promise<void> => this.pullRefresh(),
             onItemTap: (item: MediaItem) => {
               this.openItem(item);
             },
@@ -700,7 +737,11 @@ export struct LibraryContentView {
           .width('92%')
           .backgroundColor(this.colors().cardBackground)
           .borderRadius(ThemeConstants.CARD_RADIUS)
-          .shadow({ radius: 16, color: '#66000000', offsetX: 0, offsetY: 6 })
+          .shadow({ radius: 16, color: this.colors().shadowColor, offsetX: 0, offsetY: 6 })
+          // 面板自身：淡入 + 轻微放大，出现时有"浮起来"的感觉
+          .transition(TransitionEffect.OPACITY
+            .combine(TransitionEffect.scale({ x: 0.96, y: 0.96 }))
+            .animation({ duration: 200, curve: Curve.EaseOut }))
           .id('filterPanel')
         }
         .width('100%')
@@ -708,6 +749,8 @@ export struct LibraryContentView {
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
         .backgroundColor(this.colors().overlayControlStrong)
+        // 遮罩淡入淡出
+        .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
         // 刻意不给遮罩层挂 onClick：面板里的 chip 自身有点击处理，
         // 一旦上层遮罩也响应点击，某些 ArkUI 版本会把子组件的点击一并算到父级，
         // 表现为"点一下筛选条件面板就关了"。关闭统一走「完成」或再次点「筛选」。

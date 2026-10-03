@@ -64,6 +64,8 @@ export class ThemeColors {
   warningLight: string = '#3A2E15';
   /** 主按钮投影 */
   buttonShadow: string = '#40000000';
+  /** 卡片/抽屉/浮层投影（明暗两套强度不同，浅色下需要更淡才不脏） */
+  shadowColor: string = '#66000000';
   /** 海报占位色（首字块） */
   coverPlaceholder: string = '#4DA3FF';
   /** 海报占位底 */
@@ -251,6 +253,22 @@ export class ThemeConstants {
   static readonly DETAIL_POSTER_WIDTH_LEGACY: number = 130;
   static readonly TITLE_SMALL: number = 14;
 
+  /**
+   * 给颜色叠加固定透明度，返回 `#AARRGGBB`（ArkUI 约定，透明度在前）。
+   *
+   * 用途：强调色边框/阴影这类"品牌色 + 固定 alpha"的组合，不能写死字面量，
+   * 否则切换强调色后它们还停在海洋蓝。`color` 接受 `#RRGGBB` 或 `#AARRGGBB`
+   * （后者会先剥掉旧的 alpha 再叠加）。
+   */
+  static withAlpha(color: string, alpha: number): string {
+    const a: number = Math.max(0, Math.min(1, alpha));
+    const hex: string = color.startsWith('#') ? color.substring(1) : color;
+    const rgb: string = hex.length === 8 ? hex.substring(2) : hex.substring(0, 6);
+    const raw: string = Math.round(a * 255).toString(16);
+    const aa: string = raw.length < 2 ? `0${raw}` : raw;
+    return `#${aa}${rgb.toUpperCase()}`;
+  }
+
   static accentSeed(accent: string): string {
     if (accent === 'jade') {
       return ThemeConstants.ACCENT_JADE;
@@ -329,6 +347,7 @@ export class ThemeConstants {
     c.warning = '#F0B860';
     c.warningLight = '#3A2E15';
     c.buttonShadow = '#40000000';
+    c.shadowColor = '#66000000';
     c.coverPlaceholder = ThemeConstants.accentDark(accent);
     c.coverPlaceholderBg = '#FF2A2D31';
     c.unreadBackground = '#14324D';
@@ -382,6 +401,7 @@ export class ThemeConstants {
     c.warning = '#B26A00';
     c.warningLight = '#FFF6E5';
     c.buttonShadow = '#40007DFF';
+    c.shadowColor = '#33000000';
     c.coverPlaceholder = ThemeConstants.accentSeed(accent);
     c.coverPlaceholderBg = '#FFE8E8E8';
     c.unreadBackground = '#E6F2FF';

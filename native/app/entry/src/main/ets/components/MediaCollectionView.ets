@@ -50,6 +50,28 @@ export struct MediaCollectionView {
   @Prop quickPlay: boolean = false;
   onQuickPlay: (item: MediaItem) => void = (_item: MediaItem) => {};
   onReachEnd: () => void = () => {};
+  /**
+   * 下拉刷新回调：返回 Promise，组件等它完成后再收起顶部指示器。
+   * 为 null 时不下拉刷新（行为与加此能力之前一致）。
+   */
+  onRefresh: (() => Promise<void>) | null = null;
+  /** 顶部下拉刷新指示器状态（组件内部维护，页面只管干活） */
+  @State private refreshing: boolean = false;
+
+  private handleRefresh(): void {
+    const cb: (() => Promise<void>) | null = this.onRefresh;
+    if (cb === null) {
+      this.refreshing = false;
+      return;
+    }
+    this.refreshing = true;
+    cb().then(() => {
+      this.refreshing = false;
+    }).catch(() => {
+      // 刷新失败也要收起指示器，否则顶部转圈会一直挂着
+      this.refreshing = false;
+    });
+  }
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
@@ -105,6 +127,10 @@ export struct MediaCollectionView {
   build() {
     Column() {
       if (this.viewMode === 'list') {
+        // 下拉刷新：Refresh 必须直接包住可滚动组件（List/Scroll），
+        // 挂在外层 Column 上收不到下拉手势（ArkUI 的刷新依赖滚动事件）。
+        // 内层保持原缩进，未做整块重排，避免大 diff。
+        Refresh({ refreshing: this.refreshing }) {
         List({ space: ThemeConstants.LIST_SPACE }) {
           ForEach(this.items, (item: MediaItem) => {
             ListItem() {
@@ -146,8 +172,19 @@ export struct MediaCollectionView {
         .width('100%')
         .cachedCount(8)
         .scrollBar(BarState.Auto)
+        }
+        .onRefreshing(() => {
+          this.handleRefresh();
+        })
+        .layoutWeight(1)
+        .width('100%')
       } else {
-        Scroll() {
+        // 同上：Refresh 直接包住可滚动组件 —— 网格用 **Grid 本身**，与列表分支的 Refresh{List} 同构。
+        //
+        // 为什么不再套一层 Scroll（设备实测的缺陷）：Grid 约束成视口高度后真正在滚的是 Grid，
+        // 外层 Scroll 没有溢出量，挂在 Scroll 上的 Refresh 收不到下拉 —— 表现为列表视图能下拉刷新、
+        // 网格视图同一个手势完全无反应（不报错、不发请求）。
+        Refresh({ refreshing: this.refreshing }) {
           Grid() {
             ForEach(this.items, (item: MediaItem) => {
               GridItem() {
@@ -182,30 +219,22 @@ export struct MediaCollectionView {
           // 卡片内容**。修法在 MediaCard.GridMode 里（卡片撑满格子高度 + 顶部对齐）。
           .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING, bottom: ThemeConstants.PAGE_PADDING })
           .cachedCount(12)
-          // 让 Grid 撑满 Scroll 视口。
-          //
-          // 为什么需要（设备实测的 bug）：`Scroll` 会把**比视口矮的内容**垂直居中，
-          // 而 `ScrollAttribute` 并没有 `alignContent` 这类属性可以改（实测报
-          // `Property 'alignContent' does not exist on type 'ScrollAttribute'`）。
-          // 结果是搜索结果只有 3 项时，卡片被推到屏幕下半部、上方留出近千像素空白。
-          //
-          // 把内容高度补成 100% 后，内容不再比视口矮，垂直居中自然无从发生，卡片从顶部开始排。
-          // （这与 `docs/detail-people-align.md` 是同一类"容器默认对齐方式与直觉不符"的陷阱，
-          //   只是那个在横轴、这个是纵轴。）
+          // 网格占满 Refresh 给的空间。去掉外层 Scroll 后，"矮内容被 Scroll 垂直居中"的老问题
+          // （搜索结果只有 3 项时被推到屏幕下半部）已不存在 —— Grid 不居中内容；这里设 100%
+          // 只是让 Grid 不按内容高度收缩，否则触底与下拉的边界都算不准。
           .height('100%')
           .width('100%')
+          .scrollBar(BarState.Auto)
+          // 触底加载更多：原来挂在 Scroll.onScrollEdge 上，Scroll 已不参与滚动，改用 Grid 自己的回调
+          .onReachEnd(() => {
+            this.onReachEnd();
+          })
         }
+        .onRefreshing(() => {
+          this.handleRefresh();
+        })
         .layoutWeight(1)
         .width('100%')
-        .scrollBar(BarState.Auto)
-        // 不要试图在这里补 `alignContent`：ScrollAttribute 没有该属性（实测编译报
-        // `Property 'alignContent' does not exist on type 'ScrollAttribute'`）。
-        // "内容贴顶"是靠给内部 Grid 设 height('100%') 做到的，见上面 grid 分支的注释。
-        .onScrollEdge((side: Edge) => {
-          if (side === Edge.Bottom) {
-            this.onReachEnd();
-          }
-        })
       }
     }
     .width('100%')

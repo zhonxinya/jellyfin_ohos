@@ -87,7 +87,7 @@ export struct ChipButton {
       radius: ThemeConstants.CHIP_RADIUS
     })
     .shadow(this.selected && !this.isDanger()
-      ? { radius: 6, color: '#26007DFF', offsetX: 0, offsetY: 2 }
+      ? { radius: 6, color: ThemeConstants.withAlpha(this.colors().brandPrimary, 0.15), offsetX: 0, offsetY: 2 }
       : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
     .stateStyles({
       pressed: {

@@ -12,6 +12,7 @@ import { HorizontalShelf } from '../components/HorizontalShelf';
 import { EmptyState } from '../components/EmptyState';
 import { LoadingState } from '../components/LoadingState';
 import { SectionHeader } from '../components/SectionHeader';
+import { ShelfSkeleton } from '../components/Skeleton';
 import { MediaCollectionView, MediaViewToggle, LibraryShelf } from '../components/MediaCollectionView';
 import { HeroBannerLoader } from '../components/HeroBanner';
 
@@ -30,6 +31,8 @@ export struct HomePage {
   @State private favLoadingMore: boolean = false;
   @State private favHasMore: boolean = true;
   @State private favFooterTriggered: boolean = false;
+  /** 下拉刷新指示器状态（此前写死 false，转圈永远不会出现） */
+  @State private refreshing: boolean = false;
   @Link themeTick: number;
 
   aboutToAppear(): void {
@@ -99,15 +102,34 @@ export struct HomePage {
     });
   }
 
-  private loadAllSections(): void {
+  private async loadAllSections(): Promise<void> {
     this.resumeSection = SectionState.loading();
     this.librariesSection = SectionState.loading();
     this.nextUpSection = SectionState.loading();
     this.latestSection = SectionState.loading();
-    this.loadSection('resume', (s: SectionState) => { this.resumeSection = s; });
-    this.loadSection('views', (s: SectionState) => { this.librariesSection = s; });
-    this.loadSection('nextUp', (s: SectionState) => { this.nextUpSection = s; });
-    this.loadSection('latest', (s: SectionState) => { this.latestSection = s; });
+    await Promise.all([
+      this.loadSection('resume', (s: SectionState) => { this.resumeSection = s; }),
+      this.loadSection('views', (s: SectionState) => { this.librariesSection = s; }),
+      this.loadSection('nextUp', (s: SectionState) => { this.nextUpSection = s; }),
+      this.loadSection('latest', (s: SectionState) => { this.latestSection = s; })
+    ]);
+  }
+
+  /**
+   * 下拉刷新：等所有货架真正拉完再收起指示器。
+   * 此前 onRefreshing 只是触发一次加载，`refreshing` 恒为 false，
+   * 用户下拉后看不到任何反馈，也不知道什么时候算"刷新完了"。
+   */
+  private async pullRefresh(): Promise<void> {
+    this.refreshing = true;
+    try {
+      await this.loadAllSections();
+      if (this.homeTabIndex === 1) {
+        await this.reloadFavorites(false);
+      }
+    } finally {
+      this.refreshing = false;
+    }
   }
 
   private async reloadFavorites(more: boolean): Promise<void> {
@@ -179,7 +201,7 @@ export struct HomePage {
 
   @Builder
   HomeTabContent() {
-    Refresh({ refreshing: false }) {
+    Refresh({ refreshing: this.refreshing }) {
       Scroll() {
         Column() {
           // 首页推荐海报横幅（Jellyfin Web Hero Banner 对齐）
@@ -188,7 +210,11 @@ export struct HomePage {
           if (this.librariesSection.status === UiState.LOADING) {
             SectionHeader({ title: $r('app.string.section_libraries'), icon: '' })
             Column() {
-              LoadingState({})
+              ShelfSkeleton({
+                tileWidth: ThemeConstants.LIBRARY_TILE_WIDTH,
+                tileHeight: ThemeConstants.LIBRARY_TILE_IMAGE_HEIGHT,
+                count: 4
+              })
             }
             .width('100%')
             .height(ThemeConstants.SHELF_LIBRARY_HEIGHT)
@@ -224,7 +250,7 @@ export struct HomePage {
           if (this.resumeSection.status === UiState.LOADING) {
             SectionHeader({ title: $r('app.string.section_resume'), icon: '' })
             Column() {
-              LoadingState({})
+              ShelfSkeleton({})
             }
             .width('100%')
             .height(ThemeConstants.SHELF_MEDIA_HEIGHT)
@@ -267,7 +293,7 @@ export struct HomePage {
           if (this.nextUpSection.status === UiState.LOADING) {
             SectionHeader({ title: $r('app.string.section_next_up'), icon: '' })
             Column() {
-              LoadingState({})
+              ShelfSkeleton({})
             }
             .width('100%')
             .height(ThemeConstants.SHELF_MEDIA_HEIGHT)
@@ -307,7 +333,7 @@ export struct HomePage {
           if (this.latestSection.status === UiState.LOADING) {
             SectionHeader({ title: $r('app.string.section_latest'), icon: '' })
             Column() {
-              LoadingState({})
+              ShelfSkeleton({})
             }
             .width('100%')
             .height(ThemeConstants.SHELF_MEDIA_HEIGHT)
@@ -350,7 +376,7 @@ export struct HomePage {
       .scrollBar(BarState.Off)
     }
     .onRefreshing(() => {
-      this.loadAllSections();
+      this.pullRefresh();
     })
     .layoutWeight(1)
     .width('100%')
@@ -429,6 +455,8 @@ export struct HomePage {
           viewMode: this.favoritesViewMode,
           loadingMore: this.favLoadingMore,
           hasMore: this.favHasMore,
+          // 下拉刷新收藏列表
+          onRefresh: (): Promise<void> => this.reloadFavorites(false),
           onItemTap: (item: MediaItem) => {
             this.openItem(item);
           },

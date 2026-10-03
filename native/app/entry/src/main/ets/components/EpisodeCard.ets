@@ -68,7 +68,7 @@ export struct EpisodeCard {
             .width('100%')
             .height(3)
             .borderRadius(2)
-            .backgroundColor('#33FFFFFF')
+            .backgroundColor(this.colors().overlayControl)
             .margin({ left: 4, right: 4, bottom: 4 })
           }
         }
@@ -102,6 +102,12 @@ export struct EpisodeCard {
     }
     .width(this.cardWidth)
     .alignItems(HorizontalAlign.Start)
+    // 按下变暗：与 MediaCard 保持同一套按压反馈
+    .stateStyles({
+      pressed: {
+        .opacity(0.82)
+      }
+    })
     .onClick(() => {
       this.onTap(this.item);
     })

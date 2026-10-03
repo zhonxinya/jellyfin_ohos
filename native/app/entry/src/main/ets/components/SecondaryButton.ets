@@ -39,7 +39,7 @@ export struct SecondaryButton {
       .backgroundColor(this.colors().brandPrimaryLight)
       .border({
         width: 1,
-        color: '#66007DFF',
+        color: ThemeConstants.withAlpha(this.colors().brandPrimary, 0.4),
         radius: ThemeConstants.BUTTON_RADIUS
       })
       .stateStyles({

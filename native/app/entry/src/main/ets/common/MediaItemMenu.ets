@@ -4,6 +4,7 @@ import { UIContext } from '@ohos.arkui.UIContext';
 import { JellyfinNative, NativeResult } from '../plugins/JellyfinNative';
 import { JsonUtil } from './JsonUtil';
 import { MediaItem } from '../models/MediaItem';
+import { AppViewModel } from '../viewmodel/AppViewModel';
 
 /**
  * 网格/列表里对条目做操作的统一入口（长按卡片弹出的菜单）。
@@ -18,13 +19,14 @@ export class MediaItemMenu {
   static show(ctx: UIContext, item: MediaItem, onChanged: () => void): void {
     const favLabel: string = item.isFavorite ? '取消收藏' : '加入我的最爱';
     const playedLabel: string = item.isPlayed ? '标记为未播放' : '标记为已播放';
+    const accent: string = AppViewModel.getInstance().colors().brandPrimary;
     ctx.getPromptAction().showActionMenu({
       title: item.displayTitle(),
       buttons: [
-        { text: '播放', color: '#007DFF' },
-        { text: favLabel, color: '#007DFF' },
-        { text: playedLabel, color: '#007DFF' },
-        { text: '加入播放列表', color: '#007DFF' }
+        { text: '播放', color: accent },
+        { text: favLabel, color: accent },
+        { text: playedLabel, color: accent },
+        { text: '加入播放列表', color: accent }
       ]
     }).then((result) => {
       if (result.index === 0) {
@@ -124,7 +126,7 @@ export class MediaItemMenu {
   private static showPlaylistMenu(ctx: UIContext, playlists: MediaItem[], item: MediaItem,
                                   onChanged: () => void): void {
     const b = (i: number): promptAction.Button => {
-      return { text: playlists[i].name, color: '#007DFF' };
+      return { text: playlists[i].name, color: AppViewModel.getInstance().colors().brandPrimary };
     };
     const pick = (index: number): void => {
       if (index >= 0 && index < playlists.length) {

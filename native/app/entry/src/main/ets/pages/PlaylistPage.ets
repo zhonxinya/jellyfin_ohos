@@ -122,13 +122,14 @@ struct PlaylistPage {
 
   private openItemMenu(item: MediaItem, index: number): void {
     const ctx = this.getUIContext();
+    const accent: string = this.colors().brandPrimary;
     ctx.getPromptAction().showActionMenu({
       title: item.displayTitle(),
       buttons: [
-        { text: '播放', color: '#007DFF' },
-        { text: '上移', color: '#007DFF' },
-        { text: '下移', color: '#007DFF' },
-        { text: '从列表移除', color: '#E84026' }
+        { text: '播放', color: accent },
+        { text: '上移', color: accent },
+        { text: '下移', color: accent },
+        { text: '从列表移除', color: this.colors().error }
       ]
     }).then((result) => {
       if (result.index === 0) {
@@ -190,8 +191,8 @@ struct PlaylistPage {
     ctx.getPromptAction().showActionMenu({
       title: `删除播放列表「${this.title}」？`,
       buttons: [
-        { text: '取消', color: '#007DFF' },
-        { text: '删除', color: '#E84026' }
+        { text: '取消', color: this.colors().brandPrimary },
+        { text: '删除', color: this.colors().error }
       ]
     }).then((result) => {
       if (result.index === 1) {

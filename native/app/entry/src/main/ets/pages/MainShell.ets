@@ -502,7 +502,9 @@ struct MainShell {
     .width(280)
     .height('100%')
     .backgroundColor(this.colors().cardBackground)
-    .shadow({ radius: 18, color: '#66000000', offsetX: 4, offsetY: 0 })
+    .shadow({ radius: 18, color: this.colors().shadowColor, offsetX: 4, offsetY: 0 })
+    // 从左侧滑入/滑出（宽度固定 280；淡入淡出由外层 Row 的 transition 负责）
+    .transition(TransitionEffect.translate({ x: -280 }).animation({ duration: 220, curve: Curve.EaseOut }))
   }
 
   build() {
@@ -616,6 +618,8 @@ struct MainShell {
           }
           .width('100%')
           .height('100%')
+          // 整层（含遮罩）淡入淡出；抽屉自身的横向滑入挂在 NavigationDrawer 上
+          .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
         }
       }
       .width('100%')
