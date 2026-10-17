@@ -1,4 +1,5 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 
 /**
@@ -39,9 +40,19 @@ export struct PrimaryButton {
         offsetX: 0,
         offsetY: 4
       })
+      // 可聚焦：遥控器要能把光标放到主按钮上（登录/同意/播放这类主操作）
+      .focusable(true)
       .stateStyles({
         pressed: {
           .backgroundColor(this.colors().brandPrimaryPressed)
+        },
+        // 焦点环用 textPrimary（深色主题=白、浅色=黑），在品牌色底上才看得见
+        focused: {
+          .border({
+            width: TvMode.focusRingWidth(),
+            color: this.colors().textPrimary,
+            radius: ThemeConstants.BUTTON_RADIUS
+          })
         }
       })
       .onClick(() => {

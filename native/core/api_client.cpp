@@ -6,6 +6,11 @@
 
 #include <sstream>
 
+#ifdef __ANDROID__
+// ArkUI-X 下 hilog 不可用；core 不依赖平台日志，网络排查只在 Android 分支直连 liblog
+#include <android/log.h>
+#endif
+
 namespace jellyfin {
 
 JellyfinApiClient::JellyfinApiClient(HttpClient http) : http_(std::move(http)) {}
@@ -50,6 +55,14 @@ std::string JellyfinApiClient::absoluteUrl(const std::string &path) const
 
 ApiResult JellyfinApiClient::interpret(const HttpResponse &resp) const
 {
+#ifdef __ANDROID__
+    // 排查服务端错误：区分"Jellyfin 返回了 JSON 错误"与"网关/代理返空响应"。
+    // 只记长度，不记响应体内容（错误响应可能回显请求参数或令牌）。
+    if (resp.status < 200 || resp.status >= 300) {
+        __android_log_print(ANDROID_LOG_INFO, "JellyfinNet", "http %d bodyLen=%zu",
+                            resp.status, resp.body.size());
+    }
+#endif
     ApiResult result;
     if (!resp.error.empty()) {
         result.error.statusCode = 0;

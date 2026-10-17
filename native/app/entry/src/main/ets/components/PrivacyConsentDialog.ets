@@ -1,5 +1,6 @@
 import router from '@ohos.router';
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 
 /**
@@ -86,6 +87,7 @@ export struct PrivacyConsentDialog {
               this.onDecline();
             })
           Button('同意并继续', { type: ButtonType.Normal, stateEffect: false })
+            .id('consent-agree')
             .layoutWeight(1)
             .height(ThemeConstants.BUTTON_HEIGHT)
             .fontSize(ThemeConstants.BODY_MEDIUM)
@@ -93,10 +95,22 @@ export struct PrivacyConsentDialog {
             .fontColor(this.colors().onBrand)
             .backgroundColor(this.colors().brandPrimary)
             .borderRadius(ThemeConstants.BUTTON_RADIUS)
+            .focusable(true)
             .stateStyles({
               pressed: {
                 .backgroundColor(this.colors().brandPrimaryPressed)
+              },
+              focused: {
+                .border({
+                  width: TvMode.focusRingWidth(),
+                  color: this.colors().textPrimary,
+                  radius: ThemeConstants.BUTTON_RADIUS
+                })
               }
+            })
+            // 弹窗是异步判断后才挂上来的，defaultFocus 那一套在这里不生效，只能主动要焦点
+            .onAppear(() => {
+              TvMode.requestFocus(this.getUIContext(), 'consent-agree');
             })
             .onClick(() => {
               this.onAgree();

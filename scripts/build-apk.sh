@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+#
+# 构建 Android APK（ArkUI-X / ACE Tools 工具链）。
+#
+# 依赖：ArkUI-X SDK（内含 ACE Tools）+ Android SDK/NDK + JDK 17（Gradle 7.5 不支持 JDK 21），
+#       路径见 scripts/android-env.sh。
+#
+# 用法：
+#   scripts/build-apk.sh                 # release APK（arm64，电视/真机）
+#   scripts/build-apk.sh release x86_64  # 模拟器
+#   scripts/build-apk.sh debug
+#
+# 为什么本脚本要单独交叉编译原生模块：
+#   ace 的 APK 流程会用**鸿蒙工具链**编工程内的 C++（.cxx 缓存 CMAKE_SYSTEM_NAME=OHOS），
+#   产物链的是 libace_napi.z.so / libhilog_ndk.z.so —— 在 Android 上 dlopen 必失败，
+#   表现为"应用能启动但页面空白"。故这里用 NDK 重新交叉编译（CMakeLists 的 Android 分支
+#   改链引擎库 libarkui_android.so），产物直接投放 gradle 的 jniLibs（app/libs/<abi>/）。
+set -euo pipefail
+
+MODE="${1:-release}"
+TARGET_ARCH="${2:-}"
+
+case "$MODE" in
+  debug | release | "") ;;
+  *)
+    TARGET_ARCH="$MODE"
+    MODE="release"
+    ;;
+esac
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APP_DIR="$ROOT/native/app"
+ANDROID_DIR="$APP_DIR/.arkui-x/android"
+
+# shellcheck source=/dev/null
+if [ -f "$ROOT/scripts/android-env.sh" ]; then
+  source "$ROOT/scripts/android-env.sh"
+else
+  echo "错误：缺少 scripts/android-env.sh（可从本文件顶部注释里的路径自行创建）。" >&2
+  exit 1
+fi
+
+command -v ace >/dev/null 2>&1 || {
+  echo "错误：未找到 ace 命令（ACE Tools）。请检查 scripts/android-env.sh 中的 ARKUI_X_SDK。" >&2
+  exit 1
+}
+
+# ---- ace 的 target-platform ↔ NDK ABI ↔ 引擎库目录 ----
+case "$TARGET_ARCH" in
+  "" | arm64)
+    ACE_PLATFORM=""
+    ABI="arm64-v8a"
+    ENGINE_SUBDIR="android-arm64-release"
+    ;;
+  arm)
+    ACE_PLATFORM="arm"
+    ABI="armeabi-v7a"
+    ENGINE_SUBDIR="android-arm-release"
+    ;;
+  x86_64)
+    ACE_PLATFORM="x86_64"
+    ABI="x86_64"
+    ENGINE_SUBDIR="android-x86_64"
+    ;;
+  *)
+    echo "错误：不支持的 target-platform：$TARGET_ARCH（可选 arm / arm64 / x86_64）" >&2
+    exit 1
+    ;;
+esac
+
+: "${ANDROID_NDK_HOME:?需要在 scripts/android-env.sh 中设置 ANDROID_NDK_HOME}"
+NDK_TOOLCHAIN="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
+ENGINE_LIB="$ARKUI_X_SDK/24/arkui-x/engine/lib/arkui/$ENGINE_SUBDIR/libarkui_android.so"
+[ -f "$NDK_TOOLCHAIN" ] || { echo "错误：找不到 NDK 工具链 $NDK_TOOLCHAIN" >&2; exit 1; }
+[ -f "$ENGINE_LIB" ] || { echo "错误：找不到引擎库 $ENGINE_LIB" >&2; exit 1; }
+[ -d "$ANDROID_DIR" ] || {
+  echo "错误：缺少 $ANDROID_DIR —— 先执行：cd $APP_DIR && ace modify --project（平台选 1）" >&2
+  exit 1
+}
+
+# ---- 1) NDK 交叉编译原生模块（Android 目标），产物进 gradle jniLibs ----
+JNI_ABI_DIR="$ANDROID_DIR/app/libs/$ABI"
+mkdir -p "$JNI_ABI_DIR"
+
+BUILD="$ROOT/native/app/build-android/$ABI"
+echo "==> [$ABI] NDK 交叉编译 libjellyfin_native.so"
+# Android 用 c++_static：引擎自带的 libc++ 命名空间是 std::__n1（OHOS 风格），
+# NDK 默认编出 std::__ndk1，二者不能共存于一个 libc++_shared.so。
+if [ -f "$BUILD/CMakeCache.txt" ] && ! grep -q '^ANDROID_STL:.*=c++_static$' "$BUILD/CMakeCache.txt"; then
+  rm -rf "$BUILD"
+fi
+cmake -S "$APP_DIR/entry/src/main/cpp" -B "$BUILD" -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$NDK_TOOLCHAIN" \
+  -DANDROID_ABI="$ABI" \
+  -DANDROID_PLATFORM=android-26 \
+  -DANDROID_STL=c++_static \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DARKUIX_ANDROID_ENGINE_LIB="$ENGINE_LIB" >/dev/null
+cmake --build "$BUILD" -j "$(nproc)" >/dev/null
+cp -f "$BUILD/libjellyfin_native.so" "$JNI_ABI_DIR/"
+echo "    -> $JNI_ABI_DIR/libjellyfin_native.so"
+
+# ---- 1b) 补拷 ArkUI-X 插件库 ----
+# ace 只拷它识别到的插件 .so；Kit 形式导入的模块会漏拷，缺了是"功能静默失效"。
+# 清单来自参考工程 mybooks_ohos 的实测结论（promptaction 缺 → toast 失效；measure/font 缺 → 文本测量失败）。
+PLUGIN_LIBS=(
+  "promptaction/libpromptaction.so"
+  "measure/libmeasure.so"
+  "font/libfont.so"
+  "arkui/libarkui_componentutils.so"
+  "arkui/libarkui_drawabledescriptor.so"
+  "arkui/liboverlay.so"
+  # 设备类型（TvMode 判定电视形态用）：Kit 形式导入时同样会被 ace 漏拷
+  "device_info/libdeviceinfo.so"
+)
+for rel in "${PLUGIN_LIBS[@]}"; do
+  src="$ARKUI_X_SDK/24/arkui-x/plugins/api/lib/$rel"
+  src_abi="$(dirname "$src")/$ENGINE_SUBDIR/$(basename "$src")"
+  if [ -f "$src_abi" ]; then
+    cp -f "$src_abi" "$JNI_ABI_DIR/"
+    echo "    -> 插件 $JNI_ABI_DIR/$(basename "$src")"
+  else
+    echo "错误：SDK 中找不到插件库 $src_abi（ABI=$ABI）；若 SDK 调整了目录布局请同步修本脚本。" >&2
+    exit 1
+  fi
+done
+
+# ---- 2) ace 打包（编译 ArkTS + gradle 组装 APK，jniLibs 取上一步产物）----
+cd "$APP_DIR"
+ACE_ARGS=(build apk)
+if [ "$MODE" = "debug" ]; then
+  ACE_ARGS+=(--debug)
+else
+  ACE_ARGS+=(--release)
+fi
+if [ -n "$ACE_PLATFORM" ]; then
+  ACE_ARGS+=(--target-platform "$ACE_PLATFORM")
+fi
+
+OUT="$ANDROID_DIR/app/build/outputs/apk/$MODE"
+ACE_LOG="$(mktemp -t ace-apk-XXXXXX.log)"
+# 先删旧包：ace 编译失败时**仍返回 0**，留着旧产物会让后面的校验在陈旧 APK 上"通过"。
+rm -f "$OUT"/*.apk
+set +e
+ace "${ACE_ARGS[@]}" 2>&1 | tee "$ACE_LOG"
+ACE_STATUS="${PIPESTATUS[0]}"
+set -e
+if [ "$ACE_STATUS" -ne 0 ] || grep -q 'COMPILE RESULT:FAIL' "$ACE_LOG"; then
+  echo "错误：APK 构建失败（ace 退出码 $ACE_STATUS），完整日志：$ACE_LOG" >&2
+  exit 1
+fi
+rm -f "$ACE_LOG"
+
+APK_FILE="$(find "$OUT" -name '*.apk' -print 2>/dev/null | head -n 1)"
+[ -n "$APK_FILE" ] || { echo "错误：未找到 APK 产物（$OUT）" >&2; exit 1; }
+
+# ---- 3) 校验原生库真的进了包 ----
+APK_LIBS="$(unzip -l "$APK_FILE" | grep -oE "lib/$ABI/lib[^ ]*\.so" | sed 's#.*/##' | sort -u)"
+for want in libjellyfin_native.so $(for rel in "${PLUGIN_LIBS[@]}"; do basename "$rel"; done); do
+  grep -qx "$want" <<<"$APK_LIBS" || {
+    echo "错误：APK 里缺少 native 库 $want（若是 Kit 导入漏拷，加进本脚本的 PLUGIN_LIBS）" >&2
+    exit 1
+  }
+done
+echo "==> 原生库校验通过（APK 内 $ABI 的 .so 共 $(grep -c . <<<"$APK_LIBS") 个）"
+
+echo
+echo "构建完成：$APK_FILE"

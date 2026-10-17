@@ -1,0 +1,12 @@
+{
+  "crossplatform": true,
+  "modules": [
+    "entry"
+  ],
+  "buildOption": {
+    // 跨端 API 检查（11706007）在 Android 侧必然大量命中：本工程大量使用平台专属 Kit
+    // （asset / avsession / backgroundTaskManager 等）。这里放行编译，把"哪些能力不可用"
+    // 交给运行时分派处理，而不是让编译期直接拒绝整个工程。
+    "ignoreCrossPlatform": true
+  }
+}

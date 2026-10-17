@@ -1,4 +1,5 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { MediaItem } from '../models/MediaItem';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { JellyfinImage } from './JellyfinImage';
@@ -46,9 +47,18 @@ export struct LibraryTile {
     }
     .width(ThemeConstants.LIBRARY_TILE_WIDTH)
     // 按下变暗：与 MediaCard 保持同一套按压反馈
+    // 可聚焦：遥控器光标要能停在媒体库瓦片上（TV 形态）
+    .focusable(true)
     .stateStyles({
       pressed: {
         .opacity(0.82)
+      },
+      focused: {
+        .border({
+          width: TvMode.focusRingWidth(),
+          color: this.colors().brandPrimary,
+          radius: ThemeConstants.CARD_RADIUS
+        })
       }
     })
     .onClick(() => {

@@ -9,6 +9,7 @@ import { SessionStore } from '../services/SessionStore';
 import { JellyfinNative } from '../plugins/JellyfinNative';
 import { PlaybackState } from '../common/PlaybackState';
 import { MusicPlayback } from '../common/MusicPlayback';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 
 const DOMAIN: number = 0x0000;
@@ -36,6 +37,8 @@ export default class EntryAbility extends UIAbility {
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, TAG, 'Ability onCreate');
+    // 电视形态判定要早于任何页面创建：焦点环/默认焦点等 UI 分支都会读它
+    TvMode.probeDeviceInfo();
     this.prepareCaBundle();
     SessionStore.init(this.context).then(() => {
       const cacheDir: string = this.context.cacheDir + '/jellyfin_images';
@@ -72,6 +75,13 @@ export default class EntryAbility extends UIAbility {
       AppViewModel.getInstance().notifyThemeChanged();
     } catch (_e) {
       AppViewModel.getInstance().systemDark = true;
+    }
+    try {
+      // Configuration 类型上没有 uiMode 声明（点属性编译不过），但运行期存在，
+      // 所以先序列化再交给 TvMode 解析；失败就保持"非电视"兜底。
+      TvMode.probeUiMode(JSON.stringify(this.context.config));
+    } catch (_e) {
+      hilog.warn(DOMAIN, TAG, 'uiMode 探测失败，按非电视处理：%{public}s', JSON.stringify(_e));
     }
     windowStage.loadContent('pages/SplashPage', (err) => {
       if (err.code) {

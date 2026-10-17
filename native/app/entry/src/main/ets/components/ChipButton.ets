@@ -1,4 +1,5 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 
 /**
@@ -89,6 +90,8 @@ export struct ChipButton {
     .shadow(this.selected && !this.isDanger()
       ? { radius: 6, color: ThemeConstants.withAlpha(this.colors().brandPrimary, 0.15), offsetX: 0, offsetY: 2 }
       : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+    // 可聚焦：遥控器光标要能停在筛选页签上，否则 D-pad 走不到筛选/排序那排
+    .focusable(true)
     .stateStyles({
       pressed: {
         .backgroundColor(this.isDanger()
@@ -96,6 +99,20 @@ export struct ChipButton {
           : (this.selected
             ? this.colors().brandPrimaryPressed
             : this.colors().chipBackgroundPressed))
+      },
+      // 焦点态（遥控器光标）：描边加粗并换成品牌色。
+      // 非电视设备的焦点环宽度是 0，必须回退成常态的 1vp 描边，
+      // 否则点一下 chip 边框会直接消失。
+      focused: {
+        .border({
+          width: TvMode.isTv() ? TvMode.focusRingWidth() : 1,
+          color: TvMode.isTv()
+            ? this.colors().brandPrimary
+            : (this.isDanger()
+              ? this.colors().errorLight
+              : (this.selected ? this.colors().brandPrimary : this.colors().divider)),
+          radius: ThemeConstants.CHIP_RADIUS
+        })
       }
     })
     .onClick(() => {

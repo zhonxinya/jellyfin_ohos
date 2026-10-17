@@ -27,6 +27,12 @@
 #include "version.h"
 
 // Player version header shares the name version.h; include via relative path.
+//
+// Android（ArkUI-X）暂不接 feature/player：它依赖 XComponent 的 OH_NativeXComponent 回调与
+// OH_NativeImage（TEXTURE 路径），前者在 Android 引擎里没有对应实现，后者是 OHOS 专有 API；
+// FFmpeg 也还没有 Android 产物。故整块播放能力在 Android 构建里裁掉（见下方同名守卫），
+// 播放相关 NAPI 改为返回"暂不支持"的桩，浏览/登录等其余能力不受影响。
+#ifndef __ANDROID__
 #include "../feature/player/version.h"
 // ── feature/player（可移植的播放能力）──────────────────────────────────
 // 取流由本工程注入：CDN/鉴权/https 都走 core 的 HttpClient
@@ -40,6 +46,7 @@
 #include "../feature/player/egl_renderer.h"
 // 官方 XComponent 原生渲染桥（OH_NativeXComponent 回调提供 window）
 #include "../feature/player/xcomponent_bridge.h"
+#endif // !__ANDROID__
 
 #include <atomic>
 #include <cctype>
@@ -53,7 +60,51 @@
 #include <sys/resource.h>
 #include <vector>
 
+#ifdef __ANDROID__
+// Android（ArkUI-X）没有 hilog。这里给出同名宏的**可格式化**垫片：
+// hilog 的格式串写作 `%{public}s`，Android 的 printf 不认识，直接透传会读错栈，
+// 所以先把 `%{public}` 前缀去掉、再把整数长度等修饰符原样交给 vsnprintf。
+// 只用于诊断日志，不含凭据（调用点自己保证）。
+#include <android/log.h>
+#include <cstdarg>
+#include <cstdio>
+namespace jellyfin_android_log {
+inline void Print(const char *tag, const char *fmt, ...)
+{
+    char sanitized[512];
+    size_t out = 0;
+    for (size_t i = 0; fmt != nullptr && fmt[i] != '\0' && out + 1 < sizeof(sanitized);) {
+        if (fmt[i] == '%' && fmt[i + 1] == '{') {
+            size_t j = i + 2;
+            while (fmt[j] != '\0' && fmt[j] != '}') {
+                ++j;
+            }
+            if (fmt[j] == '}') {
+                sanitized[out++] = '%';
+                i = j + 1;
+                continue;
+            }
+        }
+        sanitized[out++] = fmt[i++];
+    }
+    sanitized[out] = '\0';
+    char line[1024];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(line, sizeof(line), sanitized, args);
+    va_end(args);
+    __android_log_print(ANDROID_LOG_INFO, tag, "%s", line);
+}
+} // namespace jellyfin_android_log
+// hilog 的真实签名是 OH_LOG_Print(类型, 级别, 域, 标签, 格式, ...)：
+// 第 3 个参数是 **domain**、第 4 个才是 tag，别把它们当成 (tag, fmt)。
+#define OH_LOG_Print(logType, logLevel, domain, tag, fmt, ...) \
+    jellyfin_android_log::Print(tag, fmt, ##__VA_ARGS__)
+#define LOG_APP 0
+#define LOG_INFO 4
+#else
 #include <hilog/log.h>
+#endif
 #include <nlohmann/json.hpp>
 
 namespace {
@@ -62,6 +113,7 @@ namespace {
 constexpr const char *kNativeVersion = JELLYFIN_APP_VERSION "-native";
 
 
+#ifndef __ANDROID__
 /** 软解诊断日志（定义在本文件后部；取流计时等早于此处的代码需要前置声明） */
 void SoftLog(const std::string &message);
 
@@ -113,6 +165,7 @@ void EnsureRangeFetcher()
         });
     });
 }
+#endif // !__ANDROID__（取流注入仅供 feature/player 使用）
 
 jellyfin::JellyfinApiClient &Api()
 {
@@ -343,13 +396,20 @@ bool ReadStringArg(napi_env env, napi_callback_info info, size_t index, std::str
         out.clear();
         return false;
     }
-    size_t len = 0;
-    napi_get_value_string_utf8(env, args[index], nullptr, 0, &len);
-    out.assign(len, '\0');
-    if (len > 0) {
-        napi_get_value_string_utf8(env, args[index], &out[0], len + 1, &len);
-        out.resize(len);
+    // 不用"先查长度、再按长度分配"的两段式：ArkUI-X（Android）的
+    // napi_get_value_string_utf8 在 buffer=nullptr 的长度查询形式上返回值不可靠
+    // （实测把 41 字节的服务器地址报成 3，字符串被截成开头几个字符），
+    // 于是 URL 解析出 host="p"、登录请求发到错误的地址。
+    // 改成一次给足固定缓冲区、按实际拷贝长度构造，两种运行时都稳。
+    char buffer[8192];
+    size_t copied = 0;
+    const napi_status status =
+        napi_get_value_string_utf8(env, args[index], buffer, sizeof(buffer), &copied);
+    if (status != napi_ok) {
+        out.clear();
+        return false;
     }
+    out.assign(buffer, copied);
     return true;
 }
 
@@ -474,8 +534,14 @@ bool ReadBoolArg(napi_env env, napi_callback_info info, size_t index, bool &out)
 
 napi_value GetVersion(napi_env env, napi_callback_info /*info*/)
 {
+#ifdef __ANDROID__
+    // Android 构建不含 feature/player，没有 player 版本号可报
+    const std::string version = std::string(kNativeVersion) + ";" + jellyfin_core_version() +
+                                ";player-unavailable";
+#else
     const std::string version = std::string(kNativeVersion) + ";" + jellyfin_core_version() + ";" +
                                 jellyfin_player_version();
+#endif
     return ToNapiString(env, version);
 }
 
@@ -497,6 +563,11 @@ napi_value ConfigureServer(napi_env env, napi_callback_info info)
         return ToNapiJson(env, MakeResult(false, 0, "baseUrl required"));
     }
     const std::string normalized = jellyfin::NormalizeBaseUrl(baseUrl);
+#ifdef __ANDROID__
+    // 排查"地址在 Android 上被截断"：只记长度，不记地址本身（服务器地址属敏感信息）
+    __android_log_print(ANDROID_LOG_INFO, "JellyfinNet", "configureServer rawLen=%zu normalizedLen=%zu",
+                        baseUrl.size(), normalized.size());
+#endif
     if (normalized.empty()) {
         return ToNapiJson(env, MakeResult(false, 0, "Invalid baseUrl (expect http:// or https://)"));
     }
@@ -537,6 +608,9 @@ napi_value Login(napi_env env, napi_callback_info info)
     return RunAsync(env, [username, password]() {
         auto result = jellyfin::api::authenticateByName(Api(), username, password);
         if (!result.ok()) {
+            // 只记状态码：错误文本可能回显服务器地址或请求参数，属于敏感内容，不落日志
+            OH_LOG_Print(LOG_APP, LOG_INFO, 0x0000, "JellyfinAuth",
+                         "auth failed status=%{public}d", result.error.statusCode);
             return FromApi(result).dump();
         }
 
@@ -582,8 +656,10 @@ napi_value Logout(napi_env env, napi_callback_info /*info*/)
         CurrentPlayMethod.clear();
     }
     jellyfin::SessionManager::instance().clearAuth();
+#ifndef __ANDROID__
     std::string err;
     jellyfin::player::PlayerEngine::instance().stop(err);
+#endif
     return ToNapiJson(env, MakeResult(true, 200, "ok", nlohmann::json::object()));
 }
 
@@ -1314,6 +1390,7 @@ napi_value ReportPlaybackStopped(napi_env env, napi_callback_info info)
     });
 }
 
+#ifndef __ANDROID__
 /**
  * 软解播放会话（流式）：open / nextFrame / close / status。
  *
@@ -2552,6 +2629,18 @@ napi_value PlayerGetState(napi_env env, napi_callback_info /*info*/)
     return ToNapiJson(env, MakeResult(true, 200, "ok",
                                       jellyfin::player::PlayerEngine::instance().toJson()));
 }
+#else  // __ANDROID__
+/**
+ * Android 没有原生播放器（feature/player 未编译）。
+ *
+ * 所有播放相关导出一律注册成这个桩：ArkTS 侧调用不会撞上"函数不存在"而抛异常，
+ * 而是拿到结构一致的失败结果，UI 可以按普通错误展示。播放能力见 docs 的待办。
+ */
+napi_value AndroidUnsupported(napi_env env, napi_callback_info /*info*/)
+{
+    return ToNapiJson(env, MakeResult(false, 501, "Android 端暂不支持原生播放（无 FFmpeg/原生渲染）"));
+}
+#endif // !__ANDROID__
 
 nlohmann::json RequireAdmin()
 {
@@ -3603,6 +3692,7 @@ napi_value jellyfin_napi_init(napi_env env, napi_value exports)
         {"configureServer", nullptr, ConfigureServer, nullptr, nullptr, nullptr, napi_default,
          nullptr},
         {"setDeviceId", nullptr, SetDeviceId, nullptr, nullptr, nullptr, napi_default, nullptr},
+#ifndef __ANDROID__
         {"playerSoftDecodeProbe", nullptr, PlayerSoftDecodeProbe, nullptr, nullptr, nullptr,
          napi_default, nullptr},
         {"softPlayOpen", nullptr, SoftPlayOpen, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -3626,6 +3716,36 @@ napi_value jellyfin_napi_init(napi_env env, napi_value exports)
          nullptr},
         {"getXComponentTouchEvent", nullptr, GetXComponentTouchEvent, nullptr, nullptr, nullptr,
          napi_default, nullptr},
+#else
+        // Android：feature/player 未编译，这些名字全部指向同一个"暂不支持"桩，
+        // 保证 ArkTS 调用拿到的仍是 {ok:false,message} 结构而不是 TypeError。
+        {"playerSoftDecodeProbe", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr,
+         napi_default, nullptr},
+        {"softPlayOpen", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+        {"softPlayInitRenderer", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr,
+         napi_default, nullptr},
+        {"softPlayNextFrame", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+        {"softPlayRenderLast", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+        {"softPlayStatus", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+        {"softPlayClose", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+        {"softPlaySeek", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+        {"softPlaySetScale", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+        {"softPlayDumpFrame", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+        {"softPlaySelfTest", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+        {"renderTargetProbe", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+        {"getXComponentTouchEvent", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr,
+         napi_default, nullptr},
+#endif // !__ANDROID__
         {"login", nullptr, Login, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"logout", nullptr, Logout, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"restoreSession", nullptr, RestoreSession, nullptr, nullptr, nullptr, napi_default,
@@ -3674,6 +3794,7 @@ napi_value jellyfin_napi_init(napi_env env, napi_value exports)
          napi_default, nullptr},
         {"reportPlaybackStopped", nullptr, ReportPlaybackStopped, nullptr, nullptr, nullptr,
          napi_default, nullptr},
+#ifndef __ANDROID__
         {"playerOpen", nullptr, PlayerOpen, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"playerPlay", nullptr, PlayerPlay, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"playerPause", nullptr, PlayerPause, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -3681,6 +3802,20 @@ napi_value jellyfin_napi_init(napi_env env, napi_value exports)
         {"playerStop", nullptr, PlayerStop, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"playerGetState", nullptr, PlayerGetState, nullptr, nullptr, nullptr, napi_default,
          nullptr},
+#else
+        {"playerOpen", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+        {"playerPlay", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+        {"playerPause", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+        {"playerSeek", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+        {"playerStop", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+        {"playerGetState", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+#endif // !__ANDROID__
         {"adminListUsers", nullptr, AdminListUsers, nullptr, nullptr, nullptr, napi_default,
          nullptr},
         {"adminListDevices", nullptr, AdminListDevices, nullptr, nullptr, nullptr, napi_default,
@@ -3770,8 +3905,10 @@ napi_value jellyfin_napi_init(napi_env env, napi_value exports)
          nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
+#ifndef __ANDROID__
     // 官方 XComponent 原生渲染入口：ArkUI 会把 XComponent 的 OH_NativeXComponent 注入到本模块 exports
     // （前提：ArkTS 侧 XComponent 指定 libraryname 指向本模块）
     jellyfin::player::XComponentBridge::Register(env, exports);
+#endif
     return exports;
 }

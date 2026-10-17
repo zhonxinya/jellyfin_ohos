@@ -4,6 +4,7 @@ import { SessionStore } from '../services/SessionStore';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { UiState } from '../common/UiState';
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { PrimaryButton } from '../components/PrimaryButton';
 
 @Entry
@@ -61,6 +62,7 @@ struct ServerPage {
         .width('100%')
 
       TextInput({ text: this.serverUrl, placeholder: 'https://jellyfin.example.com' })
+        .id('server-url')
         .width('100%')
         .height(ThemeConstants.INPUT_HEIGHT)
         .fontSize(ThemeConstants.BODY_MEDIUM)
@@ -69,6 +71,10 @@ struct ServerPage {
         .placeholderColor(this.colors().textTertiary)
         // 圆角写进 border（先 borderRadius 再 border 会重置圆角）
         .border({ width: 1, color: this.colors().divider, radius: ThemeConstants.COVER_RADIUS })
+        // 电视上没有"点一下输入框"这一步：光标必须自己落在首屏第一个可输入处
+        .onAppear(() => {
+          TvMode.requestFocus(this.getUIContext(), 'server-url');
+        })
         .onChange((value: string) => {
           this.serverUrl = value;
         })

@@ -1,4 +1,5 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { MediaItem } from '../models/MediaItem';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { JellyfinImage } from './JellyfinImage';
@@ -165,9 +166,20 @@ export struct MediaCard {
     .justifyContent(FlexAlign.Start)
     .alignItems(HorizontalAlign.Start)
     // 按下变暗：点卡片要有即时的手感反馈（此前只有点击回调，视觉上毫无反应）
+    // 可聚焦：遥控器 D-pad 需要光标落点，卡片不 focusable 时焦点进不了网格
+    .focusable(true)
     .stateStyles({
       pressed: {
         .opacity(0.82)
+      },
+      // 焦点态 = 遥控器光标：品牌色描边，画在盒内（不撑大格子，整行不会抖）。
+      // 宽度由 TvMode 决定：触屏设备为 0（描边消失），电视上 3vp。
+      focused: {
+        .border({
+          width: TvMode.focusRingWidth(),
+          color: this.colors().brandPrimary,
+          radius: ThemeConstants.CARD_RADIUS
+        })
       }
     })
     .onClick(() => {

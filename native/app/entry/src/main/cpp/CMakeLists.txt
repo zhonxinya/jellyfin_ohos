@@ -26,6 +26,13 @@ file(GLOB_RECURSE PLAYER_SOURCES CONFIGURE_DEPENDS
   "${PLAYER_ROOT}/*.cpp"
 )
 
+# Android（ArkUI-X）：暂不编 feature/player —— 它依赖 XComponent 的 OH_NativeXComponent 回调、
+# OH_NativeImage（TEXTURE 路径）与 FFmpeg 的 OHOS 产物，这三样在 Android 侧都还没有对应实现。
+# 播放相关 NAPI 由 jellyfin_napi.cpp 的 __ANDROID__ 分支注册成"暂不支持"的桩，其余能力不受影响。
+if(CMAKE_SYSTEM_NAME STREQUAL "Android")
+  set(PLAYER_SOURCES "")
+endif()
+
 set(MBEDTLS_DIR "${THIRD_PARTY_ROOT}/mbedtls")
 file(GLOB MBEDTLS_SOURCES CONFIGURE_DEPENDS "${MBEDTLS_DIR}/library/*.c")
 
@@ -125,21 +132,37 @@ if(PTHREAD_LIB)
   target_link_libraries(jellyfin_native PUBLIC ${PTHREAD_LIB})
 endif()
 
-target_link_libraries(jellyfin_native PUBLIC
-  libace_napi.z.so
-  libhilog_ndk.z.so
-  # 官方 XComponent 原生接口（OH_NativeXComponent_*）：EGL/GLES 渲染到 XComponent 的官方入口
-  libace_ndk.z.so
-)
+if(CMAKE_SYSTEM_NAME STREQUAL "Android")
+  # ArkUI-X 引擎库（libarkui_android.so）导出 napi_* 与 HiLogPrint，Android 侧用它替代
+  # OHOS 的 libace_napi.z.so / libhilog_ndk.z.so；头文件由引擎库同级的 include 目录提供。
+  if(NOT DEFINED ARKUIX_ANDROID_ENGINE_LIB)
+    message(FATAL_ERROR
+      "Android 构建需指定 -DARKUIX_ANDROID_ENGINE_LIB=<arkui-x engine/lib/arkui/<abi>/libarkui_android.so>")
+  endif()
+  get_filename_component(_arkuix_abi_dir ${ARKUIX_ANDROID_ENGINE_LIB} DIRECTORY)
+  get_filename_component(_arkuix_arkui_dir ${_arkuix_abi_dir} DIRECTORY)
+  get_filename_component(_arkuix_lib_dir ${_arkuix_arkui_dir} DIRECTORY)
+  include_directories(${_arkuix_lib_dir}/include)
+  add_library(arkui_android SHARED IMPORTED GLOBAL)
+  set_target_properties(arkui_android PROPERTIES IMPORTED_LOCATION ${ARKUIX_ANDROID_ENGINE_LIB})
+  target_link_libraries(jellyfin_native PUBLIC arkui_android log)
+else()
+  target_link_libraries(jellyfin_native PUBLIC
+    libace_napi.z.so
+    libhilog_ndk.z.so
+    # 官方 XComponent 原生接口（OH_NativeXComponent_*）：EGL/GLES 渲染到 XComponent 的官方入口
+    libace_ndk.z.so
+  )
 
-# 软解渲染：EGL + GLES3 把解码帧直接画进 XComponent surface；
-# native_window 用于从 surfaceId 创建 EGLNativeWindowType。
-target_link_libraries(jellyfin_native PUBLIC
-  EGL
-  GLESv3
-  native_window
-  native_image
-)
+  # 软解渲染：EGL + GLES3 把解码帧直接画进 XComponent surface；
+  # native_window 用于从 surfaceId 创建 EGLNativeWindowType。
+  target_link_libraries(jellyfin_native PUBLIC
+    EGL
+    GLESv3
+    native_window
+    native_image
+  )
+endif()
 
 # ── FFmpeg 软解码（预编译库已入库，构建期仅在失效时重编译）─────────────────────
 # FFmpeg 7.1 的**源码随仓库提交**在 native/third_party/ffmpeg/source/，
@@ -182,7 +205,7 @@ endfunction()
 
 jellyfin_resolve_ffmpeg(FFMPEG_LINK_DIR)
 
-if(NOT FFMPEG_LINK_DIR AND JELLYFIN_FFMPEG_AUTOBUILD)
+if(NOT FFMPEG_LINK_DIR AND JELLYFIN_FFMPEG_AUTOBUILD AND NOT CMAKE_SYSTEM_NAME STREQUAL "Android")
   set(FFMPEG_SOURCE_DIR "${THIRD_PARTY_ROOT}/ffmpeg/source")
   set(FFMPEG_BUILD_SCRIPT "${NATIVEROOT}/../scripts/build_ffmpeg_ohos.sh")
   if(EXISTS "${FFMPEG_SOURCE_DIR}/configure" AND EXISTS "${FFMPEG_BUILD_SCRIPT}")

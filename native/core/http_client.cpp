@@ -17,6 +17,11 @@
 #include <string>
 #include <vector>
 
+#ifdef __ANDROID__
+// ArkUI-X 下 hilog 不可用；core 不依赖平台日志，网络排查只在 Android 分支直连 liblog
+#include <android/log.h>
+#endif
+
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -133,6 +138,13 @@ int ConnectTcp(const std::string &host, int port, int timeoutSec, std::string &e
     addrinfo *res = nullptr;
     const std::string portStr = std::to_string(port);
     int gai = getaddrinfo(host.c_str(), portStr.c_str(), &hints, &res);
+#ifdef __ANDROID__
+    // Android 端排查用：只记主机名长度与 gai 错误码。
+    // 服务器地址属敏感信息，禁止落日志，所以这里刻意不打印 host 本身。
+    // （ArkUI-X 下 hilog 不可用，core 又刻意不依赖平台日志，这里只在 Android 分支直连 liblog。）
+    __android_log_print(ANDROID_LOG_INFO, "JellyfinNet", "getaddrinfo hostLen=%zu port=%d gai=%d",
+                        host.size(), port, gai);
+#endif
     if (gai != 0) {
         error = std::string("DNS lookup failed: ") + gai_strerror(gai);
         return -1;
@@ -351,6 +363,14 @@ HttpResponse HttpClient::request(const std::string &method, const std::string &u
     if (!ParseHttpUrl(url, parsed, resp.error)) {
         return resp;
     }
+#ifdef __ANDROID__
+    // 只记长度与主机长度（不记地址本身）：用于定位 Android 上的 URL/主机截断，
+    // 以及确认 POST 请求体确实发出去了（服务端 500 时这是第一个要排除的）
+    __android_log_print(ANDROID_LOG_INFO, "JellyfinNet",
+                        "request %s urlLen=%zu pathLen=%zu hostLen=%zu bodyLen=%zu",
+                        method.c_str(), url.size(), parsed.path.size(), parsed.host.size(),
+                        body.size());
+#endif
 
     const bool useTls = parsed.scheme == "https";
     int sock = ConnectTcp(parsed.host, parsed.port, connectTimeoutSec_, resp.error);
