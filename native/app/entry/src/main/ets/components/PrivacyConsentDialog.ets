@@ -78,9 +78,17 @@ export struct PrivacyConsentDialog {
             .fontColor(this.colors().textSecondary)
             .backgroundColor(this.colors().cardBackground)
             .border({ width: 1, color: this.colors().divider, radius: ThemeConstants.BUTTON_RADIUS })
+            .focusable(true)
             .stateStyles({
               pressed: {
                 .backgroundColor(this.colors().surfacePressed)
+              },
+              focused: {
+                .border({
+                  width: TvMode.focusRingWidth(),
+                  color: this.colors().textPrimary,
+                  radius: ThemeConstants.BUTTON_RADIUS
+                })
               }
             })
             .onClick(() => {

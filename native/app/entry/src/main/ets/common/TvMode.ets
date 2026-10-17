@@ -1,6 +1,7 @@
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { UIContext } from '@kit.ArkUI';
 import hilog from '@ohos.hilog';
+import { ThemeConstants } from './ThemeConstants';
 
 /**
  * 电视形态（Android TV / 机顶盒）判定与 TV 专属 UI 开关。
@@ -22,6 +23,17 @@ import hilog from '@ohos.hilog';
  * 任一命中即判定为电视。取不到任何信号时按**非电视**处理（触屏是主目标，保守更安全）。
  */
 export class TvMode {
+  /**
+   * OHOS MMI 键码。ArkUI-X 的 Android 适配层在引擎内把 Android 键码翻译成这些值；
+   * ArkTS 侧收到的 `KeyEvent.keyCode` 就是它们（不是 Android 的 19/20/21/22）。
+   */
+  static readonly KEY_DPAD_UP: number = 2012;
+  static readonly KEY_DPAD_DOWN: number = 2013;
+  static readonly KEY_DPAD_LEFT: number = 2014;
+  static readonly KEY_DPAD_RIGHT: number = 2015;
+  static readonly KEY_ENTER: number = 2054;
+  static readonly KEY_ESCAPE: number = 2070;
+
   private static deviceTypeTv: boolean = false;
   private static uiModeTv: boolean = false;
   private static probed: boolean = false;
@@ -72,6 +84,39 @@ export class TvMode {
     return TvMode.isTv() ? 3 : 0;
   }
 
+  /** 表单最大宽度：电视上放宽，手机保持原宽度。 */
+  static formMaxWidth(): number {
+    return TvMode.isTv() ? ThemeConstants.TV_FORM_MAX_WIDTH : ThemeConstants.FORM_MAX_WIDTH;
+  }
+
+  /**
+   * 输入框内的上下键导航。
+   *
+   * 为什么需要它：TextInput 获得焦点后会把方向键用于移动光标，遥控器到了输入框里
+   * 就再也走不到下方的按钮（电视上实测：DOWN 无任何反应）。这里把上下键改写成
+   * "聚焦相邻控件"，调用方在返回 true 时停止事件传播。
+   *
+   * @param prevId UP 键要去的控件 id，空字符串表示不处理 UP
+   * @param nextId DOWN 键要去的控件 id，空字符串表示不处理 DOWN
+   */
+  static handleInputVerticalNav(uiContext: UIContext, event: KeyEvent,
+                                prevId: string, nextId: string): boolean {
+    if (!TvMode.isTv() || event.type !== KeyType.Down) {
+      return false;
+    }
+    let target: string = '';
+    if (event.keyCode === TvMode.KEY_DPAD_UP) {
+      target = prevId;
+    } else if (event.keyCode === TvMode.KEY_DPAD_DOWN) {
+      target = nextId;
+    }
+    if (target.length === 0) {
+      return false;
+    }
+    TvMode.requestFocus(uiContext, target);
+    return true;
+  }
+
   /**
    * 把光标放到指定 id 的组件上 —— 只在电视形态生效。
    *
@@ -85,7 +130,11 @@ export class TvMode {
       return;
     }
     try {
-      uiContext.getFocusController().requestFocus(id);
+      const controller = uiContext.getFocusController();
+      // 电视没有触摸：ArkUI 默认可能在 touch-mode 下把焦点系统置为非激活，
+      // 此时节点虽标记 focused，方向键/确认键却不会触发导航与点击。每次要焦点时一并激活。
+      controller.activate(true);
+      controller.requestFocus(id);
     } catch (_e) {
       hilog.warn(0x0000, 'TvMode', 'requestFocus(%{public}s) 不可用', id);
     }

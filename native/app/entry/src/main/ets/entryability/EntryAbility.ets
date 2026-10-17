@@ -4,7 +4,7 @@ import Want from '@ohos.app.ability.Want';
 import ConfigurationConstant from '@ohos.app.ability.ConfigurationConstant';
 import window from '@ohos.window';
 import hilog from '@ohos.hilog';
-import fs from '@ohos.file.fs';
+import util from '@ohos.util';
 import { SessionStore } from '../services/SessionStore';
 import { JellyfinNative } from '../plugins/JellyfinNative';
 import { PlaybackState } from '../common/PlaybackState';
@@ -17,21 +17,19 @@ const TAG: string = 'EntryAbility';
 
 export default class EntryAbility extends UIAbility {
   /**
-   * 把随包内置的 Mozilla CA 根证书（resources/rawfile/cacert.pem）释放到沙箱，
-   * 再交给原生层用于 HTTPS 证书校验。放在 onCreate 里先于任何网络请求执行。
+   * 把随包内置的 Mozilla CA 根证书（resources/rawfile/cacert.pem）交给原生层。
+   * 直接传 PEM 文本而不落地文件：ArkUI-X/Android 的沙箱目录与原生层看到的路径不一致，
+   * "先写文件再按路径解析"会失败（表现为所有 https 请求报"未加载 CA 根证书"）。
    */
   private prepareCaBundle(): void {
     try {
-      const target: string = this.context.cacheDir + '/cacert.pem';
       const data: Uint8Array = this.context.resourceManager.getRawFileContentSync('cacert.pem');
-      const file = fs.openSync(target, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
-      fs.writeSync(file.fd, data.buffer);
-      fs.closeSync(file);
-      const result: string = JellyfinNative.setCaBundlePath(target);
+      const pem: string = util.TextDecoder.create('utf-8').decode(data);
+      const result: string = JellyfinNative.setCaBundlePem(pem);
       hilog.info(DOMAIN, TAG, 'CA bundle ready (%{public}d bytes): %{public}s',
         data.byteLength, result);
     } catch (error) {
-      hilog.error(DOMAIN, TAG, 'CA bundle 释放失败：%{public}s', JSON.stringify(error));
+      hilog.error(DOMAIN, TAG, 'CA bundle 加载失败：%{public}s', JSON.stringify(error));
     }
   }
 

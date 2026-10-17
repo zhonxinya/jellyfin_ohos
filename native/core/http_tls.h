@@ -9,8 +9,8 @@ namespace jellyfin {
  * Wraps a connected TCP socket with TLS (mbedTLS) for HTTPS.
  *
  * 证书校验：默认**要求**校验（MBEDTLS_SSL_VERIFY_REQUIRED）并同时校验主机名。
- * CA 根证书由宿主（ArkTS）在启动时通过 `SetCaBundlePath()` 指定一个 PEM 文件路径
- * （应用内自带 Mozilla CA bundle，脱机可用）；未配置或加载失败时 https 连接会**失败并报错**，
+ * CA 根证书由宿主（ArkTS）在启动时通过 `SetCaBundlePem()`（或 `SetCaBundlePath()`）指定，
+ * 应用内自带 Mozilla CA bundle，脱机可用；未配置或加载失败时 https 连接会**失败并报错**，
  * 而不是静默跳过校验（旧实现用 VERIFY_OPTIONAL + 空 CA 链，等于不校验，可被中间人攻击）。
  */
 class TlsSession {
@@ -26,6 +26,14 @@ public:
      * @return 是否成功解析出至少一张证书
      */
     static bool SetCaBundlePath(const std::string &pemPath);
+
+    /**
+     * 直接以 PEM 文本设置 CA 根证书（进程级，一次即可）。
+     * 供宿主在无法可靠落地文件时使用（ArkUI-X/Android 的沙箱目录与原生层不一致），
+     * 免去"先写文件再按路径解析"的一步。
+     * @return 是否成功解析出至少一张证书
+     */
+    static bool SetCaBundlePem(const std::string &pem);
 
     /** 当前是否已加载 CA 根证书（供状态查询/诊断） */
     static bool HasCaBundle();

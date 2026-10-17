@@ -47,6 +47,27 @@ bool TlsSession::SetCaBundlePath(const std::string &pemPath)
     return g_caLoaded;
 }
 
+bool TlsSession::SetCaBundlePem(const std::string &pem)
+{
+    std::lock_guard<std::mutex> lock(g_caMutex);
+    if (!g_caInited) {
+        mbedtls_x509_crt_init(&g_caBundle);
+        g_caInited = true;
+    }
+    g_caLoaded = false;
+    if (pem.empty()) {
+        return false;
+    }
+    // mbedtls 要求缓冲区以 '\0' 结尾；PEM 是文本，直接传 string 的 C 串即可。
+    const int rc = mbedtls_x509_crt_parse(
+        &g_caBundle, reinterpret_cast<const unsigned char *>(pem.c_str()), pem.size() + 1);
+    if (rc < 0) {
+        return false;
+    }
+    g_caLoaded = g_caBundle.next != nullptr;
+    return g_caLoaded;
+}
+
 bool TlsSession::HasCaBundle()
 {
     std::lock_guard<std::mutex> lock(g_caMutex);

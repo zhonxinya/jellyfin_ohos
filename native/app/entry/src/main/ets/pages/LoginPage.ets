@@ -8,6 +8,7 @@ import { SecondaryButton } from '../components/SecondaryButton';
 import { JsonUtil } from '../common/JsonUtil';
 import { UiState } from '../common/UiState';
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { PageHeader } from '../components/PageHeader';
 
 @Entry
@@ -97,78 +98,85 @@ struct LoginPage {
       })
       Scroll() {
         Column() {
-          Row() {
-            SymbolGlyph($r('sys.symbol.film'))
-              .fontSize(ThemeConstants.ICON_LOGO)
-              .fontColor([this.colors().brandPrimary])
-          }
-          .width('100%')
-          .justifyContent(FlexAlign.Center)
-          .margin({ bottom: 16 })
-
-          Text(this.serverLabel.length > 0 ? this.serverLabel : 'Jellyfin')
-            .fontSize(ThemeConstants.TITLE_LARGE)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.colors().textPrimary)
+          Column() {
+            Row() {
+              SymbolGlyph($r('sys.symbol.film'))
+                .fontSize(ThemeConstants.ICON_LOGO)
+                .fontColor([this.colors().brandPrimary])
+            }
             .width('100%')
-            .textAlign(TextAlign.Center)
+            .justifyContent(FlexAlign.Center)
+            .margin({ bottom: 16 })
 
-          Text(this.serverLabel.length > 0 ? AppViewModel.getInstance().serverUrl : '')
-            .fontSize(ThemeConstants.META_SMALL)
-            .fontColor(this.colors().textTertiary)
-            .width('100%')
-            .textAlign(TextAlign.Center)
-            .margin({ bottom: 28 })
-
-          LoginTextInput({
-            text: this.username,
-            placeholder: '用户名',
-            icon: $r('sys.symbol.person'),
-            onChange: (value: string) => { this.username = value; }
-          })
-            .width('100%')
-
-          SecurePasswordInput({
-            text: this.password,
-            obscure: this.obscurePassword,
-            onChange: (v: string) => { this.password = v; },
-            onSubmit: () => { this.onLogin(); },
-            onToggleObscure: () => { this.obscurePassword = !this.obscurePassword; }
-          })
-            .margin({ top: 16 })
-
-          if (this.status === UiState.ERROR && this.errorMsg.length > 0) {
-            Text(this.errorMsg)
-              .fontSize(ThemeConstants.META_MEDIUM)
-              .fontColor(this.colors().error)
+            Text(this.serverLabel.length > 0 ? this.serverLabel : 'Jellyfin')
+              .fontSize(ThemeConstants.TITLE_LARGE)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.colors().textPrimary)
               .width('100%')
               .textAlign(TextAlign.Center)
-              .margin({ top: 12 })
+
+            Text(this.serverLabel.length > 0 ? AppViewModel.getInstance().serverUrl : '')
+              .fontSize(ThemeConstants.META_SMALL)
+              .fontColor(this.colors().textTertiary)
+              .width('100%')
+              .textAlign(TextAlign.Center)
+              .margin({ bottom: 28 })
+
+            LoginTextInput({
+              text: this.username,
+              placeholder: '用户名',
+              icon: $r('sys.symbol.person'),
+              controlId: 'login-username',
+              nextId: 'login-password',
+              onChange: (value: string) => { this.username = value; }
+            })
+              .width('100%')
+
+            SecurePasswordInput({
+              text: this.password,
+              obscure: this.obscurePassword,
+              onChange: (v: string) => { this.password = v; },
+              onSubmit: () => { this.onLogin(); },
+              onToggleObscure: () => { this.obscurePassword = !this.obscurePassword; }
+            })
+              .margin({ top: 16 })
+
+            if (this.status === UiState.ERROR && this.errorMsg.length > 0) {
+              Text(this.errorMsg)
+                .fontSize(ThemeConstants.META_MEDIUM)
+                .fontColor(this.colors().error)
+                .width('100%')
+                .textAlign(TextAlign.Center)
+                .margin({ top: 12 })
+            }
+
+            // 主按钮：参考项目规格（48vp / 12vp 圆角 / 品牌实底 / 品牌微光投影），加载中切换文案并禁用
+            PrimaryButton({
+              label: this.status === UiState.LOADING ? '登录中…' : '登录',
+              buttonEnabled: this.status !== UiState.LOADING,
+              controlId: 'login-submit',
+              onTap: () => {
+                this.onLogin();
+              }
+            })
+              .margin({ top: 24 })
+
+            // 次级按钮：浅底 + 1vp 描边（参考项目 SecondaryButton）
+            SecondaryButton({
+              label: '更换服务器',
+              compact: true,
+              controlId: 'login-change-server',
+              onTap: () => {
+                router.replaceUrl({ url: 'pages/ServerPage' });
+              }
+            })
+              .margin({ top: 10 })
           }
-
-          // 主按钮：参考项目规格（48vp / 12vp 圆角 / 品牌实底 / 品牌微光投影），加载中切换文案并禁用
-          PrimaryButton({
-            label: this.status === UiState.LOADING ? '登录中…' : '登录',
-            buttonEnabled: this.status !== UiState.LOADING,
-            onTap: () => {
-              this.onLogin();
-            }
-          })
-            .margin({ top: 24 })
-
-          // 次级按钮：浅底 + 1vp 描边（参考项目 SecondaryButton）
-          SecondaryButton({
-            label: '更换服务器',
-            compact: true,
-            onTap: () => {
-              router.replaceUrl({ url: 'pages/ServerPage' });
-            }
-          })
-            .margin({ top: 10 })
+          .padding({ left: 24, right: 24, top: 24, bottom: 24 })
+          .width('100%')
+          .constraintSize({ maxWidth: TvMode.formMaxWidth() })
         }
-        .padding({ left: 24, right: 24, top: 24, bottom: 24 })
         .width('100%')
-        .constraintSize({ maxWidth: ThemeConstants.FORM_MAX_WIDTH })
       }
       .layoutWeight(1)
       .width('100%')
@@ -177,6 +185,10 @@ struct LoginPage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.colors().pageBackground)
+    // 电视上把初始光标放在「登录」：放在输入框会一进页面就弹软键盘
+    .onAppear(() => {
+      TvMode.requestFocus(this.getUIContext(), 'login-submit');
+    })
   }
 }
 
@@ -185,6 +197,10 @@ struct LoginTextInput {
   @Prop text: string = '';
   @Prop placeholder: string = '';
   @Prop icon: Resource = $r('sys.symbol.person');
+  /** 供焦点控制器 requestFocus 使用 */
+  @Prop controlId: string = '';
+  /** 电视上按软键盘「下一项」/DOWN 时聚焦的控件 id */
+  @Prop nextId: string = '';
   onChange: (value: string) => void = (_value: string) => {};
 
   private colors(): ThemeColors {
@@ -203,6 +219,7 @@ struct LoginTextInput {
         .justifyContent(FlexAlign.Center)
         .alignItems(VerticalAlign.Center)
       TextInput({ text: this.text, placeholder: this.placeholder })
+        .id(this.controlId)
         .layoutWeight(1)
         .height(ThemeConstants.INPUT_HEIGHT)
         .fontSize(ThemeConstants.BODY_MEDIUM)
@@ -210,6 +227,23 @@ struct LoginTextInput {
         .placeholderColor(this.colors().textTertiary)
         .backgroundColor(Color.Transparent)
         .enterKeyType(EnterKeyType.Next)
+        .stateStyles({
+          focused: {
+            .border({
+              width: TvMode.isTv() ? 2 : 1,
+              color: this.colors().brandPrimary,
+              radius: ThemeConstants.COVER_RADIUS
+            })
+          }
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(this.getUIContext(), event, '', this.nextId)) {
+            event.stopPropagation();
+          }
+        })
+        .onSubmit(() => {
+          TvMode.requestFocus(this.getUIContext(), this.nextId);
+        })
         .onChange((value: string) => {
           this.onChange(value);
         })
@@ -247,6 +281,7 @@ struct SecurePasswordInput {
         .justifyContent(FlexAlign.Center)
         .alignItems(VerticalAlign.Center)
       TextInput({ text: this.text, placeholder: '密码' })
+        .id('login-password')
         .layoutWeight(1)
         .height(ThemeConstants.INPUT_HEIGHT)
         .type(this.obscure ? InputType.Password : InputType.Normal)
@@ -255,6 +290,21 @@ struct SecurePasswordInput {
         .fontColor(this.colors().textPrimary)
         .placeholderColor(this.colors().textTertiary)
         .enterKeyType(EnterKeyType.Done)
+        .stateStyles({
+          focused: {
+            .border({
+              width: TvMode.isTv() ? 2 : 1,
+              color: this.colors().brandPrimary,
+              radius: ThemeConstants.COVER_RADIUS
+            })
+          }
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+            'login-username', 'login-submit')) {
+            event.stopPropagation();
+          }
+        })
         .onChange((value: string) => {
           this.onChange(value);
         })
@@ -266,10 +316,21 @@ struct SecurePasswordInput {
           .fontSize(ThemeConstants.TITLE_LARGE)
           .fontColor([this.colors().textTertiary])
       }
+        .id('login-eye')
         .width(ThemeConstants.INPUT_HEIGHT)
         .height(ThemeConstants.INPUT_HEIGHT)
         .padding(0)
         .backgroundColor(Color.Transparent)
+        .focusable(true)
+        .stateStyles({
+          focused: {
+            .border({
+              width: TvMode.focusRingWidth(),
+              color: this.colors().brandPrimary,
+              radius: ThemeConstants.INPUT_HEIGHT / 2
+            })
+          }
+        })
         .onClick(() => {
           this.onToggleObscure();
         })

@@ -78,6 +78,21 @@ ENGINE_LIB="$ARKUI_X_SDK/24/arkui-x/engine/lib/arkui/$ENGINE_SUBDIR/libarkui_and
   exit 1
 }
 
+# ---- 0) 覆盖平台胶水代码 ----
+# .arkui-x/android 由 ace modify 生成且不入库，重新生成会丢掉自定义 Activity
+# （EntryEntryAbilityActivity 里的遥控器焦点兜底）。overlay 按 .arkui-x/android
+# 的相对路径存放，构建前整棵覆盖；源码本身仍以 overlay 目录为唯一入库副本。
+OVERLAY_DIR="$APP_DIR/android-overlay"
+if [ -d "$OVERLAY_DIR" ]; then
+  while IFS= read -r -d '' src; do
+    rel="${src#"$OVERLAY_DIR"/}"
+    dst="$ANDROID_DIR/$rel"
+    mkdir -p "$(dirname "$dst")"
+    cp -f "$src" "$dst"
+    echo "    -> overlay $rel"
+  done < <(find "$OVERLAY_DIR" -type f -print0)
+fi
+
 # ---- 1) NDK 交叉编译原生模块（Android 目标），产物进 gradle jniLibs ----
 JNI_ABI_DIR="$ANDROID_DIR/app/libs/$ABI"
 mkdir -p "$JNI_ABI_DIR"
@@ -150,6 +165,19 @@ if [ "$ACE_STATUS" -ne 0 ] || grep -q 'COMPILE RESULT:FAIL' "$ACE_LOG"; then
   exit 1
 fi
 rm -f "$ACE_LOG"
+
+# ace 打包阶段可能重新生成平台工程，把上面覆盖的 Activity 覆盖回去；丢了这个文件
+# 电视上表现为遥控器完全无响应，必须在这里拦住。
+if [ -d "$OVERLAY_DIR" ]; then
+  while IFS= read -r -d '' src; do
+    rel="${src#"$OVERLAY_DIR"/}"
+    if [ -f "$ANDROID_DIR/$rel" ] && ! cmp -s "$src" "$ANDROID_DIR/$rel"; then
+      echo "错误：ace 打包覆盖了 overlay 文件 $rel，遥控器焦点修复会丢失。" >&2
+      echo "      请检查 ace 版本行为后再构建（可把覆盖步骤移到 ace 之后重试）。" >&2
+      exit 1
+    fi
+  done < <(find "$OVERLAY_DIR" -type f -print0)
+fi
 
 APK_FILE="$(find "$OUT" -name '*.apk' -print 2>/dev/null | head -n 1)"
 [ -n "$APK_FILE" ] || { echo "错误：未找到 APK 产物（$OUT）" >&2; exit 1; }

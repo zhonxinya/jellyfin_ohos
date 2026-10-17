@@ -231,6 +231,7 @@ declare module 'libjellyfin_native.so' {
     fetchSubtitleText(url: string): string;
     setImageCacheDir(dir: string): string;
     setCaBundlePath(path: string): string;
+    setCaBundlePem(pem: string): string;
     hasCaBundle(): string;
     loadImage(url: string): string;
     clearImageCache(): string;

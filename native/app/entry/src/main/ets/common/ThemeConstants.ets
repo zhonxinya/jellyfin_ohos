@@ -249,6 +249,8 @@ export class ThemeConstants {
   static readonly LIST_THUMB_RADIUS: number = 8;
   static readonly PAGE_SIZE: number = 40;
   static readonly FORM_MAX_WIDTH: number = 420;
+  /** 电视上表单放宽：手机宽度居中到 1280vp 屏幕里会显得很窄 */
+  static readonly TV_FORM_MAX_WIDTH: number = 640;
   static readonly SETTINGS_MAX_WIDTH: number = 720;
   static readonly DETAIL_POSTER_WIDTH_LEGACY: number = 130;
   static readonly TITLE_SMALL: number = 14;

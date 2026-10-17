@@ -1,4 +1,5 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 
 /**
@@ -13,6 +14,8 @@ export struct SecondaryButton {
   @Prop buttonEnabled: boolean = true;
   @Prop fullWidth: boolean = true;
   @Prop compact: boolean = false;
+  /** 供焦点控制器 requestFocus 使用的组件 id（电视上把光标放到次级按钮） */
+  @Prop controlId: string = '';
   onTap: () => void = () => {};
 
   private colors(): ThemeColors {
@@ -28,6 +31,7 @@ export struct SecondaryButton {
 
   build() {
     Button(this.label, { type: ButtonType.Normal, stateEffect: false })
+      .id(this.controlId)
       .height(this.compact ? ThemeConstants.BUTTON_HEIGHT_COMPACT : ThemeConstants.BUTTON_HEIGHT)
       .fontSize(this.compact ? ThemeConstants.BODY_MEDIUM : ThemeConstants.TITLE_MEDIUM)
       .fontWeight(FontWeight.Medium)
@@ -42,9 +46,18 @@ export struct SecondaryButton {
         color: ThemeConstants.withAlpha(this.colors().brandPrimary, 0.4),
         radius: ThemeConstants.BUTTON_RADIUS
       })
+      // 可聚焦：遥控器要能把光标移到次级按钮上（更换服务器/取消这类操作）
+      .focusable(true)
       .stateStyles({
         pressed: {
           .backgroundColor(this.colors().brandPrimaryLightPressed)
+        },
+        focused: {
+          .border({
+            width: TvMode.focusRingWidth(),
+            color: this.colors().brandPrimary,
+            radius: ThemeConstants.BUTTON_RADIUS
+          })
         }
       })
       .onClick(() => {

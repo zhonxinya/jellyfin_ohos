@@ -413,6 +413,40 @@ bool ReadStringArg(napi_env env, napi_callback_info info, size_t index, std::str
     return true;
 }
 
+/**
+ * 读取大字符串（CA PEM 约 190KB）：ReadStringArg 的 8KB 固定缓冲区会截断。
+ * ArkUI-X 的"先查长度"形式不可靠（见 ReadStringArg 注释），这里改为逐步放大缓冲区
+ * 直接拷贝，copied < capacity - 1 即视为读完整。
+ */
+bool ReadLargeStringArg(napi_env env, napi_callback_info info, size_t index, std::string &out)
+{
+    size_t argc = kMaxNapiArgs;
+    napi_value args[kMaxNapiArgs] = {};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (index >= argc) {
+        out.clear();
+        return false;
+    }
+    size_t capacity = 64 * 1024;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        std::vector<char> buffer(capacity);
+        size_t copied = 0;
+        const napi_status status =
+            napi_get_value_string_utf8(env, args[index], buffer.data(), capacity, &copied);
+        if (status != napi_ok) {
+            out.clear();
+            return false;
+        }
+        if (copied < capacity - 1) {
+            out.assign(buffer.data(), copied);
+            return true;
+        }
+        capacity *= 2;
+    }
+    out.clear();
+    return false;
+}
+
 bool ReadIntArg(napi_env env, napi_callback_info info, size_t index, int64_t &out)
 {
     size_t argc = kMaxNapiArgs;
@@ -3569,6 +3603,24 @@ napi_value SetCaBundlePath(napi_env env, napi_callback_info info)
     return ToNapiJson(env, MakeResult(true, 200, "ok", data));
 }
 
+/** 直接以 PEM 文本配置 CA（供无法落地文件的平台使用，见 http_tls.h） */
+napi_value SetCaBundlePem(napi_env env, napi_callback_info info)
+{
+    std::string pem;
+    if (!ReadLargeStringArg(env, info, 0, pem) || pem.empty()) {
+        return ToNapiJson(env, MakeResult(false, 0, "pem required"));
+    }
+    const bool ok = jellyfin::TlsSession::SetCaBundlePem(pem);
+    nlohmann::json data = {
+        {"loaded", ok},
+        {"bytes", pem.size()},
+    };
+    if (!ok) {
+        return ToNapiJson(env, MakeResult(false, 0, "CA bundle 解析失败（PEM 无效）", data));
+    }
+    return ToNapiJson(env, MakeResult(true, 200, "ok", data));
+}
+
 /** 查询 CA 根证书是否已加载（诊断用） */
 napi_value HasCaBundle(napi_env env, napi_callback_info /*info*/)
 {
@@ -3898,6 +3950,8 @@ napi_value jellyfin_napi_init(napi_env env, napi_value exports)
         {"setImageCacheDir", nullptr, SetImageCacheDir, nullptr, nullptr, nullptr, napi_default,
          nullptr},
         {"setCaBundlePath", nullptr, SetCaBundlePath, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+        {"setCaBundlePem", nullptr, SetCaBundlePem, nullptr, nullptr, nullptr, napi_default,
          nullptr},
         {"hasCaBundle", nullptr, HasCaBundle, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"loadImage", nullptr, LoadImage, nullptr, nullptr, nullptr, napi_default, nullptr},

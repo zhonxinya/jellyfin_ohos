@@ -16,6 +16,8 @@ export struct PrimaryButton {
   @Prop label: ResourceStr = '';
   @Prop buttonEnabled: boolean = true;
   @Prop fullWidth: boolean = true;
+  /** 供焦点控制器 requestFocus 使用的组件 id（电视上把光标放到主按钮） */
+  @Prop controlId: string = '';
   onTap: () => void = () => {};
 
   private colors(): ThemeColors {
@@ -24,6 +26,7 @@ export struct PrimaryButton {
 
   build() {
     Button(this.label, { type: ButtonType.Normal, stateEffect: false })
+      .id(this.controlId)
       .height(ThemeConstants.BUTTON_HEIGHT)
       .fontSize(ThemeConstants.TITLE_MEDIUM)
       .fontWeight(FontWeight.Medium)

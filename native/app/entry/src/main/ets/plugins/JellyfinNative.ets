@@ -947,6 +947,15 @@ export class JellyfinNative {
     }
   }
 
+  /** 直接以 PEM 文本配置 CA（免落地文件，供 ArkUI-X/Android 使用） */
+  static setCaBundlePem(pem: string): string {
+    try {
+      return jellyfinNative.setCaBundlePem(pem);
+    } catch (error) {
+      return JellyfinNative.fail('setCaBundlePem', error);
+    }
+  }
+
   /** 查询 CA 根证书是否已加载（诊断用） */
   static hasCaBundle(): string {
     try {
