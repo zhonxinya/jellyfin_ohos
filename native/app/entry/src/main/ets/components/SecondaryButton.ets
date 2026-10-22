@@ -64,6 +64,17 @@ export struct SecondaryButton {
         if (this.buttonEnabled) {
           this.onTap();
         }
+      })
+      // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+      .onKeyEvent((event: KeyEvent) => {
+        const handled: boolean = TvMode.handleConfirmKey(event, () => {
+          if (this.buttonEnabled) {
+            this.onTap();
+          }
+        });
+        if (handled) {
+          event.stopPropagation();
+        }
       });
   }
 }

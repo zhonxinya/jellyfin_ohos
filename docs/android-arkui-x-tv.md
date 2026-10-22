@@ -67,15 +67,36 @@ TV 专属 UI 开关只有两个，集中在这一个类里，避免各页面散�
 | `getFocusController().requestFocus(id)` | **可用**，能在 `uiautomator dump` 里看到 `focused="true"` |
 | `defaultFocus(true)` | 对**异步判断后才渲染**的组件（隐私弹窗）不生效，只能在自身 `onAppear` 里主动要焦点 |
 | 一个焦点节点都没有时 | 遥控器方向键与确认键**完全无响应**（实测连隐私弹窗都过不去），所以入口页必须主动要焦点 |
-| D-pad 几何焦点移动 | **不工作**。引擎能收到 keycode 2012–2016 与 Down/Click/Up 全序列，但不做焦点迁移；SDK d.ts 里也没有 `keyboardActive` / `focusNext` 一类开关 |
-| DPAD_CENTER(2016) / ENTER(2054) 激活 | **不触发** `onClick`，按钮点了没反应 |
+| D-pad 几何焦点移动 | **可用**（`DPAD_UP` 能从「继续」按钮挪到它上面的输入框，`DPAD_DOWN` 能从「登录」挪到「更换服务器」）。但**输入框会把方向键吃掉做光标移动**，焦点停在输入框里就再也走不出去 |
+| 遥控器确定键 | 遥控器上报 **`KEYCODE_DPAD_CENTER`(23 → ArkTS 2016)**，**不触发 `onClick`**；`KEYCODE_ENTER`(66 → 2054)、`KEYCODE_NUMPAD_ENTER`(160 → 2055)、`KEYCODE_SPACE`(62 → 2050) 都**能**触发 `onClick` |
 | `stateStyles.focused` 焦点环 | **正常**（模拟器强制 TV 模式目视确认） |
 | `napi_get_value_string_utf8` 的"先传 nullptr 查长度"形式 | **不可靠**：Android 上把 41 字节的服务器地址报成 3，URL 被截成头几个字符。改成一次给足固定缓冲区、按实际拷贝长度构造，两端都稳 |
 | `input text` 落字符 | 会吞前导字符；先灌 KEYCODE_DEL 清空、打一个占位字符，再分段输入 |
 
-**因此 Android TV 上目前只能操作"已被 requestFocus 聚焦的那一个组件"，跨组件导航不可用。**
-可选出路是在 ArkTS 侧自建焦点路由（容器 `onKeyEvent` + 声明邻居 id + 显式 `requestFocus`
-+ 自己响应确认键），代价是每个页面都要维护焦点表；这层没做，属于范围决策。
+### 确定键为什么没反应
+
+ArkUI 的焦点系统只在 `FocusEvent::GetFocusIntension`（`arkui_ace_engine` 的
+`focus_event_handler.cpp`）里把 **ENTER / NUMPAD_ENTER（SELECT）与 SPACE** 当成"激活"意图，
+**没有 `KEY_DPAD_CENTER` 分支**；OHOS 侧 MMI 会给遥控器确定键带上 `INTENTION_SELECT` 意图，
+而 ArkUI-X 的 Android 桥（`virtual_rs_window.cpp` 的 `KeyCodeToAceKeyCode`）只翻译键码、
+**不填意图**，于是引擎收到了 2016 却走不到 `OnClick`。
+
+修法见 `common/TvMode.ets` 的 `handleConfirmKey()`：可点击组件在 `onKeyEvent` 里自己响应
+2016 并 `stopPropagation`（`PrimaryButton` / `SecondaryButton` / `MediaCard` / `LibraryTile` /
+`ChipButton` / 隐私弹窗 / 登录页密码可见性按钮）。**只拦 2016**，ENTER/SPACE 交给引擎，
+否则会点两次。
+
+**不要试图在 Activity 层把确定键改写成 ENTER/SPACE**：改写后按钮确实能点了（真机验证），
+但**焦点在输入框里时会直接 SIGBUS 崩溃**（合成按键进引擎的文本输入路径，实测必崩），
+而 `InputMethodManager.isAcceptingText()` 在 ArkUI-X 上首次聚焦输入框后就一直为 true，
+没法可靠判断"当前是否在输入"。
+
+**输入框里出不来**：方向键被 `TextInput` 吃掉（原有的 `handleInputVerticalNav` 因此不会被回调），
+电视上要靠软键盘的「完成」触发 `onSubmit` 把光标交回按钮。
+
+**结论**：D-pad 几何导航本身可用（不需要自建焦点路由），缺的只是「确定」键的激活意图 ——
+所以修法就是在可点击组件上补一次 `onKeyEvent` 响应（`TvMode.handleConfirmKey`）。
+唯一的死角是输入框：焦点进去后方向键被 `TextInput` 吃掉，只能靠软键盘「完成」离开。
 
 ## 5. 验证手段与设备限制
 

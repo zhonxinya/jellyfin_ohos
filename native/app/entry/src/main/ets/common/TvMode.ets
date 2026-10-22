@@ -31,7 +31,13 @@ export class TvMode {
   static readonly KEY_DPAD_DOWN: number = 2013;
   static readonly KEY_DPAD_LEFT: number = 2014;
   static readonly KEY_DPAD_RIGHT: number = 2015;
+  /** 遥控器「确定」键。OHOS 侧 MMI 会为它填 INTENTION_SELECT，但 ArkUI-X 的 Android 桥
+   *  只翻译键码、不填意图，引擎的 FocusEvent::GetFocusIntension 也没有这个分支，
+   *  所以它不会自己触发 onClick，只能由组件自己处理（见 handleConfirmKey）。 */
+  static readonly KEY_DPAD_CENTER: number = 2016;
+  static readonly KEY_SPACE: number = 2050;
   static readonly KEY_ENTER: number = 2054;
+  static readonly KEY_NUMPAD_ENTER: number = 2055;
   static readonly KEY_ESCAPE: number = 2070;
 
   private static deviceTypeTv: boolean = false;
@@ -114,6 +120,30 @@ export class TvMode {
       return false;
     }
     TvMode.requestFocus(uiContext, target);
+    return true;
+  }
+
+  /**
+   * 遥控器「确定」键的激活处理：组件在 onKeyEvent 里调用，命中就执行与 onClick 相同的动作。
+   *
+   * 为什么组件必须自己处理：ArkUI 的焦点系统只把 ENTER / NUMPAD_ENTER / SPACE 当成"激活"意图
+   * （arkui_ace_engine 的 focus_event_handler.cpp：FocusEvent::GetFocusIntension），
+   * Android 遥控器上报的 DPAD_CENTER(2016) 不在其中；OHOS 侧 MMI 会给这个键补
+   * INTENTION_SELECT 意图，ArkUI-X 的 Android 桥（KeyCodeToAceKeyCode）只翻译键码、不填意图，
+   * 于是引擎收到了键却走不到 OnClick —— 电视上表现为"方向键能把光标挪到按钮上，按确定没反应"。
+   *
+   * 只认 DPAD_CENTER：ENTER / NUMPAD_ENTER / SPACE 引擎自己会激活，这里再拦就变成点两次。
+   * 不按 isTv() 过滤：这个键本来就是"遥控器/键盘确定键"，触屏设备上不会出现；
+   * 万一设备形态判错，也不该让用户失去确定键。
+   *
+   * @param action 组件的点击动作（与 onClick 里执行同一段逻辑）
+   * @returns true 表示已消费，调用方应在 onKeyEvent 里 stopPropagation
+   */
+  static handleConfirmKey(event: KeyEvent, action: () => void): boolean {
+    if (event.type !== KeyType.Down || event.keyCode !== TvMode.KEY_DPAD_CENTER) {
+      return false;
+    }
+    action();
     return true;
   }
 

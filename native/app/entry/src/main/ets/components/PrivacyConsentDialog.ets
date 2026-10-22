@@ -94,6 +94,14 @@ export struct PrivacyConsentDialog {
             .onClick(() => {
               this.onDecline();
             })
+            // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => {
+                this.onDecline();
+              })) {
+                event.stopPropagation();
+              }
+            })
           Button('同意并继续', { type: ButtonType.Normal, stateEffect: false })
             .id('consent-agree')
             .layoutWeight(1)
@@ -122,6 +130,14 @@ export struct PrivacyConsentDialog {
             })
             .onClick(() => {
               this.onAgree();
+            })
+            // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => {
+                this.onAgree();
+              })) {
+                event.stopPropagation();
+              }
             })
         }
         .width('100%')

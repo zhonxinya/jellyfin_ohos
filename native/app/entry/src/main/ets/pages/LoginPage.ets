@@ -334,6 +334,14 @@ struct SecurePasswordInput {
         .onClick(() => {
           this.onToggleObscure();
         })
+        // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleConfirmKey(event, () => {
+            this.onToggleObscure();
+          })) {
+            event.stopPropagation();
+          }
+        })
     }
     .width('100%')
     .height(ThemeConstants.INPUT_HEIGHT)

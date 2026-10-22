@@ -121,6 +121,14 @@ export struct MediaCard {
             .onClick(() => {
               this.onQuickPlay();
             })
+            // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => {
+                this.onQuickPlay();
+              })) {
+                event.stopPropagation();
+              }
+            })
           }
           .width('100%')
           .height('100%')
@@ -185,6 +193,14 @@ export struct MediaCard {
     .onClick(() => {
       this.onTap();
     })
+    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => {
+        this.onTap();
+      })) {
+        event.stopPropagation();
+      }
+    })
     .gesture(LongPressGesture({ repeat: false, duration: 500 })
       .onAction(() => {
         this.onLongPress();
@@ -239,6 +255,14 @@ export struct MediaCard {
     .borderRadius(ThemeConstants.CARD_RADIUS)
     .onClick(() => {
       this.onTap();
+    })
+    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => {
+        this.onTap();
+      })) {
+        event.stopPropagation();
+      }
     })
     .gesture(LongPressGesture({ repeat: false, duration: 500 })
       .onAction(() => {
