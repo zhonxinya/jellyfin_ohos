@@ -94,6 +94,19 @@ ArkUI 的焦点系统只在 `FocusEvent::GetFocusIntension`（`arkui_ace_engine`
 **输入框里出不来**：方向键被 `TextInput` 吃掉（原有的 `handleInputVerticalNav` 因此不会被回调），
 电视上要靠软键盘的「完成」触发 `onSubmit` 把光标交回按钮。
 
+### 软键盘弹出时整页上移
+
+Android 侧的 `AndroidManifest.xml` 是 `windowSoftInputMode="adjustNothing"`（系统不会平移/缩放窗口），
+所以页面往上跑是 **ArkUI 自己**做的：默认 `KeyboardAvoidMode.OFFSET` —— 键盘一弹，整个窗口内容
+按键盘高度往上顶。电视的软键盘是全屏浮层（Sogou TV），报上来的键盘高度接近整屏，页面于是被顶出
+屏幕，标题、输入框、焦点框全被裁掉；收起键盘后布局还停在错位状态（`uiautomator dump` 里输入框
+bounds 变成 `[0,0][0,0]`）。
+
+修法在 `EntryAbility.applyKeyboardAvoidMode()`：**电视形态**下把键盘避让改成
+`KeyboardAvoidMode.NONE`（`window.getUIContext().setKeyboardAvoidMode`），键盘弹出/收起都不动布局；
+电视不需要给键盘让位（键盘本来就盖在整屏上，输入内容由键盘自己的输入框回显）。
+触屏设备保持默认 OFFSET —— 否则键盘会盖住正在编辑的输入框。
+
 **结论**：D-pad 几何导航本身可用（不需要自建焦点路由），缺的只是「确定」键的激活意图 ——
 所以修法就是在可点击组件上补一次 `onKeyEvent` 响应（`TvMode.handleConfirmKey`）。
 唯一的死角是输入框：焦点进去后方向键被 `TextInput` 吃掉，只能靠软键盘「完成」离开。

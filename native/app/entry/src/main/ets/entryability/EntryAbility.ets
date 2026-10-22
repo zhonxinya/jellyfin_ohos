@@ -3,6 +3,7 @@ import UIAbility from '@ohos.app.ability.UIAbility';
 import Want from '@ohos.app.ability.Want';
 import ConfigurationConstant from '@ohos.app.ability.ConfigurationConstant';
 import window from '@ohos.window';
+import { KeyboardAvoidMode } from '@kit.ArkUI';
 import hilog from '@ohos.hilog';
 import util from '@ohos.util';
 import { SessionStore } from '../services/SessionStore';
@@ -87,7 +88,33 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       hilog.info(DOMAIN, TAG, 'Succeeded in loading content.');
+      // 内容装载后再改键盘避让：UIContext 是随窗口内容一起建的，太早拿不到可用的实例
+      this.applyKeyboardAvoidMode(windowStage);
     });
+  }
+
+  /**
+   * 调整「软键盘避让」模式。
+   *
+   * ArkUI 默认是 `KeyboardAvoidMode.OFFSET`：键盘一弹出，整个窗口内容按键盘高度往上顶。
+   * 电视上的软键盘是**全屏浮层**（Sogou TV，1920×1080），键盘高度≈整屏，于是页面被顶出屏幕、
+   * 标题和焦点框全被裁掉，收起键盘后布局还停在错位状态（真机 `uiautomator dump` 里输入框
+   * bounds 变成 [0,0][0,0]）—— 就是"显示输入法时 UI 上移"。
+   * 电视上不需要给键盘让位（键盘本来就盖在整屏上，输入内容由键盘自己的输入框回显），
+   * 所以改成 `NONE`：键盘弹出/收起都不动布局。
+   * 触屏设备保持默认 OFFSET：否则键盘会盖住正在编辑的输入框。
+   */
+  private applyKeyboardAvoidMode(windowStage: window.WindowStage): void {
+    if (!TvMode.isTv()) {
+      return;
+    }
+    try {
+      const win: window.Window = windowStage.getMainWindowSync();
+      win.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.NONE);
+      hilog.info(DOMAIN, TAG, 'keyboard avoid mode = NONE (tv)');
+    } catch (error) {
+      hilog.warn(DOMAIN, TAG, 'setKeyboardAvoidMode(NONE) 失败：%{public}s', JSON.stringify(error));
+    }
   }
 
   onWindowStageDestroy(): void {
