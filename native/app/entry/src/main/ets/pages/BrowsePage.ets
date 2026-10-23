@@ -25,7 +25,13 @@ struct BrowsePage {
   @State private loadingMore: boolean = false;
   @State private viewMode: string = 'grid';
   @State private footerTriggered: boolean = false;
+  /** 从压栈页返回时自增，让卡片列表把焦点还回上次落点（见 MediaCollectionView.restoreTick） */
+  @State private restoreTick: number = 0;
   private readonly pageSize: number = ThemeConstants.PAGE_SIZE;
+
+  onPageShow(): void {
+    this.restoreTick++;
+  }
 
   aboutToAppear(): void {
     const params: Record<string, Object> = router.getParams() as Record<string, Object>;
@@ -163,6 +169,7 @@ struct BrowsePage {
             loadingMore: this.loadingMore,
             hasMore: this.hasMore,
             focusFirst: true,
+            restoreTick: this.restoreTick,
 
           onItemTap: (item: MediaItem) => {
             this.openItem(item);

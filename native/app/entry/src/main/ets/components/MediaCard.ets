@@ -27,6 +27,8 @@ export struct MediaCard {
   /** 供焦点控制器 requestFocus 使用的组件 id（列表页把初始焦点放到第一张卡片） */
   @Prop controlId: string = '';
   onTap: () => void = () => {};
+  /** 卡片获得焦点时回调：列表用它记住最后落点，从详情页返回后可原样恢复 */
+  onFocused: () => void = () => {};
   /**
    * 长按（弹出条目操作菜单：播放/收藏/标记已看/加入播放列表）。
    *
@@ -207,6 +209,9 @@ export struct MediaCard {
     .onClick(() => {
       this.onTap();
     })
+    .onFocus(() => {
+      this.onFocused();
+    })
     // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
     .onKeyEvent((event: KeyEvent) => {
       if (TvMode.handleConfirmKey(event, () => {
@@ -285,6 +290,9 @@ export struct MediaCard {
     })
     .onClick(() => {
       this.onTap();
+    })
+    .onFocus(() => {
+      this.onFocused();
     })
     // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
     .onKeyEvent((event: KeyEvent) => {

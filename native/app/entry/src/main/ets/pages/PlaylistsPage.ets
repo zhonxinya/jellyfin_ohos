@@ -18,6 +18,8 @@ struct PlaylistsPage {
   @State private errorMsg: string = '';
   @State private items: MediaItem[] = [];
   @State private viewMode: string = 'grid';
+  /** 从压栈页返回时自增，让卡片列表把焦点还回上次落点（见 MediaCollectionView.restoreTick） */
+  @State private restoreTick: number = 0;
 
   aboutToAppear(): void {
     this.reload();
@@ -28,22 +30,38 @@ struct PlaylistsPage {
    *
    * 为什么需要：删除播放列表后返回本页时，页面还挂着删除前的那份列表
    * （只在 aboutToAppear 加载），用户会看到"删掉的列表又回来了"。
+   *
+   * 用静默刷新（`silent = true`）：不把页面切回"加载中"，卡片列表就不会被卸载重建，
+   * 电视上返回后能把焦点还回原来那张卡片；否则刷新会让整个列表回到顶部、焦点丢失。
    */
   onPageShow(): void {
-    this.reload();
+    if (this.status === UiState.SUCCESS || this.status === UiState.EMPTY) {
+      this.reload(true).then(() => {
+        this.restoreTick++;
+      }).catch(() => {
+        this.restoreTick++;
+      });
+      return;
+    }
+    this.restoreTick++;
   }
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
   }
 
-  private async reload(): Promise<void> {
-    this.status = UiState.LOADING;
-    this.errorMsg = '';
+  private async reload(silent: boolean = false): Promise<void> {
+    if (!silent) {
+      this.status = UiState.LOADING;
+      this.errorMsg = '';
+    }
     const result: NativeResult = JellyfinNative.parseResult(await JellyfinNative.getPlaylists());
     if (!result.ok || result.data === null) {
-      this.status = UiState.ERROR;
-      this.errorMsg = result.message.length > 0 ? result.message : '加载播放列表失败';
+      // 静默刷新失败：保留现有列表，不把用户已经看到的页面切成错误页
+      if (!silent) {
+        this.status = UiState.ERROR;
+        this.errorMsg = result.message.length > 0 ? result.message : '加载播放列表失败';
+      }
       return;
     }
     this.items = MediaItem.fromArray(JsonUtil.extractItems(result.data));
@@ -101,6 +119,7 @@ struct PlaylistsPage {
           loadingMore: false,
           hasMore: false,
           focusFirst: true,
+          restoreTick: this.restoreTick,
           onItemTap: (item: MediaItem) => { this.openItem(item); },
           onReachEnd: () => {}
         })

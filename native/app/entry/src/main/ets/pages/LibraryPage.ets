@@ -76,6 +76,13 @@ export struct LibraryContentView {
    * 与 `HomePage`/`SettingsPage` 的做法一致。
    */
   @Prop themeTick: number = 0;
+  /**
+   * 页面从压栈页返回时自增（由 `@Entry` 外壳在 `onPageShow` 里推进）。
+   *
+   * 内容组件自身收不到页面生命周期（它不是 `@Entry`），只能靠外壳透传；
+   * 内嵌页签用法下不传，恒为 0，不会触发恢复。
+   */
+  @Prop restoreTick: number = 0;
 
   aboutToAppear(): void {
     // 参数先落到局部变量、末尾一次性回写 @State：本函数里每个 @State 只赋值一次
@@ -706,6 +713,8 @@ export struct LibraryContentView {
             hasMore: this.hasMore,
             // 电视上进入本页后先把光标放到第一张卡片，否则遥控器没有起点
             focusFirst: true,
+            // 从详情页返回时让卡片列表把焦点还回上次落点
+            restoreTick: this.restoreTick,
             // 下拉刷新：静默重载第一页，刷新期间保留现有内容
             onRefresh: (): Promise<void> => this.pullRefresh(),
             onItemTap: (item: MediaItem) => {
@@ -772,11 +781,22 @@ export struct LibraryContentView {
 @Entry
 @Component
 struct LibraryPage {
+  /**
+   * 每次回到本页自增：详情页等压栈页返回后，原焦点节点已随被覆盖的页面失活，
+   * 遥控器会没有落点。内容组件不是 `@Entry`，收不到页面生命周期，只能由外壳推进、
+   * 以属性透传给卡片列表（见 `MediaCollectionView.restoreTick`）。
+   */
+  @State private restoreTick: number = 0;
+
+  onPageShow(): void {
+    this.restoreTick++;
+  }
+
   build() {
     // @Entry 的 build 必须只有一个容器根节点：内容组件自己一个节点还不够，
     // 外面再套一层 Column（内容组件内部已经是 width/height 100% 的 Stack）
     Column() {
-      LibraryContentView({ embedded: false })
+      LibraryContentView({ embedded: false, restoreTick: this.restoreTick })
     }
     .width('100%')
     .height('100%')

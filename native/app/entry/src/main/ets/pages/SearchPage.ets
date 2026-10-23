@@ -63,8 +63,14 @@ struct SearchPage {
   private parentId: string = '';
   @State private scopeTitle: string = '';
   @State private totalCount: number = -1;
+  /** 从压栈页返回时自增，让卡片列表把焦点还回上次落点（见 MediaCollectionView.restoreTick） */
+  @State private restoreTick: number = 0;
   private debounceId: number = -1;
   private readonly pageSize: number = ThemeConstants.PAGE_SIZE;
+
+  onPageShow(): void {
+    this.restoreTick++;
+  }
 
   aboutToAppear(): void {
     const params: Record<string, Object> = router.getParams() as Record<string, Object>;
@@ -458,6 +464,7 @@ struct SearchPage {
           viewMode: this.viewMode,
           loadingMore: this.loadingMore,
           hasMore: this.hasMore,
+          restoreTick: this.restoreTick,
           onItemTap: (item: MediaItem) => {
             router.pushUrl({ url: 'pages/DetailPage', params: { itemId: item.id } });
           },

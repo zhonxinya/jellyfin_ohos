@@ -27,6 +27,12 @@ struct PersonPage {
   @State private works: MediaItem[] = [];
   @State private worksStatus: string = UiState.LOADING;
   @State private worksError: string = '';
+  /** 从压栈页返回时自增，让卡片列表把焦点还回上次落点（见 MediaCollectionView.restoreTick） */
+  @State private restoreTick: number = 0;
+
+  onPageShow(): void {
+    this.restoreTick++;
+  }
 
   aboutToAppear(): void {
     const params: Object | undefined = router.getParams();
@@ -177,6 +183,7 @@ struct PersonPage {
           hasMore: false,
           columns: WindowLayout.gridColumns(),
           focusFirst: true,
+          restoreTick: this.restoreTick,
           onItemTap: (item: MediaItem) => {
             router.pushUrl({ url: 'pages/DetailPage', params: { itemId: item.id } });
           },

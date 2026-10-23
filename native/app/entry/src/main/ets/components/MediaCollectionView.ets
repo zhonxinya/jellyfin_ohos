@@ -8,6 +8,13 @@ import { SectionHeader } from './SectionHeader';
 import { WindowLayout } from '../common/WindowLayout';
 import { AppIconButton } from './AppIconButton';
 
+/** 同名集合视图可能同时存在（首页各货架），卡片 id 用实例序号区分 */
+let collectionSeq: number = 0;
+function nextCollectionPrefix(): string {
+  collectionSeq++;
+  return `collection-${collectionSeq}`;
+}
+
 @Component
 export struct MediaViewToggle {
   @Prop mode: string = 'grid';
@@ -63,17 +70,49 @@ export struct MediaCollectionView {
    * 遥控器会完全没有起点；由卡片自己拿焦点后，方向键即可逐项移动。
    */
   @Prop focusFirst: boolean = false;
+  /**
+   * 页面从压栈页返回（`onPageShow`）时自增：把焦点还给上次聚焦的卡片。
+   *
+   * 为什么需要：压栈期间原页面的焦点节点会失活/销毁，返回后若没有落点，
+   * 遥控器方向键与确定键完全没反应。回第一张卡片会把列表拽回顶部，
+   * 所以先记住用户最后停留的那张（`onFocus` 回调），恢复它。
+   */
+  @Prop @Watch('onRestoreTick') restoreTick: number = 0;
+  private idPrefix: string = nextCollectionPrefix();
+  /** 用户最后聚焦第几张卡片；-1 表示还没聚焦过任何卡片 */
+  private lastFocusedIndex: number = -1;
   /** 只自动聚焦一次：后续滚动/刷新导致的首项重建不再抢走用户当前焦点 */
   private initialFocusApplied: boolean = false;
   /** 顶部下拉刷新指示器状态（组件内部维护，页面只管干活） */
   @State private refreshing: boolean = false;
+
+  private cardId(index: number): string {
+    return `${this.idPrefix}-card-${index}`;
+  }
+
+  private onRestoreTick(): void {
+    if (this.items.length === 0) {
+      return;
+    }
+    let index: number = this.lastFocusedIndex;
+    if (index < 0) {
+      if (!this.focusFirst) {
+        return;
+      }
+      index = 0;
+    } else if (index >= this.items.length) {
+      // 列表变短（播放列表被删）：落到新的最后一张，否则遥控器又没有落点
+      index = this.items.length - 1;
+    }
+    TvMode.requestFocus(this.getUIContext(), this.cardId(index));
+  }
 
   private focusItem(index: number): void {
     if (!this.focusFirst || this.initialFocusApplied || index !== 0) {
       return;
     }
     this.initialFocusApplied = true;
-    TvMode.requestFocus(this.getUIContext(), 'collection-first-card');
+    TvMode.requestFocus(this.getUIContext(), this.cardId(0));
   }
 
   private handleRefresh(): void {
@@ -155,12 +194,15 @@ export struct MediaCollectionView {
               MediaCard({
                 item: item,
                 mode: 'list',
-                controlId: this.focusFirst && index === 0 ? 'collection-first-card' : '',
+                controlId: this.cardId(index),
                 onTap: () => {
                   this.onItemTap(item);
                 },
                 onLongPress: () => {
                   this.onItemLongPress(item);
+                },
+                onFocused: () => {
+                  this.lastFocusedIndex = index;
                 }
               })
             }
@@ -214,7 +256,7 @@ export struct MediaCollectionView {
                   item: item,
                   mode: 'grid',
                   cardWidth: this.cardWidthForColumns(),
-                  controlId: this.focusFirst && index === 0 ? 'collection-first-card' : '',
+                  controlId: this.cardId(index),
                   onTap: () => {
                     this.onItemTap(item);
                   },
@@ -224,6 +266,9 @@ export struct MediaCollectionView {
                   quickPlay: this.quickPlay,
                   onQuickPlay: () => {
                     this.onQuickPlay(item);
+                  },
+                  onFocused: () => {
+                    this.lastFocusedIndex = index;
                   }
                 })
               }.height(this.gridItemHeight())

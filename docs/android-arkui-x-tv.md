@@ -165,6 +165,22 @@ bounds 变成 `[0,0][0,0]`）。
 由整行的 `onKeyEvent` 响应确定键完成切换；`TextInput` 用 `handleInputVerticalNav` 把
 DOWN 键交给下面的列表/按钮，否则遥控器会卡在输入框里。
 
+### 从压栈页返回后的焦点恢复
+
+详情页/播放页等压栈期间，下层页面的焦点节点会失活，`router.back()` 回来后若没有落点，
+遥控器方向键与确定键全部无反应。各列表页在 `onPageShow` 里把 `restoreTick` 自增，
+`MediaCollectionView` 的 `@Prop @Watch('onRestoreTick')` 收到后把焦点还给**用户最后停留的那张卡片**：
+`MediaCard` 在 `onFocus` 里上报下标（`lastFocusedIndex`），恢复时按下标取组件 id。
+不固定回第一项——那会把列表拽回顶部；下标越界（例如播放列表被删变短）时落到新的最后一张。
+
+- 已接线：媒体库、浏览、筛选浏览、继续观看、人物、搜索、播放列表。
+  `LibraryPage` 是「`@Entry` 外壳 + `LibraryContentView`」两层结构，外壳收页面生命周期、
+  自增后以属性透传（内容组件不是 `@Entry`，收不到 `onPageShow`）。
+- 内嵌底部页签的 `HomePage` / `MusicPage` 不接：外壳 `MainShell.onPageShow` 已有页签焦点锚点。
+- `PlaylistsPage` 原来每次 `onPageShow` 都 `reload()` 切到「加载中」，列表被卸载重建、落点必丢；
+  改为静默刷新（`reload(true)`：不切加载态、失败保留旧列表、成功后替换数据），列表不重建才能恢复焦点。
+- `@Watch` 对初始值不回调，所以首次进页仍由 `focusFirst` / `onAppear` 负责；返回时才走恢复路径。
+
 ### 遥控器「菜单」键：长按的替代
 
 条目操作菜单（收藏、标记已看、加入播放列表）原本挂在 `LongPressGesture` 上，D-pad 无法长按。
@@ -192,9 +208,8 @@ DOWN 键交给下面的列表/按钮，否则遥控器会卡在输入框里。
   各确认弹层仍是裸 `Button`（含 `AdminHubPage` 之外的入口页）。只补开关不补按钮没有意义，
   需要按页成组处理（或抽一个带焦点环/确定键的管理端按钮组件后统一替换）；
 - 管理端表单里仍有大量 `TextInput`，电视上进入后方向键被输入法吃掉，只能靠软键盘「完成」离开；
-- **从压栈页返回后的焦点恢复**：外壳在 `onPageShow` 里会给当前底部页签补焦点，但内容页
-  （媒体库 / 搜索 / 详情…）返回后是否仍持有焦点尚未上机确认；若确认丢失，需要在各页
-  `onPageShow` 里按"上次聚焦的卡片"回焦，直接回第一项会导致列表跳回顶部；
+- **从压栈页返回后的焦点恢复**：已改为 `restoreTick` 机制（见上文「从压栈页返回后的焦点恢复」），
+  **尚未上机确认**；若设备上 `onPageShow` 早于焦点节点可用，可能需要延后一帧再 `requestFocus`；
 - `MediaItemMenu`（系统 ActionMenu）弹出后的 D-pad 行为未上机验证 —— 系统菜单与 ArkUI 焦点是两套体系。
 
 ## 5. 验证手段与设备限制
