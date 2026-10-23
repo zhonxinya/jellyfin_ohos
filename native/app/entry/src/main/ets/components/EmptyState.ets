@@ -1,6 +1,14 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { PrimaryButton } from './PrimaryButton';
+
+/** 空态可能在组件树里同时存在（如 Shell 各 Tab），操作按钮 id 用模块级序号保证唯一 */
+let emptyActionSeq: number = 0;
+function nextEmptyActionId(): string {
+  emptyActionSeq++;
+  return `empty-action-${emptyActionSeq}`;
+}
 
 /**
  * 空态 —— 对齐 mybooks_ohos 的 EmptyState。
@@ -18,6 +26,8 @@ export struct EmptyState {
   @Prop actionLabel: ResourceStr = '';
   @Prop icon: Resource = $r('sys.symbol.film');
   onAction: () => void = () => {};
+
+  private actionId: string = nextEmptyActionId();
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
@@ -49,6 +59,7 @@ export struct EmptyState {
         PrimaryButton({
           label: this.actionLabel,
           fullWidth: false,
+          controlId: this.actionId,
           onTap: () => {
             this.onAction();
           }
@@ -59,5 +70,11 @@ export struct EmptyState {
     .padding(ThemeConstants.PAGE_PADDING)
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
+    // 错误/空态通常整页只剩「重试」可用：出现即落焦，否则电视上要盲目按方向键找
+    .onAppear(() => {
+      if (this.hasText(this.actionLabel)) {
+        TvMode.requestFocus(this.getUIContext(), this.actionId);
+      }
+    })
   }
 }

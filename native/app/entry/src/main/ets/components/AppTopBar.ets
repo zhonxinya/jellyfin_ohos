@@ -1,7 +1,15 @@
 import router from '@ohos.router';
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { AppIconButton } from './AppIconButton';
+
+/** 顶栏可能在组件树里同时存在（外壳与压栈页各自持有），返回按钮 id 用模块级序号保证唯一 */
+let topBarBackSeq: number = 0;
+function nextTopBarBackId(): string {
+  topBarBackSeq++;
+  return `top-bar-back-${topBarBackSeq}`;
+}
 
 /**
  * 顶栏 —— 对齐 mybooks_ohos 的 HarmonyTopBar。
@@ -19,6 +27,13 @@ export struct AppTopBar {
   @Prop showBack: boolean = false;
   /** 左侧圆形按钮的图标，默认返回箭头；外壳页用它承载"抽屉菜单"入口 */
   @Prop backIcon: Resource = $r('sys.symbol.chevron_left');
+  /**
+   * 出现即把遥控器焦点放到左侧按钮。
+   *
+   * 默认关闭：外壳（MainShell）自己会在 `onPageShow` 里把焦点放到当前底部页签，
+   * 顶栏抢焦点会让每次返回都落到抽屉入口上。压栈页（PageScaffold）才需要这个落点。
+   */
+  @Prop autoFocusBack: boolean = false;
   /** 页面自定义的返回行为；不传则走 router.back() */
   onBackTap: () => void = () => { router.back(); };
   @BuilderParam action: () => void = this.defaultAction;
@@ -31,6 +46,8 @@ export struct AppTopBar {
    * 也可能拿到不同窗口实例。外壳不在栈上（例如登录页）或无挖孔时该值为 0，行为与以前一致。
    */
   @StorageProp('shellTopInsetVp') topInsetVp: number = 0;
+
+  private backId: string = nextTopBarBackId();
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
@@ -47,6 +64,7 @@ export struct AppTopBar {
           AppIconButton({
             icon: this.backIcon,
             variant: 'ghost',
+            controlId: this.backId,
             onTap: () => { this.onBackTap(); }
           })
         }
@@ -73,5 +91,11 @@ export struct AppTopBar {
     // 挖孔避让：沉浸式下顶栏顶到屏幕最上边，有挖孔的机型要让开那一条
     .padding({ top: this.topInsetVp })
     .backgroundColor(this.colors().cardBackground)
+    // 压栈页（如协议页）除了顶栏没有别的可聚焦项：不主动落焦，遥控器就完全没反应
+    .onAppear(() => {
+      if (this.autoFocusBack && this.showBack) {
+        TvMode.requestFocus(this.getUIContext(), this.backId);
+      }
+    })
   }
 }

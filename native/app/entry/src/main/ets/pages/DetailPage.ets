@@ -731,6 +731,22 @@ struct DetailPage {
                        : this.streamOptionValue(list[index - 1] as ESObject, 'Subtitle');
   }
 
+  /**
+   * 电视上 Select 的下拉弹层打不开（DPAD_CENTER 不转成点击），确定键改为循环切换。
+   * 选项 0 固定是「未选择」，参与循环：切回它即恢复由服务端决定。
+   */
+  private cycleAudioTrack(): void {
+    const list: Object[] = this.audioStreams();
+    const next: number = (this.optionIndexOf(list, this.audioStreamIndex) + 1) % (list.length + 1);
+    this.audioStreamIndex = next === 0 ? -1 : this.streamIndexAt(list, next - 1);
+  }
+
+  private cycleSubtitleTrack(): void {
+    const list: Object[] = this.subtitleStreams();
+    const next: number = (this.optionIndexOf(list, this.subtitleStreamIndex) + 1) % (list.length + 1);
+    this.subtitleStreamIndex = next === 0 ? -1 : this.streamIndexAt(list, next - 1);
+  }
+
   /** 构建媒体信息行 */
   @Builder
   MediaInfoRow() {
@@ -1395,35 +1411,77 @@ struct DetailPage {
                   .width('100%')
                 Row({ space: 12 }) {
                   // 音频轨选择（未选择 = 不指定音轨，由服务端用默认音轨）
-                  Select(this.audioOptions())
-                    .value(this.audioOptionText())
-                    .selected(this.optionIndexOf(this.audioStreams(), this.audioStreamIndex))
-                    .backgroundColor(this.colors().surfacePressed)
-                    .fontColor(this.colors().textPrimary)
-                    .height(40)
-                    .layoutWeight(1)
-                    .border({ width: 1, color: this.colors().divider, radius: 4 })
-                    .padding({ left: 12, right: 12 })
-                    .onSelect((index: number, _value: string) => {
-                      this.audioStreamIndex = index === 0
-                        ? -1
-                        : this.streamIndexAt(this.audioStreams(), index - 1);
-                    })
+                  Column() {
+                    Select(this.audioOptions())
+                      .value(this.audioOptionText())
+                      .selected(this.optionIndexOf(this.audioStreams(), this.audioStreamIndex))
+                      .backgroundColor(this.colors().surfacePressed)
+                      .fontColor(this.colors().textPrimary)
+                      .height(40)
+                      .width('100%')
+                      .border({ width: 1, color: this.colors().divider, radius: 4 })
+                      .padding({ left: 12, right: 12 })
+                      .focusable(false)
+                      .onSelect((index: number, _value: string) => {
+                        this.audioStreamIndex = index === 0
+                          ? -1
+                          : this.streamIndexAt(this.audioStreams(), index - 1);
+                      })
+                  }
+                  .layoutWeight(1)
+                  .focusable(true)
+                  .stateStyles({
+                    focused: {
+                      .border({
+                        width: TvMode.focusRingWidth(),
+                        color: this.colors().brandPrimary,
+                        radius: 4
+                      })
+                    }
+                  })
+                  .onKeyEvent((event: KeyEvent) => {
+                    if (TvMode.handleConfirmKey(event, () => {
+                      this.cycleAudioTrack();
+                    })) {
+                      event.stopPropagation();
+                    }
+                  })
                   // 字幕轨选择（未选择 = 不指定字幕轨，由服务端决定）
-                  Select(this.subtitleOptions())
-                    .value(this.subtitleOptionText())
-                    .selected(this.optionIndexOf(this.subtitleStreams(), this.subtitleStreamIndex))
-                    .backgroundColor(this.colors().surfacePressed)
-                    .fontColor(this.colors().textPrimary)
-                    .height(40)
-                    .layoutWeight(1)
-                    .border({ width: 1, color: this.colors().divider, radius: 4 })
-                    .padding({ left: 12, right: 12 })
-                    .onSelect((index: number, _value: string) => {
-                      this.subtitleStreamIndex = index === 0
-                        ? -1
-                        : this.streamIndexAt(this.subtitleStreams(), index - 1);
-                    })
+                  Column() {
+                    Select(this.subtitleOptions())
+                      .value(this.subtitleOptionText())
+                      .selected(this.optionIndexOf(this.subtitleStreams(), this.subtitleStreamIndex))
+                      .backgroundColor(this.colors().surfacePressed)
+                      .fontColor(this.colors().textPrimary)
+                      .height(40)
+                      .width('100%')
+                      .border({ width: 1, color: this.colors().divider, radius: 4 })
+                      .padding({ left: 12, right: 12 })
+                      .focusable(false)
+                      .onSelect((index: number, _value: string) => {
+                        this.subtitleStreamIndex = index === 0
+                          ? -1
+                          : this.streamIndexAt(this.subtitleStreams(), index - 1);
+                      })
+                  }
+                  .layoutWeight(1)
+                  .focusable(true)
+                  .stateStyles({
+                    focused: {
+                      .border({
+                        width: TvMode.focusRingWidth(),
+                        color: this.colors().brandPrimary,
+                        radius: 4
+                      })
+                    }
+                  })
+                  .onKeyEvent((event: KeyEvent) => {
+                    if (TvMode.handleConfirmKey(event, () => {
+                      this.cycleSubtitleTrack();
+                    })) {
+                      event.stopPropagation();
+                    }
+                  })
                 }
                 .width('100%')
                 .padding({ left: 16, right: 16, top: 4, bottom: 8 })
@@ -1489,6 +1547,26 @@ struct DetailPage {
                     // 只有"加载失败"值得重试；"本季没有分集"重试也不会有变化
                     if (this.episodesStatus === UiState.ERROR) {
                       this.retrySeasonEpisodes();
+                    }
+                  })
+                  // 只有失败态可聚焦：电视上确定键才能重试
+                  .focusable(this.episodesStatus === UiState.ERROR)
+                  .stateStyles({
+                    focused: {
+                      .border({
+                        width: TvMode.focusRingWidth(),
+                        color: this.colors().brandPrimary,
+                        radius: 8
+                      })
+                    }
+                  })
+                  .onKeyEvent((event: KeyEvent) => {
+                    if (TvMode.handleConfirmKey(event, () => {
+                      if (this.episodesStatus === UiState.ERROR) {
+                        this.retrySeasonEpisodes();
+                      }
+                    })) {
+                      event.stopPropagation();
                     }
                   })
                 } else {

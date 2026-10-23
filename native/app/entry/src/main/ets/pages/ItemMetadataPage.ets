@@ -800,17 +800,44 @@ struct ItemMetadataPage {
           .fontColor(this.colors().textSecondary)
           .width('100%')
       }
-      Select(this.selectOptions(options, UNSET_LABEL))
-        .value(this.selectLabel(options, current, UNSET_LABEL))
-        .selected(this.selectIndex(options, current))
-        .width('100%')
-        .height(ThemeConstants.INPUT_HEIGHT)
-        .backgroundColor(this.colors().surfacePressed)
-        .fontColor(this.colors().textPrimary)
-        .border({ width: 1, color: this.colors().divider, radius: 8 })
-        .onSelect((index: number, _value: string) => {
-          onPick(index === 0 ? '' : options[index - 1].value);
-        })
+      Row() {
+        Select(this.selectOptions(options, UNSET_LABEL))
+          .value(this.selectLabel(options, current, UNSET_LABEL))
+          .selected(this.selectIndex(options, current))
+          .width('100%')
+          .height(ThemeConstants.INPUT_HEIGHT)
+          .backgroundColor(this.colors().surfacePressed)
+          .fontColor(this.colors().textPrimary)
+          .border({ width: 1, color: this.colors().divider, radius: 8 })
+          // 遥控器确定键打不开 Select 的弹层（DPAD_CENTER 不转点击），焦点交给外层行，
+          // 电视上确定键循环切换选项（首项「不设置」也参与循环）
+          .focusable(false)
+          .onSelect((index: number, _value: string) => {
+            onPick(index === 0 ? '' : options[index - 1].value);
+          })
+      }
+      .width('100%')
+      .focusable(true)
+      .stateStyles({
+        focused: {
+          .border({
+            width: TvMode.focusRingWidth(),
+            color: this.colors().brandPrimary,
+            radius: 8
+          })
+        }
+      })
+      .onKeyEvent((event: KeyEvent) => {
+        if (TvMode.handleConfirmKey(event, () => {
+          if (options.length > 0) {
+            const currentIndex: number = this.selectIndex(options, current);
+            const nextIndex: number = currentIndex >= options.length ? 0 : currentIndex + 1;
+            onPick(nextIndex === 0 ? '' : options[nextIndex - 1].value);
+          }
+        })) {
+          event.stopPropagation();
+        }
+      })
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -835,6 +862,8 @@ struct ItemMetadataPage {
       .layoutWeight(1)
       Toggle({ type: ToggleType.Switch, isOn: value })
         .selectedColor(this.colors().brandPrimary)
+        // 焦点由整行承担：Toggle 处理不了遥控器确定键
+        .focusable(false)
         .onChange((isOn: boolean) => {
           onToggle(isOn);
         })
@@ -842,6 +871,23 @@ struct ItemMetadataPage {
     .width('100%')
     .padding(ThemeConstants.PAGE_PADDING)
     .alignItems(VerticalAlign.Center)
+    .focusable(true)
+    .stateStyles({
+      focused: {
+        .border({
+          width: TvMode.focusRingWidth(),
+          color: this.colors().brandPrimary,
+          radius: 8
+        })
+      }
+    })
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => {
+        onToggle(!value);
+      })) {
+        event.stopPropagation();
+      }
+    })
   }
 
   @Builder

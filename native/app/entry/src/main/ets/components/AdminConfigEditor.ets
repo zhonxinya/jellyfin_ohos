@@ -72,6 +72,8 @@ export struct AdminConfigEditor {
           Toggle({ type: ToggleType.Switch, isOn: this.booleanValue(field.key) })
             .selectedColor(this.colors().brandPrimary)
             .enabled(!this.saving)
+            // 焦点由整行承担：Toggle 处理不了遥控器确定键
+            .focusable(false)
             .onChange((value: boolean) => {
               this.onChange(field.key, value);
             })
@@ -79,6 +81,28 @@ export struct AdminConfigEditor {
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
+      .focusable(field.type === 'toggle' && !this.saving)
+      .stateStyles({
+        focused: {
+          .border({
+            width: TvMode.focusRingWidth(),
+            color: this.colors().brandPrimary,
+            radius: 8
+          })
+        }
+      })
+      .onKeyEvent((event: KeyEvent) => {
+        if (field.type !== 'toggle') {
+          return;
+        }
+        if (TvMode.handleConfirmKey(event, () => {
+          if (!this.saving) {
+            this.onChange(field.key, !this.booleanValue(field.key));
+          }
+        })) {
+          event.stopPropagation();
+        }
+      })
 
       if (field.type === 'text') {
         TextInput({ text: this.textValue(field.key), placeholder: field.label })

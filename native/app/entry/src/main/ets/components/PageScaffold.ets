@@ -12,6 +12,8 @@ import { AppTopBar } from './AppTopBar';
 export struct PageScaffold {
   @Prop title: ResourceStr = '';
   @Prop showBack: boolean = false;
+  /** 页面没有别的可聚焦内容时置 true，让顶栏返回键接住初始焦点（见 AppTopBar） */
+  @Prop autoFocusBack: boolean = false;
   onBackTap: () => void = () => {};
   @BuilderParam action: () => void = this.defaultAction;
   @BuilderParam content: () => void = this.defaultContent;
@@ -45,6 +47,7 @@ export struct PageScaffold {
       AppTopBar({
         title: this.title,
         showBack: this.showBack,
+        autoFocusBack: this.autoFocusBack,
         onBackTap: () => { this.onBackTap(); },
         action: this.actionWrapper
       })

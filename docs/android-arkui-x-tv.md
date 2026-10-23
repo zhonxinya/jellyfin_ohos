@@ -123,7 +123,8 @@ bounds 变成 `[0,0][0,0]`）。
 | `MusicPlayerPage` | 播放/暂停 |
 | `AlbumDetailPage` | 「播放全部」 |
 | `PlayerPage` | 中央播放/暂停；播放结束落「重播」；音频/字幕面板落「关闭」；锁屏提示落解锁按钮 |
-| 所有带 `PageHeader` 的二级页 | 返回按钮（`PageHeader` 默认 `autoFocusBack`），设置/管理/协议等约 30 个页面无需各自实现 |
+| 所有带 `PageHeader` 的二级页 | 返回按钮（`PageHeader` 默认 `autoFocusBack`），设置/管理等约 30 个页面无需各自实现 |
+| 协议页（`PageScaffold` + `AppTopBar`） | 返回按钮（`autoFocusBack: true`）；页面只有静态文本，否则无任何焦点节点 |
 | 媒体库 / 播放列表 / 筛选浏览 / 继续观看 / 人物页 | 首个卡片（`MediaCollectionView({ focusFirst: true })`） |
 | 艺术家详情 / 播放列表详情 | 首张专辑 / 首条曲目（`onAppear` 只触发一次） |
 
@@ -176,15 +177,24 @@ DOWN 键交给下面的列表/按钮，否则遥控器会卡在输入框里。
 `Select` 的下拉弹层在电视上打不开（`DPAD_CENTER` 不转点击），因此：
 
 - `SubtitleSettingsPage` 的 PickerRow：焦点交给整行，确定键**循环切换**取值；
-- 开关行（Controls / Subtitle）：`Toggle.focusable(false)`，整行确定键切换；
+- 开关行（Controls / Subtitle / `ItemMetadataPage` / `AdminConfigEditor`）：`Toggle.focusable(false)`，整行确定键切换；
 - 排序行（HomeSettings）：▲/▼ 各自可聚焦，确定键执行上移/下移；
+- 元数据编辑页的下拉（`ItemMetadataPage.SelectRow`）：整行确定键循环，首项「不设置」也参与循环；
+- 详情页音轨/字幕下拉：整行确定键循环，「未选择」参与循环（切回即由服务端决定）；
 - 多选弹层：Checkbox 不聚焦，整行确定键勾选，底部「完成」回焦到触发设置行。
+
+错误态整页往往只剩一个动作：`EmptyState` 带「重试」时出现即落焦；启动失败页
+`SplashPage` 的「重试」同样带焦点环与确定键处理，避免服务器异常时电视无入口可操作。
 
 ### 仍待补的电视可达项
 
-- `ItemMetadataPage` 的 `SelectRow` / `ToggleRow` 仍是原生 Select/Toggle，遥控器不可用（该页主要用于管理端编辑，优先级低）；
-- `DetailPage` 音轨/字幕轨道选择里的 Select 尚未做"确定键循环切换"；
-- 管理端部分页面仍有裸 `Button` / 仅 `onClick` 的行，未逐一接管键盘；
+- **管理端裸按钮**：`UsersPage`、`LibrariesAdminPage`、`LibraryPathsPage` 等页的「保存/创建/删除」以及
+  各确认弹层仍是裸 `Button`（含 `AdminHubPage` 之外的入口页）。只补开关不补按钮没有意义，
+  需要按页成组处理（或抽一个带焦点环/确定键的管理端按钮组件后统一替换）；
+- 管理端表单里仍有大量 `TextInput`，电视上进入后方向键被输入法吃掉，只能靠软键盘「完成」离开；
+- **从压栈页返回后的焦点恢复**：外壳在 `onPageShow` 里会给当前底部页签补焦点，但内容页
+  （媒体库 / 搜索 / 详情…）返回后是否仍持有焦点尚未上机确认；若确认丢失，需要在各页
+  `onPageShow` 里按"上次聚焦的卡片"回焦，直接回第一项会导致列表跳回顶部；
 - `MediaItemMenu`（系统 ActionMenu）弹出后的 D-pad 行为未上机验证 —— 系统菜单与 ArkUI 焦点是两套体系。
 
 ## 5. 验证手段与设备限制

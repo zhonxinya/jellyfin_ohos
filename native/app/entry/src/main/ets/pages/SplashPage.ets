@@ -7,6 +7,7 @@ import { AppViewModel } from '../viewmodel/AppViewModel';
 import { JsonUtil } from '../common/JsonUtil';
 import { UiState } from '../common/UiState';
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { LEGAL_VERSION } from '../common/LegalTexts';
 import { PrivacyConsentDialog } from '../components/PrivacyConsentDialog';
 
@@ -173,11 +174,34 @@ struct SplashPage {
         .fontColor(this.colors().textSecondary)
       if (this.status === UiState.ERROR) {
         Button($r('app.string.action_retry'))
+          .id('splash-retry')
           .backgroundColor(this.colors().brandPrimary)
           .fontColor(this.colors().onBrand)
+          // 错误态是启动链路上唯一的可操作项：电视上必须能落焦并按确定键重试
+          .focusable(true)
+          .stateStyles({
+            focused: {
+              .border({
+                width: TvMode.focusRingWidth(),
+                color: this.colors().textPrimary,
+                radius: 8
+              })
+            }
+          })
+          .onAppear(() => {
+            TvMode.requestFocus(this.getUIContext(), 'splash-retry');
+          })
           .onClick(() => {
             this.status = UiState.LOADING;
             this.start();
+          })
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => {
+              this.status = UiState.LOADING;
+              this.start();
+            })) {
+              event.stopPropagation();
+            }
           })
       }
     }
