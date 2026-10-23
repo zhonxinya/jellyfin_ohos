@@ -3,6 +3,7 @@ import window from '@ohos.window';
 import common from '@ohos.app.ability.common';
 import { WindowFullscreen, FullscreenResult } from '../common/WindowFullscreen';
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { MusicPlayback, MusicPlaybackState } from '../common/MusicPlayback';
 import { AppIconButton } from '../components/AppIconButton';
@@ -134,6 +135,8 @@ struct MainShell {
     this.applyChromeForTab(this.shellTabIndex);
     // 系统栏刚被还回来（播放页/别的沉浸式页面退出）：底色必须按本页主题重新染一次
     WindowFullscreen.styleNavigationBarWith(this.windowRef, this.colors().cardBackground);
+    // 从压栈页面返回时焦点节点已随原页面销毁：重新给外壳一个焦点锚点
+    this.requestShellFocus();
   }
 
   /**
@@ -269,6 +272,31 @@ struct MainShell {
     router.pushUrl({ url: 'pages/MusicPlayerPage' });
   }
 
+  /** 电视上把光标放回当前页签：抽屉关闭、页面首次进入时都要有个确定的落点 */
+  private requestShellFocus(): void {
+    TvMode.requestFocus(this.getUIContext(), `shell-tab-${this.shellTabIndex}`);
+  }
+
+  private closeDrawer(): void {
+    this.drawerOpen = false;
+    // 抽屉关闭后原来的焦点节点已被销毁，不重新要焦点的话遥控器会彻底失灵
+    this.requestShellFocus();
+  }
+
+  /** 页签切换的唯一入口：底部页签与抽屉都走这里，避免两处逻辑漂移 */
+  private selectTab(index: number): void {
+    this.shellTabIndex = index;
+    if (index === kVideoTabIndex) {
+      // 切到「视频」页：重读短视频媒体库配置（设置页可能刚改过）+ 进入全屏沉浸式
+      this.videoTabTick = this.videoTabTick + 1;
+    }
+    if (index === kSettingsTabIndex) {
+      // 切到「设置」页：让"读本地偏好"的那几行重算（见 settingsTabTick 的说明）
+      this.settingsTabTick = this.settingsTabTick + 1;
+    }
+    this.applyChromeForTab(index);
+  }
+
   /**
    * 底部「正在播放」迷你条。
    *
@@ -314,8 +342,27 @@ struct MainShell {
         }
         .layoutWeight(1)
         .height('100%')
+        // 可聚焦：迷你条的「回到播放页」也要能被遥控器选中
+        .focusable(true)
+        .stateStyles({
+          focused: {
+            .border({
+              width: TvMode.focusRingWidth(),
+              color: this.colors().brandPrimary,
+              radius: 8
+            })
+          }
+        })
         .onClick(() => {
           this.openMusicPlayer();
+        })
+        // 遥控器确定键（ArkUI-X 不会把 DPAD_CENTER 交给 onClick）
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleConfirmKey(event, () => {
+            this.openMusicPlayer();
+          })) {
+            event.stopPropagation();
+          }
         })
 
         AppIconButton({
@@ -367,20 +414,32 @@ struct MainShell {
         .fontSize(ThemeConstants.TAB_LABEL)
         .fontColor(this.shellTabIndex === index ? this.colors().brandPrimary : this.colors().textSecondary)
     }
+    .id(`shell-tab-${index}`)
     .layoutWeight(1)
     .height('100%')
     .justifyContent(FlexAlign.Center)
+    // 可聚焦：底部页签是电视上离开「无焦点」状态的起点（外壳 onAppear 会聚焦当前页签）
+    .focusable(true)
+    .stateStyles({
+      focused: {
+        .backgroundColor(this.colors().surfacePressed)
+        .border({
+          width: TvMode.focusRingWidth(),
+          color: this.colors().brandPrimary,
+          radius: 8
+        })
+      }
+    })
     .onClick(() => {
-      this.shellTabIndex = index;
-      if (index === kVideoTabIndex) {
-        // 切到「视频」页：重读短视频媒体库配置（设置页可能刚改过）+ 进入全屏沉浸式
-        this.videoTabTick = this.videoTabTick + 1;
+      this.selectTab(index);
+    })
+    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => {
+        this.selectTab(index);
+      })) {
+        event.stopPropagation();
       }
-      if (index === kSettingsTabIndex) {
-        // 切到「设置」页：让"读本地偏好"的那几行重算（见 settingsTabTick 的说明）
-        this.settingsTabTick = this.settingsTabTick + 1;
-      }
-      this.applyChromeForTab(index);
     })
   }
 
@@ -401,7 +460,7 @@ struct MainShell {
 
   /** 抽屉行：52vp / 图标 20fp / 标题 16fp，按下态 surface_pressed（对齐参考项目设置行） */
   @Builder
-  DrawerItem(label: string, icon: Resource, onTap: () => void) {
+  DrawerItem(label: string, icon: Resource, onTap: () => void, controlId: string) {
     Row({ space: 14 }) {
       SymbolGlyph(icon)
         .fontSize(ThemeConstants.ICON_LARGE)
@@ -412,16 +471,35 @@ struct MainShell {
         .fontColor(this.colors().textPrimary)
         .layoutWeight(1)
     }
+    .id(controlId)
     .width('100%')
     .height(52)
     .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING })
     .backgroundColor(Color.Transparent)
+    // 可聚焦：抽屉打开后必须能立刻用方向键选条目（否则焦点还停在已滑出的遮罩上）
+    .focusable(true)
     .stateStyles({
       pressed: {
         .backgroundColor(this.colors().surfacePressed)
+      },
+      focused: {
+        .backgroundColor(this.colors().surfacePressed)
+        .border({
+          width: TvMode.focusRingWidth(),
+          color: this.colors().brandPrimary,
+          radius: 8
+        })
       }
     })
     .onClick(onTap)
+    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => {
+        onTap();
+      })) {
+        event.stopPropagation();
+      }
+    })
   }
 
   @Builder
@@ -449,7 +527,7 @@ struct MainShell {
           variant: 'ghost',
           iconSize: 18,
           onTap: () => {
-            this.drawerOpen = false;
+            this.closeDrawer();
           }
         })
       }
@@ -459,35 +537,35 @@ struct MainShell {
 
       this.DrawerDivider()
       this.DrawerItem('首页', $r('sys.symbol.square_grid_2x2'), () => {
-        this.drawerOpen = false;
-        this.shellTabIndex = 0;
-      })
+        this.selectTab(0);
+        this.closeDrawer();
+      }, 'drawer-first')
       this.DrawerItem('媒体库', $r('sys.symbol.rectangle_stack'), () => {
-        this.drawerOpen = false;
-        this.shellTabIndex = 0;
-      })
+        this.selectTab(0);
+        this.closeDrawer();
+      }, '')
       this.DrawerDivider()
-      this.DrawerItem('搜索', $r('sys.symbol.magnifyingglass'), () => { this.openSearch(); })
+      this.DrawerItem('搜索', $r('sys.symbol.magnifyingglass'), () => { this.openSearch(); }, '')
       // 「视频」（短视频模式）与底部页签同一入口：抽屉里也放一个，长列表里更容易发现
       this.DrawerItem('视频', $r('sys.symbol.play_circle'), () => {
-        this.drawerOpen = false;
-        this.shellTabIndex = kVideoTabIndex;
-      })
+        this.selectTab(kVideoTabIndex);
+        this.closeDrawer();
+      }, '')
       // 「音乐」同上（与底部页签同一入口）
       this.DrawerItem('音乐', $r('sys.symbol.music'), () => {
-        this.drawerOpen = false;
-        this.shellTabIndex = kMusicTabIndex;
-      })
-      this.DrawerItem('继续观看', $r('sys.symbol.play_circle'), () => { this.pushPage('pages/ContinueWatchingPage'); })
-      this.DrawerItem('播放列表', $r('sys.symbol.list_bullet'), () => { this.pushPage('pages/PlaylistsPage'); })
+        this.selectTab(kMusicTabIndex);
+        this.closeDrawer();
+      }, '')
+      this.DrawerItem('继续观看', $r('sys.symbol.play_circle'), () => { this.pushPage('pages/ContinueWatchingPage'); }, '')
+      this.DrawerItem('播放列表', $r('sys.symbol.list_bullet'), () => { this.pushPage('pages/PlaylistsPage'); }, '')
       this.DrawerDivider()
       if (AppViewModel.getInstance().isAdmin) {
-        this.DrawerItem('控制台', $r('sys.symbol.gearshape'), () => { this.openAdmin(); })
+        this.DrawerItem('控制台', $r('sys.symbol.gearshape'), () => { this.openAdmin(); }, '')
       }
       this.DrawerItem('设置', $r('sys.symbol.gearshape'), () => {
-        this.drawerOpen = false;
-        this.shellTabIndex = kSettingsTabIndex;
-      })
+        this.selectTab(kSettingsTabIndex);
+        this.closeDrawer();
+      }, '')
 
       Blank()
       Divider()
@@ -503,6 +581,10 @@ struct MainShell {
     .height('100%')
     .backgroundColor(this.colors().cardBackground)
     .shadow({ radius: 18, color: this.colors().shadowColor, offsetX: 4, offsetY: 0 })
+    // 抽屉是条件渲染出来的：打开后主动把光标移到第一项，否则遥控器没有落点
+    .onAppear(() => {
+      TvMode.requestFocus(this.getUIContext(), 'drawer-first');
+    })
     // 从左侧滑入/滑出（宽度固定 280；淡入淡出由外层 Row 的 transition 负责）
     .transition(TransitionEffect.translate({ x: -280 }).animation({ duration: 220, curve: Curve.EaseOut }))
   }
@@ -613,7 +695,7 @@ struct MainShell {
               .height('100%')
               .backgroundColor(this.colors().scrimHeavy)
               .onClick(() => {
-                this.drawerOpen = false;
+                this.closeDrawer();
               })
           }
           .width('100%')
@@ -628,6 +710,10 @@ struct MainShell {
     .width('100%')
     .height('100%')
     .backgroundColor(this.colors().cardBackground)
+    // 电视上没有触摸：外壳首次装载后必须先给一个焦点节点，否则方向键与确认键全无响应
+    .onAppear(() => {
+      this.requestShellFocus();
+    })
   }
 
   @Builder

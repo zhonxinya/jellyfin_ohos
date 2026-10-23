@@ -1,4 +1,5 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 
 /**
@@ -12,6 +13,8 @@ export struct DangerButton {
   @Prop label: string = '';
   @Prop buttonEnabled: boolean = true;
   @Prop fullWidth: boolean = true;
+  /** 供焦点控制器 requestFocus 使用的组件 id */
+  @Prop controlId: string = '';
   onTap: () => void = () => {};
 
   private colors(): ThemeColors {
@@ -20,6 +23,7 @@ export struct DangerButton {
 
   build() {
     Button(this.label, { type: ButtonType.Normal, stateEffect: false })
+      .id(this.controlId)
       .height(ThemeConstants.BUTTON_HEIGHT)
       .fontSize(ThemeConstants.TITLE_MEDIUM)
       .fontWeight(FontWeight.Medium)
@@ -34,14 +38,34 @@ export struct DangerButton {
         color: ThemeConstants.withAlpha(this.colors().error, 0.2),
         radius: ThemeConstants.BUTTON_RADIUS
       })
+      // 可聚焦：退出登录、删除等危险操作入口也要能被遥控器选中
+      .focusable(true)
       .stateStyles({
         pressed: {
           .backgroundColor(this.colors().errorLightPressed)
+        },
+        // 非电视时保持常态 1vp 描边（焦点环宽度为 0），避免点一下边框消失
+        focused: {
+          .border({
+            width: TvMode.isTv() ? TvMode.focusRingWidth() : 1,
+            color: this.colors().error,
+            radius: ThemeConstants.BUTTON_RADIUS
+          })
         }
       })
       .onClick(() => {
         if (this.buttonEnabled) {
           this.onTap();
+        }
+      })
+      // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+      .onKeyEvent((event: KeyEvent) => {
+        if (TvMode.handleConfirmKey(event, () => {
+          if (this.buttonEnabled) {
+            this.onTap();
+          }
+        })) {
+          event.stopPropagation();
         }
       });
   }

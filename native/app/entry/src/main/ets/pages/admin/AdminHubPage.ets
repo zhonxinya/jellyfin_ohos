@@ -1,5 +1,6 @@
 import router from '@ohos.router';
 import { ThemeColors, ThemeConstants } from '../../common/ThemeConstants';
+import { TvMode } from '../../common/TvMode';
 import { AppViewModel } from '../../viewmodel/AppViewModel';
 import { PageHeader } from '../../components/PageHeader';
 import { SectionHeader } from '../../components/SectionHeader';
@@ -194,13 +195,30 @@ struct AdminHubPage {
     }
     .width('100%')
     .padding(ThemeConstants.PAGE_PADDING)
+    // 可聚焦：控制台首页整页都是入口行，不可聚焦则遥控器进不去
+    .focusable(true)
     .stateStyles({
       pressed: {
         .backgroundColor(this.colors().surfacePressed)
+      },
+      focused: {
+        .border({
+          width: TvMode.focusRingWidth(),
+          color: this.colors().brandPrimary,
+          radius: 8
+        })
       }
     })
     .onClick(() => {
       this.openLink(link);
+    })
+    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => {
+        this.openLink(link);
+      })) {
+        event.stopPropagation();
+      }
     })
   }
 

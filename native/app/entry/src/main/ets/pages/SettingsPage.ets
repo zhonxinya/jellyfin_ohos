@@ -4,6 +4,7 @@ import { SessionStore } from '../services/SessionStore';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { UiState } from '../common/UiState';
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { PageHeader } from '../components/PageHeader';
 import { SettingCell } from '../components/SettingCell';
 import { SectionCard } from '../components/SectionCard';
@@ -335,16 +336,48 @@ export struct SettingsPage {
             .padding({ left: 12, right: 12 })
             .backgroundColor(Color.Transparent)
             .fontColor(this.colors().brandPrimary)
+            // 可聚焦：弹层打开后遥控器必须能选到「取消 / 确认」
+            .focusable(true)
+            .stateStyles({
+              focused: {
+                .border({
+                  width: TvMode.focusRingWidth(),
+                  color: this.colors().brandPrimary,
+                  radius: 8
+                })
+              }
+            })
             .onClick(() => {
               onCancel();
             })
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => { onCancel(); })) {
+                event.stopPropagation();
+              }
+            })
           Button(confirmLabel)
+            .id('settings-confirm')
             .height(40)
             .padding({ left: 16, right: 16 })
             .backgroundColor(this.colors().brandPrimary)
             .fontColor(this.colors().onBrand)
+            .focusable(true)
+            .stateStyles({
+              focused: {
+                .border({
+                  width: TvMode.focusRingWidth(),
+                  color: this.colors().textPrimary,
+                  radius: 8
+                })
+              }
+            })
             .onClick(() => {
               onConfirm();
+            })
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => { onConfirm(); })) {
+                event.stopPropagation();
+              }
             })
         }
         .width('100%')
@@ -355,6 +388,10 @@ export struct SettingsPage {
       .width('80%')
       .onClick(() => {
         // 阻断点击冒泡到遮罩层，避免误关闭
+      })
+      // 弹层是条件渲染的：出现时把光标放到确认按钮，否则方向键仍在背后的页面上乱走
+      .onAppear(() => {
+        TvMode.requestFocus(this.getUIContext(), 'settings-confirm');
       })
     }
     .width('100%')
@@ -410,8 +447,27 @@ export struct SettingsPage {
           }
           .width('100%')
           .padding({ top: 4, bottom: 4 })
+          // 可聚焦：默认播放器是单选列表，遥控器要能切换
+          .id(`player-option-${player.value}`)
+          .focusable(true)
+          .stateStyles({
+            focused: {
+              .border({
+                width: TvMode.focusRingWidth(),
+                color: this.colors().brandPrimary,
+                radius: 8
+              })
+            }
+          })
           .onClick(() => {
             this.selectDefaultPlayer(player.value);
+          })
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => {
+              this.selectDefaultPlayer(player.value);
+            })) {
+              event.stopPropagation();
+            }
           })
         }, (player: PlayerOption) => player.value)
       }
@@ -421,6 +477,10 @@ export struct SettingsPage {
       .width('80%')
       .onClick(() => {
         // 阻断点击冒泡到遮罩层
+      })
+      // 弹层出现时聚焦当前选中的播放器（条件渲染后原焦点节点已不存在）
+      .onAppear(() => {
+        TvMode.requestFocus(this.getUIContext(), `player-option-${this.defaultPlayer}`);
       })
     }
     .width('100%')
@@ -509,13 +569,30 @@ export struct SettingsPage {
     }
     .width('100%')
     .padding(ThemeConstants.PAGE_PADDING)
+    // 可聚焦：设置页的子页入口也要能用遥控器选中
+    .focusable(true)
     .stateStyles({
       pressed: {
         .backgroundColor(this.colors().surfacePressed)
+      },
+      focused: {
+        .border({
+          width: TvMode.focusRingWidth(),
+          color: this.colors().brandPrimary,
+          radius: 8
+        })
       }
     })
     .onClick(() => {
       onTap();
+    })
+    // 遥控器确定键（ArkUI-X 不会把 DPAD_CENTER 交给 onClick）
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => {
+        onTap();
+      })) {
+        event.stopPropagation();
+      }
     })
   }
 

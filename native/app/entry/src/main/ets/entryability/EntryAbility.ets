@@ -3,7 +3,6 @@ import UIAbility from '@ohos.app.ability.UIAbility';
 import Want from '@ohos.app.ability.Want';
 import ConfigurationConstant from '@ohos.app.ability.ConfigurationConstant';
 import window from '@ohos.window';
-import { KeyboardAvoidMode } from '@kit.ArkUI';
 import hilog from '@ohos.hilog';
 import util from '@ohos.util';
 import { SessionStore } from '../services/SessionStore';
@@ -110,7 +109,7 @@ export default class EntryAbility extends UIAbility {
     }
     try {
       const win: window.Window = windowStage.getMainWindowSync();
-      win.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.NONE);
+      TvMode.applyKeyboardAvoidMode(win.getUIContext());
       hilog.info(DOMAIN, TAG, 'keyboard avoid mode = NONE (tv)');
     } catch (error) {
       hilog.warn(DOMAIN, TAG, 'setKeyboardAvoidMode(NONE) 失败：%{public}s', JSON.stringify(error));

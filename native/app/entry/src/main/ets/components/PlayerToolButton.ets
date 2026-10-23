@@ -1,4 +1,5 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 
 /**
@@ -97,10 +98,27 @@ export struct PlayerToolButton {
         .backgroundColor(this.selected
           ? this.colors().brandPrimaryPressed
           : this.colors().surfacePressed)
+      },
+      focused: {
+        .border({
+          width: TvMode.isTv() ? TvMode.focusRingWidth() : (this.transparent ? 0 : 0.5),
+          color: this.colors().brandPrimary,
+          radius: ThemeConstants.CARD_RADIUS
+        })
       }
     })
+    // 可聚焦：播放页底部工具行要能用遥控器操作
+    .focusable(true)
     .onClick(() => {
       this.onTap();
+    })
+    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => {
+        this.onTap();
+      })) {
+        event.stopPropagation();
+      }
     });
   }
 }

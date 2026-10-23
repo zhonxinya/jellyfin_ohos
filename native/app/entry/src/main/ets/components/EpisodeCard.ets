@@ -1,4 +1,5 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { MediaItem } from '../models/MediaItem';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { JellyfinImage } from './JellyfinImage';
@@ -103,13 +104,30 @@ export struct EpisodeCard {
     .width(this.cardWidth)
     .alignItems(HorizontalAlign.Start)
     // 按下变暗：与 MediaCard 保持同一套按压反馈
+    // 可聚焦：遥控器光标要能停在剧集卡上（电视形态）
+    .focusable(true)
     .stateStyles({
       pressed: {
         .opacity(0.82)
+      },
+      focused: {
+        .border({
+          width: TvMode.focusRingWidth(),
+          color: this.colors().brandPrimary,
+          radius: ThemeConstants.CARD_RADIUS
+        })
       }
     })
     .onClick(() => {
       this.onTap(this.item);
+    })
+    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => {
+        this.onTap(this.item);
+      })) {
+        event.stopPropagation();
+      }
     })
   }
 }

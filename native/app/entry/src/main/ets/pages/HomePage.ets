@@ -15,6 +15,7 @@ import { SectionHeader } from '../components/SectionHeader';
 import { ShelfSkeleton } from '../components/Skeleton';
 import { MediaCollectionView, MediaViewToggle, LibraryShelf } from '../components/MediaCollectionView';
 import { HeroBannerLoader } from '../components/HeroBanner';
+import { TvMode } from '../common/TvMode';
 
 @Component
 export struct HomePage {
@@ -400,8 +401,15 @@ export struct HomePage {
     .height(46)
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
+    .focusable(true)
+    .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary, radius: 8 })
     .onClick(() => {
       this.selectHomeTab(index);
+    })
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => { this.selectHomeTab(index); })) {
+        event.stopPropagation();
+      }
     })
   }
 

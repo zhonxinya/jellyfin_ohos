@@ -4,6 +4,7 @@ import { JellyfinNative, NativeResult } from '../plugins/JellyfinNative';
 import { JsonUtil } from '../common/JsonUtil';
 import { UiState } from '../common/UiState';
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { MediaItem } from '../models/MediaItem';
 import { ItemMetadataRefreshSignal } from '../common/ItemMetadataModels';
@@ -998,8 +999,27 @@ struct DetailPage {
           .height(SEASON_TABS_HEIGHT)
           .justifyContent(FlexAlign.End)
           .alignItems(HorizontalAlign.Center)
+          // 可聚焦：多季剧集要能用遥控器切季
+          .focusable(true)
+          .stateStyles({
+            focused: {
+              .border({
+                width: TvMode.focusRingWidth(),
+                color: this.colors().brandPrimary,
+                radius: 8
+              })
+            }
+          })
           .onClick(() => {
             this.selectSeason(index);
+          })
+          // 遥控器确定键（ArkUI-X 不会把 DPAD_CENTER 交给 onClick）
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => {
+              this.selectSeason(index);
+            })) {
+              event.stopPropagation();
+            }
           })
         }
       }, (season: MediaItem, index: number) => `${season.id}_${index}`)
@@ -1039,8 +1059,27 @@ struct DetailPage {
                 .textAlign(TextAlign.Center)
             }
             .width(72)
+            // 可聚焦：演职人员入口要能被遥控器选中
+            .focusable(true)
+            .stateStyles({
+              focused: {
+                .border({
+                  width: TvMode.focusRingWidth(),
+                  color: this.colors().brandPrimary,
+                  radius: 8
+                })
+              }
+            })
             .onClick(() => {
               this.openPerson(p);
+            })
+            // 遥控器确定键（ArkUI-X 不会把 DPAD_CENTER 交给 onClick）
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => {
+                this.openPerson(p);
+              })) {
+                event.stopPropagation();
+              }
             })
           }
         }, (p: Object, index: number) => `${this.personId(p)}_${index}`)
@@ -1163,6 +1202,7 @@ struct DetailPage {
                 Flex({ wrap: FlexWrap.Wrap }) {
                   Button(this.playButtonLabel(),
                     { type: ButtonType.Normal, stateEffect: false })
+                    .id('detail-play')
                     .height(ThemeConstants.BUTTON_HEIGHT)
                     .width(this.item.type === 'Series' || this.item.type === 'Episode' ? 150 : '100%')
                     .fontSize(ThemeConstants.TITLE_MEDIUM)
@@ -1176,15 +1216,36 @@ struct DetailPage {
                       offsetX: 0,
                       offsetY: 4
                     })
+                    // 可聚焦：详情页的主操作，遥控器进入本页后光标直接落在这里
+                    .focusable(true)
                     .stateStyles({
                       pressed: {
                         .backgroundColor(this.colors().brandPrimaryPressed)
+                      },
+                      focused: {
+                        .border({
+                          width: TvMode.focusRingWidth(),
+                          color: this.colors().textPrimary,
+                          radius: ThemeConstants.BUTTON_RADIUS
+                        })
                       }
                     })
                     .margin({ right: 4, bottom: 4 })
                     .onClick(() => {
                       // 走统一入口：剧集会先解析分集（系列条目本身无法直接播放）
                       this.startPlayback();
+                    })
+                    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+                    .onKeyEvent((event: KeyEvent) => {
+                      if (TvMode.handleConfirmKey(event, () => {
+                        this.startPlayback();
+                      })) {
+                        event.stopPropagation();
+                      }
+                    })
+                    // 详情数据异步返回后按钮才创建：创建时主动要焦点（页面 onAppear 时按钮还不存在）
+                    .onAppear(() => {
+                      TvMode.requestFocus(this.getUIContext(), 'detail-play');
                     })
                   AppIconButton({
                     icon: $r('sys.symbol.chevron_down'),

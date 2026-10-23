@@ -1,4 +1,5 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 
 /**
@@ -26,6 +27,8 @@ export struct SettingCell {
   @Prop showIcon: boolean = false;
   /** 副标题颜色（空 = 用默认的 text_secondary）；活动记录用它按重要级别着色 */
   @Prop subtitleColor: string = '';
+  /** 供焦点控制器 requestFocus 使用的组件 id */
+  @Prop controlId: string = '';
   icon: Resource | null = null;
   onToggle: (value: boolean) => void = () => {};
   onTap: () => void = () => {};
@@ -59,6 +62,8 @@ export struct SettingCell {
       if (this.showToggle) {
         Toggle({ type: ToggleType.Switch, isOn: this.toggleOn })
           .selectedColor(this.colors().brandPrimary)
+          // 开关由整行接收遥控器焦点：两个焦点停靠点会让 D-pad 在同一行里多按一次
+          .focusable(false)
           .onChange((value: boolean) => {
             this.onToggle(value);
           })
@@ -89,14 +94,36 @@ export struct SettingCell {
     .width('100%')
     .padding(ThemeConstants.PAGE_PADDING)
     .backgroundColor(Color.Transparent)
+    // 可聚焦：设置页整页由 SettingCell 组成，不可聚焦的话遥控器进不了任何一行
+    .focusable(true)
+    .id(this.controlId)
     .stateStyles({
       pressed: {
         .backgroundColor(this.colors().surfacePressed)
+      },
+      focused: {
+        .border({
+          width: TvMode.focusRingWidth(),
+          color: this.colors().brandPrimary,
+          radius: 8
+        })
       }
     })
     .onClick(() => {
       if (!this.showToggle) {
         this.onTap();
+      }
+    })
+    // 遥控器确定键：开关行就地切换，其余行等同点击（ArkUI-X 不把 DPAD_CENTER 交给 onClick）
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => {
+        if (this.showToggle) {
+          this.onToggle(!this.toggleOn);
+        } else {
+          this.onTap();
+        }
+      })) {
+        event.stopPropagation();
       }
     });
   }

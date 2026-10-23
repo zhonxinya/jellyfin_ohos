@@ -57,7 +57,8 @@ ArkUI-X 工程目录 `native/app/.arkui-x/` 整体不入库（gradle/ios 工程�
 
 TV 专属 UI 开关只有两个，集中在这一个类里，避免各页面散写 `deviceType === 'tv'`：
 `focusRingWidth()`（触屏置 0，否则焦点环会随每次点按闪出）与 `requestFocus(uiContext, id)`。
-组件侧统一用 `.focusable(true)` + `stateStyles.focused` 描焦点环，颜色取 `textPrimary`
+组件侧统一 `.focusable(true)`，焦点环优先用 `.border({ width: TvMode.focusRingWidth() })`
+（圆形按钮、自定义 Row 都能画，触屏宽度 0 不闪边），颜色取 `textPrimary`
 （深色主题=白、浅色=黑），在品牌色底上才看得见。
 
 ## 4. ArkUI-X 在 Android TV 上的实测结论（踩坑记录）
@@ -106,6 +107,35 @@ bounds 变成 `[0,0][0,0]`）。
 `KeyboardAvoidMode.NONE`（`window.getUIContext().setKeyboardAvoidMode`），键盘弹出/收起都不动布局；
 电视不需要给键盘让位（键盘本来就盖在整屏上，输入内容由键盘自己的输入框回显）。
 触屏设备保持默认 OFFSET —— 否则键盘会盖住正在编辑的输入框。
+`ServerPage` / `LoginPage` 在 `aboutToAppear` 里再调一次（ArkUI-X 换页时可能用新的 UIContext
+重置避让模式，页面级兜底避免"第一次进登录页没生效、重进就好了"）。
+
+### 遥控器可达性：初始焦点与组件覆盖
+
+方向键导航依赖"当前焦点节点"，因此每个页面都要有明确的落点。入口页统一在
+`onAppear`/`aboutToAppear` 里调用 `TvMode.requestFocus()`：
+
+| 页面 | 初始焦点 |
+| --- | --- |
+| `MainShell` | 当前底部 Tab（`shell-tab-<index>`）；抽屉打开时首个菜单项；`onPageShow` 再补一次 |
+| `SearchPage` | 搜索输入框 |
+| `DetailPage` | 主播放按钮（按钮自身 `onAppear`，等异步内容渲染完才要焦点） |
+| `MusicPlayerPage` | 播放/暂停 |
+| `AlbumDetailPage` | 「播放全部」 |
+| `PlayerPage` | 中央播放/暂停；播放结束落「重播」；音频/字幕面板落「关闭」；锁屏提示落解锁按钮 |
+
+交互组件不再逐个手写：`AppIconButton` / `PrimaryButton` / `SecondaryButton` / `TextButton` /
+`DangerButton` / `ChipButton` / `SettingCell` / `SettingRadioRow` / `SectionTitle` /
+`PlayerToolButton` / `MediaCard` / `EpisodeCard` / `LibraryTile` / `HeroBanner` / 首页 Tab /
+播放列表曲目行 / 专辑曲目行 都已带 `.focusable(true)` + 焦点环 + `TvMode.handleConfirmKey`。
+焦点环用 `.border({ width: TvMode.focusRingWidth(), ... })` 而不是 `stateStyles.focused`：
+前者在圆形按钮/自定义 Row 上都能画，且触屏设备宽度为 0（不闪边）。
+
+**播放页的"隐形焦点锚点"**：控制条 5 秒后自动隐藏，原焦点节点会随 `if (showControls)`
+一起卸载，遥控器随即失去导航起点。`PlayerPage` 在控制条隐藏（或锁定）时渲染一个
+1vp 的透明 `IdleFocusAnchor`（id `player-idle-anchor`）接住焦点，任意按键先唤回控制条；
+控制条重新挂载后由播放按钮的 `onAppear` 把焦点接回去。锁定态同理：锚点唤出锁提示，
+提示自动收起时再把焦点交还锚点。
 
 **结论**：D-pad 几何导航本身可用（不需要自建焦点路由），缺的只是「确定」键的激活意图 ——
 所以修法就是在可点击组件上补一次 `onKeyEvent` 响应（`TvMode.handleConfirmKey`）。

@@ -15,6 +15,9 @@ struct ServerPage {
   @State private errorMsg: string = '';
 
   aboutToAppear(): void {
+    // 页面级兜底：ArkUI-X 切换页面可能重建 UIContext 并重置键盘避让，
+    // 一旦退回默认 OFFSET，电视上弹键盘又会把整页顶出屏幕（见 TvMode）
+    TvMode.applyKeyboardAvoidMode(this.getUIContext());
     const vm: AppViewModel = AppViewModel.getInstance();
     if (vm.serverUrl.length > 0) {
       this.serverUrl = vm.serverUrl;

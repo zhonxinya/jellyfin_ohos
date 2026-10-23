@@ -13,6 +13,7 @@ import { AppIconButton } from '../components/AppIconButton';
 import { LoadingState } from '../components/LoadingState';
 import { EmptyState } from '../components/EmptyState';
 import { JellyfinImage } from '../components/JellyfinImage';
+import { TvMode } from '../common/TvMode';
 
 /** 专辑一次取满即可（实测该库共 163 张，单艺术家最多数十张） */
 const kAlbumLimit: number = 200;
@@ -249,8 +250,16 @@ struct ArtistDetailPage {
           .width('100%')
           .height('100%')
           .alignItems(HorizontalAlign.Start)
+          .focusable(true)
+          .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary,
+            radius: ThemeConstants.CARD_RADIUS })
           .onClick(() => {
             this.openAlbum(album);
+          })
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => { this.openAlbum(album); })) {
+              event.stopPropagation();
+            }
           })
         }
         .height(this.albumItemHeight())

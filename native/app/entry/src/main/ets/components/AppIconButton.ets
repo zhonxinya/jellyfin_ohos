@@ -1,4 +1,5 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 
 export type AppIconVariant = 'ghost' | 'soft' | 'primary' | 'surface';
@@ -24,6 +25,8 @@ export struct AppIconButton {
   @Prop iconColorOverride: string = '';
   /** 显式覆盖底色（不传则按 variant 解析） */
   @Prop backgroundOverride: string = '';
+  /** 供焦点控制器 requestFocus 使用的组件 id（电视上把光标放到该按钮） */
+  @Prop controlId: string = '';
   onTap: () => void = () => {};
 
   private colors(): ThemeColors {
@@ -78,6 +81,7 @@ export struct AppIconButton {
         .fontSize(this.iconSize)
         .fontColor([this.resolvedIconColor()])
     }
+    .id(this.controlId)
     .width(this.buttonSize)
     .height(this.buttonSize)
     .padding(0)
@@ -85,13 +89,30 @@ export struct AppIconButton {
     .shadow(this.variant === 'surface'
       ? { radius: 8, color: '#14000000', offsetX: 0, offsetY: 2 }
       : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+    // 可聚焦：顶栏返回/搜索、迷你条播控等全靠它进入遥控器焦点链
+    .focusable(true)
     .stateStyles({
       pressed: {
         .backgroundColor(this.pressedBackground())
+      },
+      focused: {
+        .border({
+          width: TvMode.focusRingWidth(),
+          color: this.colors().brandPrimary,
+          radius: this.buttonSize / 2
+        })
       }
     })
     .onClick(() => {
       this.onTap();
+    })
+    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => {
+        this.onTap();
+      })) {
+        event.stopPropagation();
+      }
     });
   }
 }

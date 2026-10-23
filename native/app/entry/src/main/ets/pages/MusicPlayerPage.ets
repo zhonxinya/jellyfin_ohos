@@ -8,6 +8,7 @@ import { MusicPlayback, MusicPlaybackState } from '../common/MusicPlayback';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState } from '../components/EmptyState';
 import { JellyfinImage } from '../components/JellyfinImage';
+import { TvMode } from '../common/TvMode';
 
 /** 与服务状态同步的间隔：与服务内部 tick 同量级（进度每秒推进，500ms 足够跟手） */
 const kSyncMs: number = 500;
@@ -172,8 +173,17 @@ struct MusicPlayerPage {
       .width(52)
       .height(52)
       .backgroundColor(this.colors().surfacePressed)
+      .id('music-prev')
+      .focusable(true)
+      .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary,
+        radius: 26 })
       .onClick(() => {
         this.service.playPrev();
+      })
+      .onKeyEvent((event: KeyEvent) => {
+        if (TvMode.handleConfirmKey(event, () => { this.service.playPrev(); })) {
+          event.stopPropagation();
+        }
       })
 
       // 播放 / 暂停
@@ -185,8 +195,21 @@ struct MusicPlayerPage {
       .width(68)
       .height(68)
       .backgroundColor(this.colors().brandPrimary)
+      // 进入播放页时遥控器先落在主操作上，否则整页只有一个模糊焦点位置
+      .id('music-play')
+      .focusable(true)
+      .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary,
+        radius: 34 })
+      .onAppear(() => {
+        TvMode.requestFocus(this.getUIContext(), 'music-play');
+      })
       .onClick(() => {
         this.service.togglePlay();
+      })
+      .onKeyEvent((event: KeyEvent) => {
+        if (TvMode.handleConfirmKey(event, () => { this.service.togglePlay(); })) {
+          event.stopPropagation();
+        }
       })
 
       // 下一首
@@ -198,8 +221,17 @@ struct MusicPlayerPage {
       .width(52)
       .height(52)
       .backgroundColor(this.colors().surfacePressed)
+      .id('music-next')
+      .focusable(true)
+      .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary,
+        radius: 26 })
       .onClick(() => {
         this.service.playNext();
+      })
+      .onKeyEvent((event: KeyEvent) => {
+        if (TvMode.handleConfirmKey(event, () => { this.service.playNext(); })) {
+          event.stopPropagation();
+        }
       })
     }
     .justifyContent(FlexAlign.Center)

@@ -1,6 +1,7 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { JsonUtil } from '../common/JsonUtil';
+import { TvMode } from '../common/TvMode';
 
 export type AdminConfigFieldType = 'text' | 'number' | 'toggle';
 export type AdminConfigValue = string | number | boolean;
@@ -132,8 +133,19 @@ export struct AdminConfigEditor {
         .margin({ left: 16, right: 16, top: 8, bottom: 8 })
         .backgroundColor(this.saving ? this.colors().textSecondary : this.colors().brandPrimary)
         .enabled(!this.saving)
+        .focusable(true)
+        .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary, radius: 8 })
         .onClick(() => {
           this.onSave();
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleConfirmKey(event, () => {
+            if (!this.saving) {
+              this.onSave();
+            }
+          })) {
+            event.stopPropagation();
+          }
         })
       }
       .width('100%')

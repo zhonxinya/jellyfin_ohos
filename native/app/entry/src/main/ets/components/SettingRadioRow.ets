@@ -1,4 +1,5 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 
 /**
@@ -63,8 +64,27 @@ export struct SettingRadioRow {
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+    // 可聚焦：主题/清晰度等单选行要能被遥控器选中
+    .focusable(true)
+    .stateStyles({
+      focused: {
+        .border({
+          width: TvMode.focusRingWidth(),
+          color: this.colors().brandPrimary,
+          radius: 8
+        })
+      }
+    })
     .onClick(() => {
       this.onTap();
+    })
+    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => {
+        this.onTap();
+      })) {
+        event.stopPropagation();
+      }
     })
   }
 }

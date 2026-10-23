@@ -12,6 +12,7 @@ import { EmptyState } from '../components/EmptyState';
 import { AppIconButton } from '../components/AppIconButton';
 import { JellyfinImage } from '../components/JellyfinImage';
 import { TextButton } from '../components/TextButton';
+import { TvMode } from '../common/TvMode';
 
 /**
  * 播放列表内容页。
@@ -266,8 +267,16 @@ struct PlaylistPage {
     .padding(ThemeConstants.CARD_PADDING)
     .backgroundColor(this.colors().cardBackground)
     .borderRadius(ThemeConstants.CARD_RADIUS)
+    .focusable(true)
+    .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary,
+      radius: ThemeConstants.CARD_RADIUS })
     .onClick(() => {
       this.playItem(item);
+    })
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => { this.playItem(item); })) {
+        event.stopPropagation();
+      }
     })
   }
 

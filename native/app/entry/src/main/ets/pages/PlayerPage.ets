@@ -13,6 +13,7 @@ import { UiState } from '../common/UiState';
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
 import { WindowLayout } from '../common/WindowLayout';
 import { PlayerAspect, PlayerAspectMode, AspectBox, kScaleTypeFitCrop } from '../common/PlayerAspect';
+import { TvMode } from '../common/TvMode';
 import { WindowFullscreen, WindowInsets, PlayerOrientation } from '../common/WindowFullscreen';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { formatSeconds } from '../common/format';
@@ -896,6 +897,37 @@ struct PlayerPage {
       .backgroundColor(Color.Transparent)
       .onClick(() => {
         this.hideControlsByUser();
+      })
+  }
+
+  /**
+   * 电视「待机焦点」：控制条自动隐藏后，原焦点节点随 `if (showControls)` 一并被卸载，
+   * 遥控器会失去导航起点（表现为按键完全无响应）。这里放一个不可见的 1vp 锚点接住焦点，
+   * 任意按键先唤回控制条 —— 与手机"点一下画面唤出控制条"等价。
+   */
+  @Builder
+  IdleFocusAnchor() {
+    Column()
+      .width(1)
+      .height(1)
+      .opacity(0.01)
+      .position({ x: 0, y: 0 })
+      .focusable(true)
+      .id('player-idle-anchor')
+      .onAppear(() => {
+        TvMode.requestFocus(this.getUIContext(), 'player-idle-anchor');
+      })
+      .onKeyEvent((event: KeyEvent) => {
+        if (event.type !== KeyType.Down) {
+          return;
+        }
+        if (this.controlsLocked) {
+          // 锁定态：唤出锁提示，焦点由解锁按钮的 onAppear 接走
+          this.showLockBadge();
+        } else {
+          this.revealControls();
+        }
+        event.stopPropagation();
       })
   }
 
@@ -1944,6 +1976,8 @@ struct PlayerPage {
   private closeTrackSheet(): void {
     this.showTrackSheet = false;
     this.revealControls();
+    // 面板的焦点节点随面板卸载，把焦点交回控制条主操作
+    TvMode.requestFocus(this.getUIContext(), 'player-play');
   }
 
   /**
@@ -2401,8 +2435,16 @@ struct PlayerPage {
     .padding({ left: 12, right: 12 })
     .borderRadius(ThemeConstants.CHIP_RADIUS)
     .backgroundColor(selected ? this.colors().chipBackgroundPressed : '#00000000')
+    .focusable(true)
+    .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary,
+      radius: ThemeConstants.CHIP_RADIUS })
     .onClick(() => {
       this.onTrackRowTap(kind, value);
+    })
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => { this.onTrackRowTap(kind, value); })) {
+        event.stopPropagation();
+      }
     })
   }
 
@@ -3949,8 +3991,20 @@ struct PlayerPage {
           .backgroundColor(this.colors().brandPrimaryPressed)
         }
       })
+      // 遥控器进入播放页/控制条重新出现时的落点：焦点必须有主，否则方向键找不到起点
+      .id('player-play')
+      .focusable(true)
+      .border({ width: TvMode.focusRingWidth(), color: this.colors().onOverlay, radius: 38 })
+      .onAppear(() => {
+        TvMode.requestFocus(this.getUIContext(), 'player-play');
+      })
       .onClick(() => {
         this.onPlayPause();
+      })
+      .onKeyEvent((event: KeyEvent) => {
+        if (TvMode.handleConfirmKey(event, () => { this.onPlayPause(); })) {
+          event.stopPropagation();
+        }
       })
       AppIconButton({
         icon: $r('sys.symbol.goforward_10'),
@@ -4022,6 +4076,12 @@ struct PlayerPage {
     .scale({ x: this.rippleScale, y: this.rippleScale })
   }
 
+  /** 播放结束后重播：覆盖层卸载时焦点会丢，交回控制条主操作 */
+  private replayAfterCompleted(): void {
+    this.onPlayPause();
+    TvMode.requestFocus(this.getUIContext(), 'player-play');
+  }
+
   @Builder
   CompletedOverlay() {
     Column() {
@@ -4048,8 +4108,20 @@ struct PlayerPage {
           }
         })
         .margin({ top: 8 })
+        // 播放结束后焦点落到"重播"：否则遥控器只能摸黑回退
+        .id('player-replay')
+        .focusable(true)
+        .border({ width: TvMode.focusRingWidth(), color: this.colors().onOverlay, radius: 36 })
+        .onAppear(() => {
+          TvMode.requestFocus(this.getUIContext(), 'player-replay');
+        })
         .onClick(() => {
-          this.onPlayPause();
+          this.replayAfterCompleted();
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleConfirmKey(event, () => { this.replayAfterCompleted(); })) {
+            event.stopPropagation();
+          }
         })
     }
     .width('100%')
@@ -4081,8 +4153,19 @@ struct PlayerPage {
         color: this.colors().brandPrimary,
         radius: 36
       })
+      // 电视上进入锁定态后唯一的交互入口，必须能被遥控器停靠并激活
+      .id('player-unlock')
+      .focusable(true)
+      .onAppear(() => {
+        TvMode.requestFocus(this.getUIContext(), 'player-unlock');
+      })
       .onClick(() => {
         this.unlockByUser();
+      })
+      .onKeyEvent((event: KeyEvent) => {
+        if (TvMode.handleConfirmKey(event, () => { this.unlockByUser(); })) {
+          event.stopPropagation();
+        }
       })
 
       Text('已锁定 · 点锁图标解锁')
@@ -4115,6 +4198,8 @@ struct PlayerPage {
     this.lockBadgeTimerId = setTimeout(() => {
       this.lockBadgeTimerId = -1;
       this.lockBadgeVisible = false;
+      // 解锁按钮随提示卸载，焦点交还待机锚点，否则锁定态下遥控器再次失联
+      TvMode.requestFocus(this.getUIContext(), 'player-idle-anchor');
     }, kLockBadgeMs);
   }
 
@@ -4124,6 +4209,9 @@ struct PlayerPage {
       this.lockBadgeTimerId = -1;
     }
     this.lockBadgeVisible = false;
+    if (this.controlsLocked) {
+      TvMode.requestFocus(this.getUIContext(), 'player-idle-anchor');
+    }
   }
 
   /**
@@ -4191,6 +4279,10 @@ struct PlayerPage {
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
+      // 控制条隐藏/锁定时接住遥控器焦点，避免"按键无响应"
+      if (TvMode.isTv() && (!this.showControls || this.controlsLocked)) {
+        this.IdleFocusAnchor()
+      }
       // XComponent 始终存在：软解时 EGL 直接渲染到它的 surface（不再走 PixelMap 逐帧刷新）
       // 官方 XComponent 原生渲染用法：type=SURFACE + libraryname 指向原生模块，
       // ArkUI 会在 surface 就绪时回调 OH_NativeXComponent_Callback.OnSurfaceCreated(component, window)，
@@ -4365,8 +4457,21 @@ struct PlayerPage {
                 .fontSize(ThemeConstants.META_MEDIUM)
                 .fontColor(this.colors().brandPrimary)
                 .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .id('player-track-close')
+                .focusable(true)
+                .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary,
+                  radius: ThemeConstants.CHIP_RADIUS })
+                .onAppear(() => {
+                  // 面板弹出后先落在"关闭"：遥控器不会被困在面板里找不到出口
+                  TvMode.requestFocus(this.getUIContext(), 'player-track-close');
+                })
                 .onClick(() => {
                   this.closeTrackSheet();
+                })
+                .onKeyEvent((event: KeyEvent) => {
+                  if (TvMode.handleConfirmKey(event, () => { this.closeTrackSheet(); })) {
+                    event.stopPropagation();
+                  }
                 })
             }
             .width('100%')

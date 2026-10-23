@@ -118,6 +118,17 @@ export struct MediaCard {
             .height(56)
             .backgroundColor(this.colors().brandPrimary)
             .shadow({ radius: 10, color: this.colors().shadowColor, offsetX: 0, offsetY: 3 })
+            // 可聚焦：电视上「继续播放」是比进详情更常用的动作，要能单独选中
+            .focusable(true)
+            .stateStyles({
+              focused: {
+                .border({
+                  width: TvMode.focusRingWidth(),
+                  color: this.colors().textPrimary,
+                  radius: 28
+                })
+              }
+            })
             .onClick(() => {
               this.onQuickPlay();
             })
@@ -253,6 +264,17 @@ export struct MediaCard {
     .padding(ThemeConstants.CARD_PADDING)
     .backgroundColor(this.colors().cardBackground)
     .borderRadius(ThemeConstants.CARD_RADIUS)
+    // 可聚焦：列表视图同样要能用遥控器选中（网格视图早已支持）
+    .focusable(true)
+    .stateStyles({
+      focused: {
+        .border({
+          width: TvMode.focusRingWidth(),
+          color: this.colors().brandPrimary,
+          radius: ThemeConstants.CARD_RADIUS
+        })
+      }
+    })
     .onClick(() => {
       this.onTap();
     })

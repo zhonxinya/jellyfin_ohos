@@ -1,4 +1,5 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { AppIconButton } from './AppIconButton';
 
@@ -15,6 +16,12 @@ export struct SearchBar {
   @Prop keyword: string = '';
   /** 是否在输入框右侧显示清除按钮（参考项目未提供，本工程保留该交互） */
   @Prop showClear: boolean = false;
+  /** 供焦点控制器 requestFocus 使用的输入框 id */
+  @Prop inputId: string = '';
+  /** 搜索按钮 id（电视上软键盘「完成」后把光标交给它） */
+  @Prop submitId: string = '';
+  /** 软键盘「完成」/搜索后要聚焦的控件 id（通常传搜索按钮） */
+  @Prop nextId: string = '';
   onChange: (value: string) => void = () => {};
   onSearch: () => void = () => {};
   onClear: () => void = () => {};
@@ -26,6 +33,7 @@ export struct SearchBar {
   build() {
     Row({ space: 8 }) {
       TextInput({ placeholder: this.placeholder, text: this.keyword })
+        .id(this.inputId)
         .layoutWeight(1)
         .height(ThemeConstants.BUTTON_HEIGHT_COMPACT)
         .fontSize(ThemeConstants.BODY_MEDIUM)
@@ -40,11 +48,23 @@ export struct SearchBar {
           radius: ThemeConstants.BUTTON_RADIUS
         })
         .padding({ left: 16, right: 16 })
+        .stateStyles({
+          focused: {
+            .border({
+              width: TvMode.isTv() ? 2 : 1,
+              color: this.colors().brandPrimary,
+              radius: ThemeConstants.BUTTON_RADIUS
+            })
+          }
+        })
         .onChange((value: string) => {
           this.onChange(value);
         })
         .onSubmit(() => {
           this.onSearch();
+          // 电视上软键盘「完成」是离开输入框的确定动作：把光标交回搜索按钮，
+          // 否则 TextInput 会继续吞掉方向键，用户走不到下面的结果（见 TvMode）
+          TvMode.requestFocus(this.getUIContext(), this.nextId);
         })
       if (this.showClear && this.keyword.length > 0) {
         // 清除按钮：原来用 '✕' 文本字符当图标，改用系统符号
@@ -57,19 +77,37 @@ export struct SearchBar {
           .height(32)
           .padding(0)
           .backgroundColor(Color.Transparent)
+          // 可聚焦：遥控器要能选中「清除」
+          .focusable(true)
           .stateStyles({
             pressed: {
               .backgroundColor(this.colors().surfacePressed)
+            },
+            focused: {
+              .border({
+                width: TvMode.focusRingWidth(),
+                color: this.colors().brandPrimary,
+                radius: 16
+              })
             }
           })
           .onClick(() => {
             this.onClear();
+          })
+          // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => {
+              this.onClear();
+            })) {
+              event.stopPropagation();
+            }
           })
       }
       AppIconButton({
         icon: $r('sys.symbol.magnifyingglass'),
         variant: 'primary',
         iconSize: 18,
+        controlId: this.submitId,
         onTap: () => {
           this.onSearch();
         }

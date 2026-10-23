@@ -22,6 +22,9 @@ struct LoginPage {
   @State private serverLabel: string = '';
 
   aboutToAppear(): void {
+    // 页面级兜底：ArkUI-X 切换页面可能重建 UIContext 并重置键盘避让，
+    // 一旦退回默认 OFFSET，电视上弹键盘又会把整页顶出屏幕（见 TvMode）
+    TvMode.applyKeyboardAvoidMode(this.getUIContext());
     this.serverLabel = AppViewModel.getInstance().serverUrl;
     // 预填上次登录用户名
     const lastUser: string = SessionUtil.getLastUsername();

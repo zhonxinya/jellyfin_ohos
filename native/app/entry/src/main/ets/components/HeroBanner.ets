@@ -9,6 +9,7 @@ import { JellyfinImage } from './JellyfinImage';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import display from '@ohos.display';
 import { ItemsQueryOptions } from '../common/ItemsQueryOptions';
+import { TvMode } from '../common/TvMode';
 
 const HERO_DOMAIN: number = 0x0000;
 const HERO_TAG: string = 'JellyfinHero';
@@ -176,8 +177,15 @@ export struct HeroBanner {
     }
     .width('100%')
     .height(this.bannerHeight())
+    .focusable(true)
+    .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary, radius: 8 })
     .onClick(() => {
       this.openDetail(item);
+    })
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => { this.openDetail(item); })) {
+        event.stopPropagation();
+      }
     })
   }
 }

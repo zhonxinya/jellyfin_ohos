@@ -3,6 +3,7 @@ import { JellyfinNative, NativeResult } from '../plugins/JellyfinNative';
 import { JsonUtil } from '../common/JsonUtil';
 import { UiState } from '../common/UiState';
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { MediaItem } from '../models/MediaItem';
 import { MediaItemMenu } from '../common/MediaItemMenu';
@@ -339,15 +340,34 @@ struct SearchPage {
             .margin({ right: 8, bottom: 8 })
             .backgroundColor(this.colors().cardBackground)
             .borderRadius(ThemeConstants.CHIP_RADIUS)
+            // 可聚焦：搜索历史也要能用遥控器选中
+            .focusable(true)
             .stateStyles({
               pressed: {
                 .backgroundColor(this.colors().chipBackgroundPressed)
+              },
+              focused: {
+                .border({
+                  width: TvMode.focusRingWidth(),
+                  color: this.colors().brandPrimary,
+                  radius: ThemeConstants.CHIP_RADIUS
+                })
               }
             })
             .onClick(() => {
               this.query = term;
               this.hintItems = [];
               this.runSearch(false);
+            })
+            // 遥控器确定键（ArkUI-X 不会把 DPAD_CENTER 交给 onClick）
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => {
+                this.query = term;
+                this.hintItems = [];
+                this.runSearch(false);
+              })) {
+                event.stopPropagation();
+              }
             })
           }, (term: string) => term)
         }
@@ -366,6 +386,10 @@ struct SearchPage {
         placeholder: $r('app.string.search_hint'),
         keyword: this.query,
         showClear: true,
+        inputId: 'search-input',
+        submitId: 'search-submit',
+        // 电视上软键盘「完成」后把光标交回搜索按钮（输入框会吞方向键）
+        nextId: 'search-submit',
         onChange: (value: string) => {
           this.scheduleSearch(value);
         },
@@ -480,15 +504,33 @@ struct SearchPage {
             bottom: 12
           })
           .backgroundColor(this.colors().cardBackground)
+          // 可聚焦：搜索建议要能用遥控器选中
+          .focusable(true)
           .stateStyles({
             pressed: {
               .backgroundColor(this.colors().surfacePressed)
+            },
+            focused: {
+              .border({
+                width: TvMode.focusRingWidth(),
+                color: this.colors().brandPrimary,
+                radius: 8
+              })
             }
           })
           .onClick(() => {
             // 直达条目：原实现把建议名当关键词再搜一次，用户得多点一步才能进详情
             this.rememberQuery(hint.name);
             router.pushUrl({ url: 'pages/DetailPage', params: { itemId: hint.id } });
+          })
+          // 遥控器确定键（ArkUI-X 不会把 DPAD_CENTER 交给 onClick）
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => {
+              this.rememberQuery(hint.name);
+              router.pushUrl({ url: 'pages/DetailPage', params: { itemId: hint.id } });
+            })) {
+              event.stopPropagation();
+            }
           })
         }
       }, (hint: MediaItem) => hint.id)
@@ -516,5 +558,9 @@ struct SearchPage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.colors().pageBackground)
+    // 电视上没有触摸：进页面先把光标放到搜索框（要输入就该弹键盘，而不是让方向键失效）
+    .onAppear(() => {
+      TvMode.requestFocus(this.getUIContext(), 'search-input');
+    })
   }
 }

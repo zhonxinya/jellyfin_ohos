@@ -1,4 +1,5 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 
 /**
@@ -59,8 +60,27 @@ export struct SectionTitle {
           .fontSize(ThemeConstants.META_MEDIUM)
           .fontColor(this.colors().brandPrimary)
           .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+          // 可聚焦：首页「查看全部」这类跳转入口要能被遥控器选中
+          .focusable(true)
+          .stateStyles({
+            focused: {
+              .border({
+                width: TvMode.focusRingWidth(),
+                color: this.colors().brandPrimary,
+                radius: 6
+              })
+            }
+          })
           .onClick(() => {
             this.onAction();
+          })
+          // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => {
+              this.onAction();
+            })) {
+              event.stopPropagation();
+            }
           })
       }
     }

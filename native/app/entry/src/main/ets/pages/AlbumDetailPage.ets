@@ -13,6 +13,7 @@ import { AppIconButton } from '../components/AppIconButton';
 import { LoadingState } from '../components/LoadingState';
 import { EmptyState } from '../components/EmptyState';
 import { JellyfinImage } from '../components/JellyfinImage';
+import { TvMode } from '../common/TvMode';
 
 /** 一张专辑的曲目上限（超出部分极少见；大合辑走分页是后续项） */
 const kTrackLimit: number = 500;
@@ -366,6 +367,13 @@ struct AlbumDetailPage {
       .borderRadius(ThemeConstants.BUTTON_RADIUS)
       .backgroundColor(this.colors().brandPrimary)
       .shadow({ radius: 10, color: this.colors().buttonShadow, offsetX: 0, offsetY: 4 })
+      .id('album-play-all')
+      .focusable(true)
+      .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary,
+        radius: ThemeConstants.BUTTON_RADIUS })
+      .onAppear(() => {
+        TvMode.requestFocus(this.getUIContext(), 'album-play-all');
+      })
       .stateStyles({
         pressed: {
           .backgroundColor(this.colors().brandPrimaryPressed)
@@ -373,6 +381,11 @@ struct AlbumDetailPage {
       })
       .onClick(() => {
         this.playAll();
+      })
+      .onKeyEvent((event: KeyEvent) => {
+        if (TvMode.handleConfirmKey(event, () => { this.playAll(); })) {
+          event.stopPropagation();
+        }
       })
 
       // 随机播放：专辑较长时比"从头听"更常用。
@@ -385,6 +398,9 @@ struct AlbumDetailPage {
       .width(48)
       .height(48)
       .backgroundColor(this.colors().surfacePressed)
+      .id('album-shuffle')
+      .focusable(true)
+      .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary, radius: 24 })
       .stateStyles({
         pressed: {
           .backgroundColor(this.colors().chipBackgroundPressed)
@@ -392,6 +408,11 @@ struct AlbumDetailPage {
       })
       .onClick(() => {
         this.playRandom();
+      })
+      .onKeyEvent((event: KeyEvent) => {
+        if (TvMode.handleConfirmKey(event, () => { this.playRandom(); })) {
+          event.stopPropagation();
+        }
       })
     }
     .width('100%')
@@ -436,6 +457,9 @@ struct AlbumDetailPage {
       .layoutWeight(1)
       .padding({ top: 12, bottom: 12 })
       .borderRadius(ThemeConstants.CHIP_RADIUS)
+      .focusable(true)
+      .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary,
+        radius: ThemeConstants.CHIP_RADIUS })
       .stateStyles({
         pressed: {
           .backgroundColor(this.colors().surfacePressed)
@@ -443,6 +467,11 @@ struct AlbumDetailPage {
       })
       .onClick(() => {
         this.playTrack(index);
+      })
+      .onKeyEvent((event: KeyEvent) => {
+        if (TvMode.handleConfirmKey(event, () => { this.playTrack(index); })) {
+          event.stopPropagation();
+        }
       })
 
       // 单曲元数据：服务端没有 Audio 的远程搜索端点（识别跟着专辑走），但字段与封面可编辑

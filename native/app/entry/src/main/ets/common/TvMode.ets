@@ -1,5 +1,5 @@
 import { deviceInfo } from '@kit.BasicServicesKit';
-import { UIContext } from '@kit.ArkUI';
+import { KeyboardAvoidMode, UIContext } from '@kit.ArkUI';
 import hilog from '@ohos.hilog';
 import { ThemeConstants } from './ThemeConstants';
 
@@ -93,6 +93,28 @@ export class TvMode {
   /** 表单最大宽度：电视上放宽，手机保持原宽度。 */
   static formMaxWidth(): number {
     return TvMode.isTv() ? ThemeConstants.TV_FORM_MAX_WIDTH : ThemeConstants.FORM_MAX_WIDTH;
+  }
+
+  /**
+   * 电视上关闭软键盘避让（KeyboardAvoidMode.NONE）。
+   *
+   * 默认 OFFSET 会按键盘高度把整页往上顶；电视的 Sogou 键盘是全屏浮层，键盘高度≈整屏，
+   * 页面会被顶出屏幕，收起后布局还停在错位状态。电视不需要给键盘让位（键盘盖住整屏，
+   * 输入内容由键盘自己回显），所以电视形态下一律 NONE。
+   *
+   * EntryAbility 装载内容后调用一次即可；页面在 aboutToAppear 再调一次作为兜底，
+   * 防止 ArkUI-X 在页面切换时用新建的 UIContext 重置避让模式。触屏设备不处理。
+   */
+  static applyKeyboardAvoidMode(uiContext: UIContext): void {
+    if (!TvMode.isTv()) {
+      return;
+    }
+    try {
+      uiContext.setKeyboardAvoidMode(KeyboardAvoidMode.NONE);
+    } catch (error) {
+      hilog.warn(0x0000, 'TvMode', 'setKeyboardAvoidMode(NONE) 失败：%{public}s',
+        JSON.stringify(error));
+    }
   }
 
   /**

@@ -23,6 +23,7 @@ import { PageHeader } from '../components/PageHeader';
 import { SectionCard } from '../components/SectionCard';
 import { ChipButton } from '../components/ChipButton';
 import { PrimaryButton } from '../components/PrimaryButton';
+import { TvMode } from '../common/TvMode';
 import { SecondaryButton } from '../components/SecondaryButton';
 import { TextButton } from '../components/TextButton';
 import { LoadingState } from '../components/LoadingState';
@@ -1373,8 +1374,19 @@ struct ItemMetadataPage {
             .padding({ left: 16, right: 16 })
             .backgroundColor(this.colors().brandPrimary)
             .fontColor(this.colors().onBrand)
+            .id('meta-confirm')
+            .focusable(true)
+            .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary, radius: 8 })
+            .onAppear(() => {
+              TvMode.requestFocus(this.getUIContext(), 'meta-confirm');
+            })
             .onClick(() => {
               onConfirm();
+            })
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => { onConfirm(); })) {
+                event.stopPropagation();
+              }
             })
         }
         .width('100%')
