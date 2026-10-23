@@ -1,6 +1,19 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { AppIconButton } from './AppIconButton';
+
+/**
+ * 每个顶栏实例一个唯一 id。
+ *
+ * 压栈页面会同时存在多个顶栏（下层页面仍挂在组件树上），若返回按钮都用同一个 id，
+ * `requestFocus` 可能落到下层页面的按钮上；用序号保证当前页请求的节点唯一。
+ */
+let headerIdSeq: number = 0;
+function nextHeaderId(): string {
+  headerIdSeq++;
+  return `page-header-back-${headerIdSeq}`;
+}
 
 /**
  * 页面顶栏（兼容壳）—— 内部实现已换成 mybooks_ohos 的 `HarmonyTopBar` / `AppTopBar` 规格。
@@ -20,6 +33,16 @@ export struct PageHeader {
   @Prop showBack: boolean = true;
   /** 叠在图片上时使用：不画底色与底部分隔线 */
   @Prop transparent: boolean = false;
+  /**
+   * 电视上进入页面时把焦点放到返回按钮（默认开）。
+   *
+   * 压栈页面（设置/管理/关于…）的内容大多是普通 Text/Row，没有可聚焦控件；
+   * 不主动给一个焦点起点，遥控器在本页会完全失灵（方向键与确定键都无响应）。
+   * 页面若有更合适的初始焦点（播放页的播放键、列表页的第一张卡片），
+   * 会在数据到位后另行 requestFocus，后到的焦点覆盖这里的返回按钮。
+   */
+  @Prop autoFocusBack: boolean = true;
+  private backId: string = nextHeaderId();
   onBack: () => void = () => {};
   @BuilderParam action: () => void = this.defaultAction;
   /**
@@ -46,6 +69,7 @@ export struct PageHeader {
             icon: $r('sys.symbol.chevron_left'),
             variant: 'ghost',
             iconSize: 18,
+            controlId: this.backId,
             onTap: () => {
               this.onBack();
             }
@@ -76,5 +100,10 @@ export struct PageHeader {
     // 挖孔避让（透明顶栏压在图片上时不加，否则会在图上留一条色带）
     .padding({ top: this.transparent ? 0 : this.topInsetVp })
     .backgroundColor(this.transparent ? Color.Transparent : this.colors().cardBackground)
+    .onAppear(() => {
+      if (this.autoFocusBack && this.showBack) {
+        TvMode.requestFocus(this.getUIContext(), this.backId);
+      }
+    })
   }
 }

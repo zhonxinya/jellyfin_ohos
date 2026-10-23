@@ -154,6 +154,7 @@ struct FilterBrowsePage {
           viewMode: 'grid',
           loadingMore: this.loadingMore,
           hasMore: this.hasMore,
+          focusFirst: true,
           onItemTap: (item: MediaItem) => {
             this.openItem(item);
           },

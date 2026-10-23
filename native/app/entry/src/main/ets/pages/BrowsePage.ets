@@ -162,6 +162,7 @@ struct BrowsePage {
             viewMode: this.viewMode,
             loadingMore: this.loadingMore,
             hasMore: this.hasMore,
+            focusFirst: true,
 
           onItemTap: (item: MediaItem) => {
             this.openItem(item);

@@ -704,6 +704,8 @@ export struct LibraryContentView {
             viewMode: this.viewMode,
             loadingMore: this.loadingMore,
             hasMore: this.hasMore,
+            // 电视上进入本页后先把光标放到第一张卡片，否则遥控器没有起点
+            focusFirst: true,
             // 下拉刷新：静默重载第一页，刷新期间保留现有内容
             onRefresh: (): Promise<void> => this.pullRefresh(),
             onItemTap: (item: MediaItem) => {

@@ -123,6 +123,13 @@ bounds 变成 `[0,0][0,0]`）。
 | `MusicPlayerPage` | 播放/暂停 |
 | `AlbumDetailPage` | 「播放全部」 |
 | `PlayerPage` | 中央播放/暂停；播放结束落「重播」；音频/字幕面板落「关闭」；锁屏提示落解锁按钮 |
+| 所有带 `PageHeader` 的二级页 | 返回按钮（`PageHeader` 默认 `autoFocusBack`），设置/管理/协议等约 30 个页面无需各自实现 |
+| 媒体库 / 播放列表 / 筛选浏览 / 继续观看 / 人物页 | 首个卡片（`MediaCollectionView({ focusFirst: true })`） |
+| 艺术家详情 / 播放列表详情 | 首张专辑 / 首条曲目（`onAppear` 只触发一次） |
+
+`PageHeader` 的返回按钮 id 由模块级自增序号生成（`page-header-back-N`），避免多个页面的
+返回按钮在组件树里重名后 `requestFocus` 拿到栈底那个；页面自己的落点（卡片、播放按钮）
+`onAppear` 晚于顶栏，后请求的焦点会覆盖返回按钮，符合"直接进内容"的预期。
 
 交互组件不再逐个手写：`AppIconButton` / `PrimaryButton` / `SecondaryButton` / `TextButton` /
 `DangerButton` / `ChipButton` / `SettingCell` / `SettingRadioRow` / `SectionTitle` /
@@ -140,6 +147,45 @@ bounds 变成 `[0,0][0,0]`）。
 **结论**：D-pad 几何导航本身可用（不需要自建焦点路由），缺的只是「确定」键的激活意图 ——
 所以修法就是在可点击组件上补一次 `onKeyEvent` 响应（`TvMode.handleConfirmKey`）。
 唯一的死角是输入框：焦点进去后方向键被 `TextInput` 吃掉，只能靠软键盘「完成」离开。
+
+### 弹层关闭后焦点失效
+
+`bindSheet` / 自绘浮层关闭时，里面的焦点节点随组件卸载，**焦点不会还给打开它的按钮**。
+电视上表现为：弹一次「播放选项/标记已看/更多」再关掉，遥控器方向键和确定键全部没反应
+（没有焦点节点时按键无处可去）。修法分两步：
+
+- **进**：每个弹层根节点 `onAppear` 主动 `TvMode.requestFocus` 到自己的首控件
+  （`DetailPage` 的 `sheet-play-transcode` / `sheet-mark-confirm` / `sheet-playlist-create` /
+  `sheet-info-close`；`AudioSettingsPage` 的 `audio-lang-any`；`HomeSettingsPage` 的 `home-sheet-done`）。
+- **出**：记录打开弹层的入口控件 id（`sheetFocusReturn`），
+  `bindSheet` 的 `onDisappear` 或浮层 `Column` 的 `.onDisAppear` 里显式回焦。
+
+弹层内的 Toggle / Checkbox / Select 本身设为 `.focusable(false)`，焦点交给整行，
+由整行的 `onKeyEvent` 响应确定键完成切换；`TextInput` 用 `handleInputVerticalNav` 把
+DOWN 键交给下面的列表/按钮，否则遥控器会卡在输入框里。
+
+### 遥控器「菜单」键：长按的替代
+
+条目操作菜单（收藏、标记已看、加入播放列表）原本挂在 `LongPressGesture` 上，D-pad 无法长按。
+`MediaCard` 在 `onKeyEvent` 里额外响应 **`KEYCODE_MENU`（Android 82 → ArkTS 2067，`TvMode.handleMenuKey`）**，
+按下即调起同一个 `MediaItemMenu`；网格与列表两种形态都接。若具体机型的遥控器没有菜单键，
+菜单入口还可以从详情页右上角按钮进入。
+
+### 设置页取值的电视方式
+
+`Select` 的下拉弹层在电视上打不开（`DPAD_CENTER` 不转点击），因此：
+
+- `SubtitleSettingsPage` 的 PickerRow：焦点交给整行，确定键**循环切换**取值；
+- 开关行（Controls / Subtitle）：`Toggle.focusable(false)`，整行确定键切换；
+- 排序行（HomeSettings）：▲/▼ 各自可聚焦，确定键执行上移/下移；
+- 多选弹层：Checkbox 不聚焦，整行确定键勾选，底部「完成」回焦到触发设置行。
+
+### 仍待补的电视可达项
+
+- `ItemMetadataPage` 的 `SelectRow` / `ToggleRow` 仍是原生 Select/Toggle，遥控器不可用（该页主要用于管理端编辑，优先级低）；
+- `DetailPage` 音轨/字幕轨道选择里的 Select 尚未做"确定键循环切换"；
+- 管理端部分页面仍有裸 `Button` / 仅 `onClick` 的行，未逐一接管键盘；
+- `MediaItemMenu`（系统 ActionMenu）弹出后的 D-pad 行为未上机验证 —— 系统菜单与 ArkUI 焦点是两套体系。
 
 ## 5. 验证手段与设备限制
 

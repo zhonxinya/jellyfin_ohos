@@ -1,5 +1,6 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
 import { MediaItem } from '../models/MediaItem';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { MediaCard } from './MediaCard';
 import { LibraryTile } from './LibraryTile';
@@ -55,8 +56,25 @@ export struct MediaCollectionView {
    * 为 null 时不下拉刷新（行为与加此能力之前一致）。
    */
   onRefresh: (() => Promise<void>) | null = null;
+  /**
+   * 首批数据到位后把初始焦点放到第一张卡片（电视遥控器）。
+   *
+   * 列表页顶栏的返回/搜索按钮只在电视上可见，手机页面进入后没有"第一个可聚焦控件"，
+   * 遥控器会完全没有起点；由卡片自己拿焦点后，方向键即可逐项移动。
+   */
+  @Prop focusFirst: boolean = false;
+  /** 只自动聚焦一次：后续滚动/刷新导致的首项重建不再抢走用户当前焦点 */
+  private initialFocusApplied: boolean = false;
   /** 顶部下拉刷新指示器状态（组件内部维护，页面只管干活） */
   @State private refreshing: boolean = false;
+
+  private focusItem(index: number): void {
+    if (!this.focusFirst || this.initialFocusApplied || index !== 0) {
+      return;
+    }
+    this.initialFocusApplied = true;
+    TvMode.requestFocus(this.getUIContext(), 'collection-first-card');
+  }
 
   private handleRefresh(): void {
     const cb: (() => Promise<void>) | null = this.onRefresh;
@@ -132,11 +150,12 @@ export struct MediaCollectionView {
         // 内层保持原缩进，未做整块重排，避免大 diff。
         Refresh({ refreshing: this.refreshing }) {
         List({ space: ThemeConstants.LIST_SPACE }) {
-          ForEach(this.items, (item: MediaItem) => {
+          ForEach(this.items, (item: MediaItem, index: number) => {
             ListItem() {
               MediaCard({
                 item: item,
                 mode: 'list',
+                controlId: this.focusFirst && index === 0 ? 'collection-first-card' : '',
                 onTap: () => {
                   this.onItemTap(item);
                 },
@@ -146,6 +165,9 @@ export struct MediaCollectionView {
               })
             }
             .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING })
+            .onAppear(() => {
+              this.focusItem(index);
+            })
             // key 里带上观看状态与收藏状态：ArkUI 对 key 未变的项不重建，
             // 长按菜单里改了状态后卡片（已看角标/进度条）不会刷新（设备实测过的同类缺陷）
           }, (item: MediaItem) => `${item.id}_${item.isPlayed ? 1 : 0}_${item.isFavorite ? 1 : 0}`)
@@ -186,12 +208,13 @@ export struct MediaCollectionView {
         // 网格视图同一个手势完全无反应（不报错、不发请求）。
         Refresh({ refreshing: this.refreshing }) {
           Grid() {
-            ForEach(this.items, (item: MediaItem) => {
+            ForEach(this.items, (item: MediaItem, index: number) => {
               GridItem() {
                 MediaCard({
                   item: item,
                   mode: 'grid',
                   cardWidth: this.cardWidthForColumns(),
+                  controlId: this.focusFirst && index === 0 ? 'collection-first-card' : '',
                   onTap: () => {
                     this.onItemTap(item);
                   },
@@ -204,6 +227,9 @@ export struct MediaCollectionView {
                   }
                 })
               }.height(this.gridItemHeight())
+              .onAppear(() => {
+                this.focusItem(index);
+              })
               // 同上：key 带状态，长按菜单改状态后卡片能立刻刷新
             }, (item: MediaItem) => `${item.id}_${item.isPlayed ? 1 : 0}_${item.isFavorite ? 1 : 0}`)
             if (this.hasMore) {

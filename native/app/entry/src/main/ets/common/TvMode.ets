@@ -39,6 +39,9 @@ export class TvMode {
   static readonly KEY_ENTER: number = 2054;
   static readonly KEY_NUMPAD_ENTER: number = 2055;
   static readonly KEY_ESCAPE: number = 2070;
+  /** 遥控器「菜单」键（OHOS MMI `KEYCODE_MENU`）。电视上没有长按手势，
+   *  条目操作菜单（收藏/标记已看/加入播放列表）只能靠它唤出。 */
+  static readonly KEY_MENU: number = 2067;
 
   private static deviceTypeTv: boolean = false;
   private static uiModeTv: boolean = false;
@@ -163,6 +166,21 @@ export class TvMode {
    */
   static handleConfirmKey(event: KeyEvent, action: () => void): boolean {
     if (event.type !== KeyType.Down || event.keyCode !== TvMode.KEY_DPAD_CENTER) {
+      return false;
+    }
+    action();
+    return true;
+  }
+
+  /**
+   * 遥控器「菜单」键：等同触屏上的长按（弹出条目操作菜单）。
+   *
+   * 电视/遥控器没有长按手势（D-pad 无法产生 LongPress），媒体卡片若只挂了
+   * `LongPressGesture`，收藏/标记已看/加入播放列表在电视上就永远够不到。
+   * 这里把菜单键当成"长按"入口；没有该键的遥控器不受影响。
+   */
+  static handleMenuKey(event: KeyEvent, action: () => void): boolean {
+    if (event.type !== KeyType.Down || event.keyCode !== TvMode.KEY_MENU) {
       return false;
     }
     action();

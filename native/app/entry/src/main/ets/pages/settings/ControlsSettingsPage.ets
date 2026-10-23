@@ -3,6 +3,7 @@ import { JellyfinNative, NativeResult } from '../../plugins/JellyfinNative';
 import { SessionStore } from '../../services/SessionStore';
 import { AppViewModel } from '../../viewmodel/AppViewModel';
 import { ThemeColors, ThemeConstants } from '../../common/ThemeConstants';
+import { TvMode } from '../../common/TvMode';
 import { PageHeader } from '../../components/PageHeader';
 import { JsonUtil } from '../../common/JsonUtil';
 
@@ -77,6 +78,8 @@ export struct ControlsSettingsPage {
       .layoutWeight(1)
       Toggle({ type: ToggleType.Switch, isOn: isOn })
         .selectedColor(this.colors().brandPrimary)
+        // 焦点由整行承担：Toggle 处理不了遥控器确定键（DPAD_CENTER）
+        .focusable(false)
         .onChange((v: boolean) => {
           onChange(v);
         })
@@ -84,6 +87,23 @@ export struct ControlsSettingsPage {
     .width('100%')
     .padding({ left: 16, right: 16, top: 12, bottom: 12 })
     .alignItems(VerticalAlign.Center)
+    .focusable(true)
+    .stateStyles({
+      focused: {
+        .border({
+          width: TvMode.focusRingWidth(),
+          color: this.colors().brandPrimary,
+          radius: 8
+        })
+      }
+    })
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => {
+        onChange(!isOn);
+      })) {
+        event.stopPropagation();
+      }
+    })
   }
 
   build() {
@@ -152,8 +172,25 @@ export struct ControlsSettingsPage {
               .backgroundColor(this.saving ? this.colors().textSecondary : this.colors().brandPrimary)
               .enabled(!this.saving)
               .margin({ top: 12 })
+              .stateStyles({
+                focused: {
+                  .border({
+                    width: TvMode.focusRingWidth(),
+                    color: this.colors().textPrimary,
+                    radius: 8
+                  })
+                }
+              })
               .onClick(() => {
                 this.save();
+              })
+              // 遥控器确定键：ArkUI-X 不把 DPAD_CENTER 交给 onClick
+              .onKeyEvent((event: KeyEvent) => {
+                if (TvMode.handleConfirmKey(event, () => {
+                  this.save();
+                })) {
+                  event.stopPropagation();
+                }
               })
               .padding({ left: 16, right: 16 })
 

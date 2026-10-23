@@ -115,6 +115,7 @@ struct ContinueWatchingPage {
           viewMode: this.viewMode,
           loadingMore: this.loadingMore,
           hasMore: this.hasMore,
+          focusFirst: true,
           // 本页的条目都带观看进度：封面上给一个"继续播放"快捷按钮
           quickPlay: true,
           onQuickPlay: (item: MediaItem) => { this.continuePlay(item); },

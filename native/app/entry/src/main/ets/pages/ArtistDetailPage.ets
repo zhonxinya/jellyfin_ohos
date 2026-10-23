@@ -44,6 +44,8 @@ struct ArtistDetailPage {
   @State private artistName: string = '艺术家';
   @State private artistId: string = '';
   @State private albums: MediaItem[] = [];
+  /** 电视上只自动聚焦首张专辑一次（后续重建不抢焦点） */
+  private firstFocusApplied: boolean = false;
 
   aboutToAppear(): void {
     const params: Record<string, Object> = router.getParams() as Record<string, Object>;
@@ -229,7 +231,7 @@ struct ArtistDetailPage {
   @Builder
   AlbumGrid() {
     Grid() {
-      ForEach(this.albums, (album: MediaItem) => {
+      ForEach(this.albums, (album: MediaItem, index: number) => {
         GridItem() {
           Column({ space: kAlbumCardSpace }) {
             JellyfinImage({
@@ -250,9 +252,16 @@ struct ArtistDetailPage {
           .width('100%')
           .height('100%')
           .alignItems(HorizontalAlign.Start)
+          .id(index === 0 ? 'artist-first-album' : '')
           .focusable(true)
           .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary,
             radius: ThemeConstants.CARD_RADIUS })
+          .onAppear(() => {
+            if (index === 0 && !this.firstFocusApplied) {
+              this.firstFocusApplied = true;
+              TvMode.requestFocus(this.getUIContext(), 'artist-first-album');
+            }
+          })
           .onClick(() => {
             this.openAlbum(album);
           })

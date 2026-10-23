@@ -3,6 +3,7 @@ import { JellyfinNative, NativeResult } from '../../plugins/JellyfinNative';
 import { SessionStore } from '../../services/SessionStore';
 import { AppViewModel } from '../../viewmodel/AppViewModel';
 import { ThemeColors, ThemeConstants } from '../../common/ThemeConstants';
+import { TvMode } from '../../common/TvMode';
 import { PageHeader } from '../../components/PageHeader';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
@@ -238,6 +239,9 @@ export struct SubtitleSettingsPage {
       Select([{ value: displayValue }] as SelectOption[])
         .fontColor(this.colors().textPrimary)
         .height(36)
+        // 遥控器确定键打不开 Select 的弹层（ArkUI-X 不把 DPAD_CENTER 转成点击），
+        // 焦点交给整行，确定键改为循环切换取值（电视上最直接的单值选择方式）
+        .focusable(false)
         .onSelect((index: number, _v: string) => {
           if (index >= 0 && index < options.length) {
             onPick(options[index]);
@@ -247,6 +251,25 @@ export struct SubtitleSettingsPage {
     .width('100%')
     .padding({ left: 16, right: 16, top: 10, bottom: 10 })
     .alignItems(VerticalAlign.Center)
+    .focusable(true)
+    .stateStyles({
+      focused: {
+        .border({
+          width: TvMode.focusRingWidth(),
+          color: this.colors().brandPrimary,
+          radius: 8
+        })
+      }
+    })
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => {
+        if (options.length > 0) {
+          onPick(options[(selectedIndex + 1) % options.length]);
+        }
+      })) {
+        event.stopPropagation();
+      }
+    })
   }
 
   @Builder
@@ -266,12 +289,30 @@ export struct SubtitleSettingsPage {
       .layoutWeight(1)
       Toggle({ type: ToggleType.Switch, isOn: isOn })
         .selectedColor(this.colors().brandPrimary)
+        .focusable(false)
         .onChange((v: boolean) => {
           onChange(v);
         })
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+    .focusable(true)
+    .stateStyles({
+      focused: {
+        .border({
+          width: TvMode.focusRingWidth(),
+          color: this.colors().brandPrimary,
+          radius: 8
+        })
+      }
+    })
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => {
+        onChange(!isOn);
+      })) {
+        event.stopPropagation();
+      }
+    })
   }
 
   /** Flutter _SettingCard 头部 */
@@ -431,9 +472,28 @@ export struct SubtitleSettingsPage {
                         color: this.textColor === color ? this.colors().brandPrimary : this.colors().divider
                       })
                       .margin({ right: 8, bottom: 8 })
+                      .focusable(true)
+                      // 选中态边框是 3vp 品牌色；再加一层焦点环会分不清，这里只把焦点环加在外侧
+                      .stateStyles({
+                        focused: {
+                          .border({
+                            width: TvMode.focusRingWidth(),
+                            color: this.colors().textPrimary,
+                            radius: 16
+                          })
+                        }
+                      })
                       .onClick(() => {
                         this.textColor = color;
                         this.saveLocal('subtitleTextColor', color);
+                      })
+                      .onKeyEvent((event: KeyEvent) => {
+                        if (TvMode.handleConfirmKey(event, () => {
+                          this.textColor = color;
+                          this.saveLocal('subtitleTextColor', color);
+                        })) {
+                          event.stopPropagation();
+                        }
                       })
                   }, (color: string) => color)
                 }
@@ -482,8 +542,24 @@ export struct SubtitleSettingsPage {
                   .height(40)
                   .backgroundColor(this.colors().brandPrimary)
                   .fontColor(this.colors().onBrand)
+                  .stateStyles({
+                    focused: {
+                      .border({
+                        width: TvMode.focusRingWidth(),
+                        color: this.colors().textPrimary,
+                        radius: 8
+                      })
+                    }
+                  })
                   .onClick(() => {
                     this.saveLocal('subtitleVerticalPosition', this.verticalPosition);
+                  })
+                  .onKeyEvent((event: KeyEvent) => {
+                    if (TvMode.handleConfirmKey(event, () => {
+                      this.saveLocal('subtitleVerticalPosition', this.verticalPosition);
+                    })) {
+                      event.stopPropagation();
+                    }
                   })
               }
               .width('100%')

@@ -41,6 +41,8 @@ struct PlaylistPage {
   /** 操作结果提示（成功/失败都要可见） */
   @State private actionNote: string = '';
   private totalCount: number = -1;
+  /** 电视上只自动聚焦第一条曲目一次（后续重建不抢焦点） */
+  private firstFocusApplied: boolean = false;
 
   aboutToAppear(): void {
     const params: Record<string, Object> = router.getParams() as Record<string, Object>;
@@ -267,9 +269,16 @@ struct PlaylistPage {
     .padding(ThemeConstants.CARD_PADDING)
     .backgroundColor(this.colors().cardBackground)
     .borderRadius(ThemeConstants.CARD_RADIUS)
+    .id(index === 0 ? 'playlist-first-track' : '')
     .focusable(true)
     .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary,
       radius: ThemeConstants.CARD_RADIUS })
+    .onAppear(() => {
+      if (index === 0 && !this.firstFocusApplied) {
+        this.firstFocusApplied = true;
+        TvMode.requestFocus(this.getUIContext(), 'playlist-first-track');
+      }
+    })
     .onClick(() => {
       this.playItem(item);
     })

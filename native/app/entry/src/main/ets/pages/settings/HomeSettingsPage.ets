@@ -3,6 +3,7 @@ import { JellyfinNative, NativeResult } from '../../plugins/JellyfinNative';
 import { JsonUtil } from '../../common/JsonUtil';
 import { UiState } from '../../common/UiState';
 import { ThemeColors, ThemeConstants } from '../../common/ThemeConstants';
+import { TvMode } from '../../common/TvMode';
 import { AppViewModel } from '../../viewmodel/AppViewModel';
 import { LibraryOptionSet } from '../../common/LibraryModels';
 import { PageHeader } from '../../components/PageHeader';
@@ -64,9 +65,16 @@ struct HomeSettingsPage {
   @State private collectionsView: boolean = false;
 
   @State private sheet: string = '';
+  /** 弹层关闭后焦点要回到的设置行 id（电视遥控器） */
+  private sheetFocusReturn: string = '';
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
+  }
+
+  private openSheet(kind: string, returnFocusId: string): void {
+    this.sheetFocusReturn = returnFocusId;
+    this.sheet = kind;
   }
 
   aboutToAppear(): void {
@@ -334,8 +342,25 @@ struct HomeSettingsPage {
         .fontSize(ThemeConstants.META_SMALL)
         .fontColor(index === 0 ? this.colors().textTertiary : this.colors().brandPrimary)
         .padding(8)
+        .focusable(true)
+        .stateStyles({
+          focused: {
+            .border({
+              width: TvMode.focusRingWidth(),
+              color: this.colors().brandPrimary,
+              radius: 6
+            })
+          }
+        })
         .onClick(() => {
           this.move(index, -1);
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleConfirmKey(event, () => {
+            this.move(index, -1);
+          })) {
+            event.stopPropagation();
+          }
         })
       Text('▼')
         .fontSize(ThemeConstants.META_SMALL)
@@ -343,8 +368,25 @@ struct HomeSettingsPage {
           ? this.colors().textTertiary : this.colors().brandPrimary)
         .padding(8)
         .margin({ left: 4 })
+        .focusable(true)
+        .stateStyles({
+          focused: {
+            .border({
+              width: TvMode.focusRingWidth(),
+              color: this.colors().brandPrimary,
+              radius: 6
+            })
+          }
+        })
         .onClick(() => {
           this.move(index, 1);
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleConfirmKey(event, () => {
+            this.move(index, 1);
+          })) {
+            event.stopPropagation();
+          }
         })
     }
     .width('100%')
@@ -381,12 +423,31 @@ struct HomeSettingsPage {
               Checkbox()
                 .select(this.contains(this.sheetSelected(), view.id))
                 .selectedColor(this.colors().brandPrimary)
+                // 焦点由整行承担：Checkbox 处理不了遥控器确定键
+                .focusable(false)
                 .onChange((value: boolean) => {
                   this.applySheetSelection(view.id, value);
                 })
             }
             .width('100%')
             .padding({ top: 8, bottom: 8 })
+            .focusable(true)
+            .stateStyles({
+              focused: {
+                .border({
+                  width: TvMode.focusRingWidth(),
+                  color: this.colors().brandPrimary,
+                  radius: 8
+                })
+              }
+            })
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => {
+                this.applySheetSelection(view.id, !this.contains(this.sheetSelected(), view.id));
+              })) {
+                event.stopPropagation();
+              }
+            })
           }
         }, (view: ViewEntry) => `${view.id}-${this.contains(this.sheetSelected(), view.id) ? 1 : 0}`)
       }
@@ -398,8 +459,25 @@ struct HomeSettingsPage {
         .height(44)
         .backgroundColor(this.colors().brandPrimary)
         .fontColor(this.colors().onBrand)
+        .id('home-sheet-done')
+        .stateStyles({
+          focused: {
+            .border({
+              width: TvMode.focusRingWidth(),
+              color: this.colors().textPrimary,
+              radius: 8
+            })
+          }
+        })
         .onClick(() => {
           this.sheet = '';
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleConfirmKey(event, () => {
+            this.sheet = '';
+          })) {
+            event.stopPropagation();
+          }
         })
     }
     .padding(20)
@@ -407,6 +485,11 @@ struct HomeSettingsPage {
     .borderRadius(12)
     .width('88%')
     .onClick(() => {
+    })
+    // 弹层出现后把焦点送到「完成」：打开它的设置行仍在后台组件树上，
+    // 不主动要焦点的话遥控器会停在外面、勾选列表完全够不到
+    .onAppear(() => {
+      TvMode.requestFocus(this.getUIContext(), 'home-sheet-done');
     })
   }
 
@@ -452,8 +535,9 @@ struct HomeSettingsPage {
               showIcon: true,
               icon: $r('sys.symbol.doc_text'),
               showChevron: true,
+              controlId: 'home-hide-latest',
               onTap: () => {
-                this.sheet = SHEET_LATEST;
+                this.openSheet(SHEET_LATEST, 'home-hide-latest');
               }
             })
             Divider().color(this.colors().divider).strokeWidth(0.5)
@@ -464,8 +548,9 @@ struct HomeSettingsPage {
               showIcon: true,
               icon: $r('sys.symbol.square_grid_2x2'),
               showChevron: true,
+              controlId: 'home-hide-mymedia',
               onTap: () => {
-                this.sheet = SHEET_MYMEDIA;
+                this.openSheet(SHEET_MYMEDIA, 'home-hide-mymedia');
               }
             })
             Divider().color(this.colors().divider).strokeWidth(0.5)
@@ -476,8 +561,9 @@ struct HomeSettingsPage {
               showIcon: true,
               icon: $r('sys.symbol.circle_grid_2x2'),
               showChevron: true,
+              controlId: 'home-merged',
               onTap: () => {
-                this.sheet = SHEET_GROUPED;
+                this.openSheet(SHEET_GROUPED, 'home-merged');
               }
             })
           }
@@ -551,8 +637,24 @@ struct HomeSettingsPage {
               .backgroundColor(this.colors().brandPrimary)
               .fontColor(this.colors().onBrand)
               .enabled(!this.saving && this.isDirty())
+              .stateStyles({
+                focused: {
+                  .border({
+                    width: TvMode.focusRingWidth(),
+                    color: this.colors().textPrimary,
+                    radius: 8
+                  })
+                }
+              })
               .onClick(() => {
                 this.save();
+              })
+              .onKeyEvent((event: KeyEvent) => {
+                if (TvMode.handleConfirmKey(event, () => {
+                  this.save();
+                })) {
+                  event.stopPropagation();
+                }
               })
           }
           .width('100%')
@@ -577,6 +679,12 @@ struct HomeSettingsPage {
         .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
         .onClick(() => {
           this.sheet = '';
+        })
+        // 关闭后焦点回到打开弹层的设置行（弹层卸载会带走焦点，遥控器随之失效）
+        .onDisAppear(() => {
+          if (this.sheetFocusReturn.length > 0) {
+            TvMode.requestFocus(this.getUIContext(), this.sheetFocusReturn);
+          }
         })
       }
     }

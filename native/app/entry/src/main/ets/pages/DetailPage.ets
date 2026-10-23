@@ -78,6 +78,14 @@ struct DetailPage {
    */
   @State private sheetShow: boolean = false;
   @State private sheetKind: string = '';
+  /**
+   * 弹层关闭后焦点要回到的控件 id（打开弹层的那个入口按钮）。
+   *
+   * bindSheet 关闭时不会把焦点还给触发控件；电视上没有触摸，焦点落在已卸载的
+   * 弹层节点上时遥控器会彻底失效（方向键/确定键都没反应），所以必须显式回焦。
+   */
+  private sheetFocusReturn: string = '';
+
   /** 播放起播参数：-1 表示不指定轨道（交给服务端用默认轨），下拉里显示为「未选择」 */
   @State private audioStreamIndex: number = -1;
   @State private subtitleStreamIndex: number = -1;
@@ -379,7 +387,8 @@ struct DetailPage {
    * 打开弹层 —— 参考项目的做法：只设置判别字段与显示开关，
    * 弹层本体由根节点上一个 `bindSheet` 负责（不再手写遮罩、居中卡片与"点遮罩关闭"）。
    */
-  private openSheet(kind: string): void {
+  private openSheet(kind: string, returnFocusId: string): void {
+    this.sheetFocusReturn = returnFocusId;
     this.sheetKind = kind;
     this.sheetShow = true;
   }
@@ -799,26 +808,50 @@ struct DetailPage {
         .layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.forceTranscode })
           .selectedColor(this.colors().brandPrimary)
+          // 焦点由外层 Row 承担：Toggle 自己不能处理 DX 的确定键（DPAD_CENTER），
+          // 若能聚焦会让光标停在它上面却按不动（见 TvMode.handleConfirmKey）
+          .focusable(false)
           .onChange((on: boolean) => {
             this.forceTranscode = on;
           })
       }
       .width('100%')
       .padding({ top: 4, bottom: 4 })
+      .id('sheet-play-transcode')
+      .focusable(true)
+      .stateStyles({
+        focused: {
+          .border({
+            width: TvMode.focusRingWidth(),
+            color: this.colors().brandPrimary,
+            radius: 8
+          })
+        }
+      })
+      .onKeyEvent((event: KeyEvent) => {
+        if (TvMode.handleConfirmKey(event, () => {
+          this.forceTranscode = !this.forceTranscode;
+        })) {
+          event.stopPropagation();
+        }
+      })
       SecondaryButton({
         label: '\u5a92\u4f53\u4fe1\u606f',
+        controlId: 'sheet-media-info',
         onTap: () => {
           this.sheetKind = 'mediaInfo';
         }
       })
       SecondaryButton({
         label: '\u52a0\u5165\u64ad\u653e\u5217\u8868',
+        controlId: 'sheet-playlist-open',
         onTap: () => {
           this.openPlaylistPicker();
         }
       })
       TextButton({
         label: '\u5173\u95ed',
+        controlId: 'sheet-play-close',
         onTap: () => {
           this.sheetShow = false;
         }
@@ -827,6 +860,11 @@ struct DetailPage {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Center)
+    // 弹层内容创建后把光标送进来：否则遥控器焦点还停在外面的触发按钮上，
+    // 方向键找不到弹层内的控件（电视上表现为"弹层打开了但操作不了"）
+    .onAppear(() => {
+      TvMode.requestFocus(this.getUIContext(), 'sheet-play-transcode');
+    })
   }
 
   /** 标记已播放/未播放确认 */
@@ -842,6 +880,7 @@ struct DetailPage {
         .margin({ bottom: 8 })
       PrimaryButton({
         label: this.item.isPlayed ? $r('app.string.play_mark_unplayed') : $r('app.string.play_mark_played'),
+        controlId: 'sheet-mark-confirm',
         onTap: () => {
           this.togglePlayed();
           this.sheetShow = false;
@@ -849,6 +888,7 @@ struct DetailPage {
       })
       TextButton({
         label: '\u53d6\u6d88',
+        controlId: 'sheet-mark-cancel',
         onTap: () => {
           this.sheetShow = false;
         }
@@ -856,6 +896,9 @@ struct DetailPage {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Center)
+    .onAppear(() => {
+      TvMode.requestFocus(this.getUIContext(), 'sheet-mark-confirm');
+    })
   }
 
   /** 加入播放列表（新建 + 选择已有） */
@@ -873,8 +916,16 @@ struct DetailPage {
         .fontColor(this.colors().textPrimary)
         .placeholderColor(this.colors().textTertiary)
         .border({ width: 1, color: this.colors().divider, radius: ThemeConstants.COVER_RADIUS })
+        .id('sheet-playlist-input')
         .onChange((value: string) => {
           this.playlistName = value;
+        })
+        // 输入框会吞掉方向键（移动光标），DOWN 必须手动交给下方按钮，否则遥控器走不出去
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(this.getUIContext(), event, '',
+            'sheet-playlist-create')) {
+            event.stopPropagation();
+          }
         })
       if (this.playlistMessage.length > 0) {
         Text(this.playlistMessage)
@@ -884,6 +935,7 @@ struct DetailPage {
       }
       PrimaryButton({
         label: '\u65b0\u5efa\u5e76\u6dfb\u52a0',
+        controlId: 'sheet-playlist-create',
         onTap: () => {
           this.addToPlaylist('');
         }
@@ -897,8 +949,25 @@ struct DetailPage {
                 .fontSize(ThemeConstants.BODY_MEDIUM)
                 .fontColor(this.colors().textPrimary)
                 .padding({ top: 10, bottom: 10 })
+                .focusable(true)
+                .stateStyles({
+                  focused: {
+                    .border({
+                      width: TvMode.focusRingWidth(),
+                      color: this.colors().brandPrimary,
+                      radius: ThemeConstants.CHIP_RADIUS
+                    })
+                  }
+                })
                 .onClick(() => {
                   this.addToPlaylist(playlist.id);
+                })
+                .onKeyEvent((event: KeyEvent) => {
+                  if (TvMode.handleConfirmKey(event, () => {
+                    this.addToPlaylist(playlist.id);
+                  })) {
+                    event.stopPropagation();
+                  }
                 })
             }
           }, (playlist: MediaItem) => playlist.id)
@@ -909,6 +978,7 @@ struct DetailPage {
       }
       TextButton({
         label: '\u53d6\u6d88',
+        controlId: 'sheet-playlist-cancel',
         onTap: () => {
           this.sheetShow = false;
         }
@@ -916,6 +986,9 @@ struct DetailPage {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Center)
+    .onAppear(() => {
+      TvMode.requestFocus(this.getUIContext(), 'sheet-playlist-create');
+    })
   }
 
   /** 完整媒体流信息（作为 sheet 内容渲染，不再自带遮罩与卡片外壳） */
@@ -957,6 +1030,7 @@ struct DetailPage {
       .scrollBar(BarState.Auto)
       TextButton({
         label: '\u5173\u95ed',
+        controlId: 'sheet-info-close',
         onTap: () => {
           this.sheetShow = false;
         }
@@ -965,6 +1039,9 @@ struct DetailPage {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Center)
+    .onAppear(() => {
+      TvMode.requestFocus(this.getUIContext(), 'sheet-info-close');
+    })
   }
 
   /**
@@ -1251,8 +1328,9 @@ struct DetailPage {
                     icon: $r('sys.symbol.chevron_down'),
                     variant: 'surface',
                     iconSize: 18,
+                    controlId: 'detail-play-options',
                     onTap: () => {
-                      this.openSheet('playOptions');
+                      this.openSheet('playOptions', 'detail-play-options');
                     }
                   })
                     .margin({ right: 4, bottom: 4 })
@@ -1270,8 +1348,9 @@ struct DetailPage {
                     variant: 'surface',
                     iconSize: 18,
                     iconColorOverride: this.item.isPlayed ? this.colors().success : '',
+                    controlId: 'detail-mark-played',
                     onTap: () => {
-                      this.openSheet('markPlayed');
+                      this.openSheet('markPlayed', 'detail-mark-played');
                     }
                   })
                     .margin({ right: 4, bottom: 4 })
@@ -1290,9 +1369,10 @@ struct DetailPage {
                     icon: $r('sys.symbol.ellipsis_circle'),
                     variant: 'surface',
                     iconSize: 18,
+                    controlId: 'detail-more',
                     onTap: () => {
                       // 更多菜单：直接打开媒体信息弹层
-                      this.openSheet('mediaInfo');
+                      this.openSheet('mediaInfo', 'detail-more');
                     }
                   })
                     .margin({ bottom: 4 })
@@ -1470,6 +1550,10 @@ struct DetailPage {
       onDisappear: () => {
         // 关闭后清空判别字段，下次打开时不会残留上次的内容
         this.sheetKind = '';
+        // 焦点回到打开弹层的按钮：弹层节点的卸载会带走焦点，电视遥控器随之失效
+        if (this.sheetFocusReturn.length > 0) {
+          TvMode.requestFocus(this.getUIContext(), this.sheetFocusReturn);
+        }
       }
     })
   }

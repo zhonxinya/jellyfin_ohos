@@ -176,6 +176,7 @@ struct PersonPage {
           viewMode: 'grid',
           hasMore: false,
           columns: WindowLayout.gridColumns(),
+          focusFirst: true,
           onItemTap: (item: MediaItem) => {
             router.pushUrl({ url: 'pages/DetailPage', params: { itemId: item.id } });
           },

@@ -100,6 +100,7 @@ struct PlaylistsPage {
           viewMode: this.viewMode,
           loadingMore: false,
           hasMore: false,
+          focusFirst: true,
           onItemTap: (item: MediaItem) => { this.openItem(item); },
           onReachEnd: () => {}
         })

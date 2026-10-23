@@ -24,6 +24,8 @@ export struct MediaCard {
   @Prop item: MediaItem = new MediaItem();
   @Prop mode: string = 'grid';
   @Prop cardWidth: number = ThemeConstants.CARD_WIDTH;
+  /** 供焦点控制器 requestFocus 使用的组件 id（列表页把初始焦点放到第一张卡片） */
+  @Prop controlId: string = '';
   onTap: () => void = () => {};
   /**
    * 长按（弹出条目操作菜单：播放/收藏/标记已看/加入播放列表）。
@@ -171,6 +173,7 @@ export struct MediaCard {
       }
     }
     .width(this.cardWidth)
+    .id(this.controlId)
     // 填满 GridItem 的高度，并使各部件从**顶部**开始排。
     //
     // 为什么必须这样（设备实测的 bug）：GridItem 的高度由
@@ -208,6 +211,10 @@ export struct MediaCard {
     .onKeyEvent((event: KeyEvent) => {
       if (TvMode.handleConfirmKey(event, () => {
         this.onTap();
+      })) {
+        event.stopPropagation();
+      } else if (TvMode.handleMenuKey(event, () => {
+        this.onLongPress();
       })) {
         event.stopPropagation();
       }
@@ -261,6 +268,7 @@ export struct MediaCard {
         .fontColor([this.colors().textTertiary])
     }
     .width('100%')
+    .id(this.controlId)
     .padding(ThemeConstants.CARD_PADDING)
     .backgroundColor(this.colors().cardBackground)
     .borderRadius(ThemeConstants.CARD_RADIUS)
@@ -282,6 +290,10 @@ export struct MediaCard {
     .onKeyEvent((event: KeyEvent) => {
       if (TvMode.handleConfirmKey(event, () => {
         this.onTap();
+      })) {
+        event.stopPropagation();
+      } else if (TvMode.handleMenuKey(event, () => {
+        this.onLongPress();
       })) {
         event.stopPropagation();
       }

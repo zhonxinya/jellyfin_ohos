@@ -3,6 +3,7 @@ import { JellyfinNative, NativeResult } from '../../plugins/JellyfinNative';
 import { JsonUtil } from '../../common/JsonUtil';
 import { UiState } from '../../common/UiState';
 import { ThemeColors, ThemeConstants } from '../../common/ThemeConstants';
+import { TvMode } from '../../common/TvMode';
 import { AppViewModel } from '../../viewmodel/AppViewModel';
 import {
   LibraryLocalization,
@@ -160,6 +161,12 @@ struct AudioSettingsPage {
         .width('100%')
       TextInput({ text: this.sheetFilter, placeholder: '筛选语言' })
         .width('100%')
+        // 输入框吞掉方向键，DOWN 手动交给下方语言列表，否则遥控器走不出输入框
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(this.getUIContext(), event, '', 'audio-lang-any')) {
+            event.stopPropagation();
+          }
+        })
         .onChange((value: string) => {
           this.sheetFilter = value;
         })
@@ -178,8 +185,26 @@ struct AudioSettingsPage {
           }
           .width('100%')
           .padding({ top: 10, bottom: 10 })
+          .id('audio-lang-any')
+          .focusable(true)
+          .stateStyles({
+            focused: {
+              .border({
+                width: TvMode.focusRingWidth(),
+                color: this.colors().brandPrimary,
+                radius: ThemeConstants.CHIP_RADIUS
+              })
+            }
+          })
           .onClick(() => {
             this.pickLanguage(null);
+          })
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => {
+              this.pickLanguage(null);
+            })) {
+              event.stopPropagation();
+            }
           })
         }
         ForEach(AudioSettingsPage.filtered(this.localization.languages, this.sheetFilter),
@@ -204,8 +229,25 @@ struct AudioSettingsPage {
               }
               .width('100%')
               .padding({ top: 10, bottom: 10 })
+              .focusable(true)
+              .stateStyles({
+                focused: {
+                  .border({
+                    width: TvMode.focusRingWidth(),
+                    color: this.colors().brandPrimary,
+                    radius: ThemeConstants.CHIP_RADIUS
+                  })
+                }
+              })
               .onClick(() => {
                 this.pickLanguage(choice);
+              })
+              .onKeyEvent((event: KeyEvent) => {
+                if (TvMode.handleConfirmKey(event, () => {
+                  this.pickLanguage(choice);
+                })) {
+                  event.stopPropagation();
+                }
               })
             }
           }, (choice: LocalizationChoice) => choice.name)
@@ -218,9 +260,26 @@ struct AudioSettingsPage {
         .height(44)
         .backgroundColor(this.colors().surfacePressed)
         .fontColor(this.colors().textPrimary)
+        .stateStyles({
+          focused: {
+            .border({
+              width: TvMode.focusRingWidth(),
+              color: this.colors().brandPrimary,
+              radius: 8
+            })
+          }
+        })
         .onClick(() => {
           this.sheet = '';
           this.sheetFilter = '';
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleConfirmKey(event, () => {
+            this.sheet = '';
+            this.sheetFilter = '';
+          })) {
+            event.stopPropagation();
+          }
         })
     }
     .padding(20)
@@ -228,6 +287,11 @@ struct AudioSettingsPage {
     .borderRadius(12)
     .width('88%')
     .onClick(() => {
+    })
+    // 弹层出现后把焦点送进列表：打开它的设置行仍在组件树上，不主动要焦点的话
+    // 遥控器会停在外面的行上，语言列表根本选不到
+    .onAppear(() => {
+      TvMode.requestFocus(this.getUIContext(), 'audio-lang-any');
     })
   }
 
@@ -285,6 +349,7 @@ struct AudioSettingsPage {
                     showIcon: true,
                     icon: $r('sys.symbol.message'),
                     showChevron: true,
+                    controlId: 'audio-pref-language',
                     onTap: () => {
                       this.sheetFilter = '';
                       this.sheet = 'language';
@@ -347,6 +412,10 @@ struct AudioSettingsPage {
         .onClick(() => {
           this.sheet = '';
           this.sheetFilter = '';
+        })
+        // 关闭后焦点回到打开弹层的设置行（弹层节点卸载会带走焦点，遥控器随之失效）
+        .onDisAppear(() => {
+          TvMode.requestFocus(this.getUIContext(), 'audio-pref-language');
         })
       }
     }
