@@ -175,8 +175,13 @@ struct MusicPlayerPage {
       .backgroundColor(this.colors().surfacePressed)
       .id('music-prev')
       .focusable(true)
-      .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary,
+      .stateStyles({
+        // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
+        focused: {
+          .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary,
         radius: 26 })
+        }
+      })
       .onClick(() => {
         this.service.playPrev();
       })
@@ -198,8 +203,13 @@ struct MusicPlayerPage {
       // 进入播放页时遥控器先落在主操作上，否则整页只有一个模糊焦点位置
       .id('music-play')
       .focusable(true)
-      .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary,
+      .stateStyles({
+        // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
+        focused: {
+          .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary,
         radius: 34 })
+        }
+      })
       .onAppear(() => {
         TvMode.requestFocus(this.getUIContext(), 'music-play');
       })
@@ -223,8 +233,13 @@ struct MusicPlayerPage {
       .backgroundColor(this.colors().surfacePressed)
       .id('music-next')
       .focusable(true)
-      .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary,
+      .stateStyles({
+        // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
+        focused: {
+          .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary,
         radius: 26 })
+        }
+      })
       .onClick(() => {
         this.service.playNext();
       })

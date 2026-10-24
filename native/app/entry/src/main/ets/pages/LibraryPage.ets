@@ -654,7 +654,7 @@ export struct LibraryContentView {
             .fontWeight(FontWeight.Medium)
             .fontColor(this.colors().textPrimary)
             .width('100%')
-            .height(56)
+            .height(TvMode.sz(56))
             .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING })
             .backgroundColor(this.colors().cardBackground)
         }

@@ -2452,8 +2452,13 @@ struct PlayerPage {
     .borderRadius(ThemeConstants.CHIP_RADIUS)
     .backgroundColor(selected ? this.colors().chipBackgroundPressed : '#00000000')
     .focusable(true)
-    .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary,
+    .stateStyles({
+      // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
+      focused: {
+        .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary,
       radius: ThemeConstants.CHIP_RADIUS })
+      }
+    })
     .onClick(() => {
       this.onTrackRowTap(kind, value);
     })
@@ -4148,12 +4153,15 @@ struct PlayerPage {
       .stateStyles({
         pressed: {
           .backgroundColor(this.colors().brandPrimaryPressed)
+        },
+        // 焦点环只在聚焦时画（原来无条件描一圈，电视上播放键会一直带着白框）
+        focused: {
+          .border({ width: TvMode.focusRingWidth(), color: this.colors().onOverlay, radius: 38 })
         }
       })
       // 遥控器进入播放页/控制条重新出现时的落点：焦点必须有主，否则方向键找不到起点
       .id('player-play')
       .focusable(true)
-      .border({ width: TvMode.focusRingWidth(), color: this.colors().onOverlay, radius: 38 })
       .onAppear(() => {
         TvMode.requestFocus(this.getUIContext(), 'player-play');
       })
@@ -4264,13 +4272,15 @@ struct PlayerPage {
         .stateStyles({
           pressed: {
             .backgroundColor(this.colors().brandPrimaryPressed)
+          },
+          focused: {
+            .border({ width: TvMode.focusRingWidth(), color: this.colors().onOverlay, radius: 36 })
           }
         })
         .margin({ top: 8 })
         // 播放结束后焦点落到"重播"：否则遥控器只能摸黑回退
         .id('player-replay')
         .focusable(true)
-        .border({ width: TvMode.focusRingWidth(), color: this.colors().onOverlay, radius: 36 })
         .onAppear(() => {
           TvMode.requestFocus(this.getUIContext(), 'player-replay');
         })
@@ -4618,8 +4628,13 @@ struct PlayerPage {
                 .padding({ left: 12, right: 12, top: 8, bottom: 8 })
                 .id('player-track-close')
                 .focusable(true)
-                .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary,
+                .stateStyles({
+                  // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
+                  focused: {
+                    .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary,
                   radius: ThemeConstants.CHIP_RADIUS })
+                  }
+                })
                 .onAppear(() => {
                   // 面板弹出后先落在"关闭"：遥控器不会被困在面板里找不到出口
                   TvMode.requestFocus(this.getUIContext(), 'player-track-close');

@@ -23,17 +23,24 @@ import { TextButton } from '../components/TextButton';
 /** 音轨/字幕下拉里的「未选择」项（= 不指定轨道，交给服务端用默认轨） */
 const TRACK_UNSELECTED: string = '未选择';
 
-/** 剧集卡片宽度（16:9 剧照；高度由 `EpisodeCard` 按宽度推出） */
-const EPISODE_CARD_WIDTH: number = 176;
+/** 剧集卡片宽度（16:9 剧照；高度由 `EpisodeCard` 按宽度推出）。电视上按形态放大。 */
+function episodeCardWidth(): number {
+  return TvMode.sz(176);
+}
 /**
  * 横向剧集列表的固定高度。
  *
  * 横向 `List` 必须显式给高度，否则在纵向 `Scroll` 里会塌成 0（什么都看不见）。
  * 取值 = 卡片最大内容高度（剧照 99 + 间距 6 + 标题 2 行 36 + 间距 6 + 元信息 15 = 162）+ 余量。
+ * 电视上整块按 `sz` 放大（卡片更宽 → 剧照更高 → 标题行高也更大）。
  */
-const EPISODE_SHELF_HEIGHT: number = 170;
+function episodeShelfHeight(): number {
+  return TvMode.sz(170);
+}
 /** 季标签栏高度（含选中下划线） */
-const SEASON_TABS_HEIGHT: number = 48;
+function seasonTabsHeight(): number {
+  return TvMode.sz(48);
+}
 
 /** 预计算的媒体流条目，供 Builder 使用 */
 interface StreamEntry {
@@ -1089,7 +1096,7 @@ struct DetailPage {
                 ? this.colors().brandPrimary
                 : Color.Transparent)
           }
-          .height(SEASON_TABS_HEIGHT)
+          .height(seasonTabsHeight())
           .justifyContent(FlexAlign.End)
           .alignItems(HorizontalAlign.Center)
           // 可聚焦：多季剧集要能用遥控器切季
@@ -1119,7 +1126,7 @@ struct DetailPage {
     }
     .listDirection(Axis.Horizontal)
     .scrollBar(BarState.Off)
-    .height(SEASON_TABS_HEIGHT)
+    .height(seasonTabsHeight())
     .padding({ left: 16, right: 16 })
     .width('100%')
   }
@@ -1494,7 +1501,7 @@ struct DetailPage {
               Text(this.item.overview)
                 .fontSize(ThemeConstants.BODY_MEDIUM)
                 .fontColor(this.colors().textPrimary)
-                .lineHeight(22)
+                .lineHeight(TvMode.sz(22))
                 .padding({ left: 16, right: 16, top: 4, bottom: 16 })
                 .width('100%')
             }
@@ -1528,7 +1535,7 @@ struct DetailPage {
                       .color(this.colors().brandPrimary)
                   }
                   .width('100%')
-                  .height(EPISODE_SHELF_HEIGHT)
+                  .height(episodeShelfHeight())
                   .justifyContent(FlexAlign.Center)
                 } else if (this.episodes.length === 0) {
                   Row() {
@@ -1541,7 +1548,7 @@ struct DetailPage {
                         : this.colors().textTertiary)
                   }
                   .width('100%')
-                  .height(EPISODE_SHELF_HEIGHT)
+                  .height(episodeShelfHeight())
                   .justifyContent(FlexAlign.Center)
                   .onClick(() => {
                     // 只有"加载失败"值得重试；"本季没有分集"重试也不会有变化
@@ -1575,7 +1582,7 @@ struct DetailPage {
                       ListItem() {
                         EpisodeCard({
                           item: ep,
-                          cardWidth: EPISODE_CARD_WIDTH,
+                          cardWidth: episodeCardWidth(),
                           onTap: (target: MediaItem) => {
                             this.playItem(target.id);
                           }
@@ -1585,7 +1592,7 @@ struct DetailPage {
                   }
                   .listDirection(Axis.Horizontal)
                   .scrollBar(BarState.Off)
-                  .height(EPISODE_SHELF_HEIGHT)
+                  .height(episodeShelfHeight())
                   .padding({ left: 16, right: 16 })
                   .width('100%')
                 }

@@ -55,7 +55,7 @@ export struct HorizontalShelf {
           .listDirection(Axis.Horizontal)
           .scrollBar(BarState.Off)
           .height(this.shelfHeight)
-          .padding({ left: 16, right: 16 })
+          .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING })
           .width('100%')
         }
       }

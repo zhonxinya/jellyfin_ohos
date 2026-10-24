@@ -244,7 +244,7 @@ export struct HomePage {
             })
           } else {
             SectionHeader({ title: $r('app.string.section_libraries'), icon: '' })
-            Text('').height(12)
+            Text('').height(TvMode.sz(12))
           }
 
           // 继续观看
@@ -287,7 +287,7 @@ export struct HomePage {
           } else {
             SectionHeader({ title: $r('app.string.section_resume'), icon: '', showMore: true,
               onMore: () => { this.openBrowse('resume', '继续观看'); } })
-            Text('').height(12)
+            Text('').height(TvMode.sz(12))
           }
 
           // 接下来
@@ -327,7 +327,7 @@ export struct HomePage {
           } else {
             SectionHeader({ title: $r('app.string.section_next_up'), icon: '', showMore: true,
               onMore: () => { this.openBrowse('nextUp', '接下来'); } })
-            Text('').height(12)
+            Text('').height(TvMode.sz(12))
           }
 
           // 最新添加
@@ -367,7 +367,7 @@ export struct HomePage {
           } else {
             SectionHeader({ title: $r('app.string.section_latest'), icon: '', showMore: true,
               onMore: () => { this.openBrowse('latest', '最新添加'); } })
-            Text('').height(12)
+            Text('').height(TvMode.sz(12))
           }
         }
         .width('100%')
@@ -391,18 +391,23 @@ export struct HomePage {
         .fontWeight(FontWeight.Medium)
         .fontColor(this.homeTabIndex === index ? this.colors().brandPrimary : this.colors().textSecondary)
       Row()
-        .width(index === 0 ? 28 : 56)
+        .width(index === 0 ? TvMode.sz(28) : TvMode.sz(56))
         .height(3)
         .backgroundColor(this.homeTabIndex === index ? this.colors().brandPrimary : Color.Transparent)
         .borderRadius(2)
         .margin({ top: 8 })
     }
     .layoutWeight(1)
-    .height(46)
+    .height(TvMode.sz(46))
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
     .focusable(true)
-    .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary, radius: 8 })
+    .stateStyles({
+      // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
+      focused: {
+        .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary, radius: 8 })
+      }
+    })
     .onClick(() => {
       this.selectHomeTab(index);
     })
@@ -456,7 +461,7 @@ export struct HomePage {
           })
         }
         .width('100%')
-        .padding({ left: 16, right: 8, top: 4 })
+        .padding({ left: ThemeConstants.PAGE_PADDING, right: 8, top: 4 })
 
         MediaCollectionView({
           items: $favorites,
@@ -489,7 +494,7 @@ export struct HomePage {
         this.HomeTabItem($r('app.string.tab_favorites'), 1)
       }
       .width('100%')
-      .height(46)
+      .height(TvMode.sz(46))
       .backgroundColor(this.colors().cardBackground)
       .border({ width: { bottom: 1 }, color: this.colors().divider })
 

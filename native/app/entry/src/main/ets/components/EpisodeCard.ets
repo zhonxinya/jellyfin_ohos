@@ -4,8 +4,6 @@ import { MediaItem } from '../models/MediaItem';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { JellyfinImage } from './JellyfinImage';
 
-const TITLE_LINE_HEIGHT: number = 18;
-const META_LINE_HEIGHT: number = 15;
 
 /**
  * 剧集卡片 —— 详情页「季与集」区横滑列表的单元。
@@ -21,6 +19,11 @@ const META_LINE_HEIGHT: number = 15;
 @Component
 export struct EpisodeCard {
   @Prop item: MediaItem = new MediaItem();
+  /**
+   * 是否处于遥控器焦点。见 `MediaCard.focusedRing`：`stateStyles.focused` 在 ArkUI-X
+   * 上只会加不会清，多张卡会同时亮框，所以焦点环改由 `onFocus`/`onBlur` 显式驱动。
+   */
+  @State private focusedRing: boolean = false;
   /** 卡片宽度；剧照高度按 16:9 由宽度推出 */
   @Prop cardWidth: number = 176;
   onTap: (item: MediaItem) => void = (_item: MediaItem) => {};
@@ -35,7 +38,10 @@ export struct EpisodeCard {
   }
 
   build() {
-    Column({ space: 6 }) {
+    // 根用 `Button`：ArkUI-X 的 Android 引擎只把真实控件登记为焦点目标，
+    // 显式 `focusable(true)` 的容器不登记（见 MediaCard 同处注释）
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+    Column({ space: TvMode.sz(6) }) {
       Stack({ alignContent: Alignment.TopEnd }) {
         JellyfinImage({
           url: this.item.imageUrl(320, 'Primary'),
@@ -86,7 +92,7 @@ export struct EpisodeCard {
         .fontSize(ThemeConstants.META_MEDIUM)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.colors().textPrimary)
-        .lineHeight(TITLE_LINE_HEIGHT)
+        .lineHeight(TvMode.sz(18))
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
@@ -95,7 +101,7 @@ export struct EpisodeCard {
         Text(this.item.metaLine())
           .fontSize(ThemeConstants.LABEL_SMALL)
           .fontColor(this.colors().textTertiary)
-          .lineHeight(META_LINE_HEIGHT)
+          .lineHeight(TvMode.sz(15))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
@@ -103,20 +109,33 @@ export struct EpisodeCard {
     }
     .width(this.cardWidth)
     .alignItems(HorizontalAlign.Start)
-    // 按下变暗：与 MediaCard 保持同一套按压反馈
+    }
+    .width(this.cardWidth)
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .borderRadius(ThemeConstants.CARD_RADIUS)
     // 可聚焦：遥控器光标要能停在剧集卡上（电视形态）
     .focusable(true)
+    .border({
+      width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: ThemeConstants.CARD_RADIUS
+    })
+    .scale({
+      x: this.focusedRing ? TvMode.cardFocusScale() : 1,
+      y: this.focusedRing ? TvMode.cardFocusScale() : 1
+    })
+    // 按下变暗：与 MediaCard 保持同一套按压反馈
     .stateStyles({
       pressed: {
         .opacity(0.82)
-      },
-      focused: {
-        .border({
-          width: TvMode.focusRingWidth(),
-          color: this.colors().brandPrimary,
-          radius: ThemeConstants.CARD_RADIUS
-        })
       }
+    })
+    .onFocus(() => {
+      this.focusedRing = true;
+    })
+    .onBlur(() => {
+      this.focusedRing = false;
     })
     .onClick(() => {
       this.onTap(this.item);

@@ -104,7 +104,8 @@ export struct MediaCollectionView {
       // 列表变短（播放列表被删）：落到新的最后一张，否则遥控器又没有落点
       index = this.items.length - 1;
     }
-    TvMode.requestFocus(this.getUIContext(), this.cardId(index));
+    // 带重试：卡片是数据到位后才渲染的，在它 onAppear 的这一刻节点可能还没进焦点树
+    TvMode.requestFocusRetry(this.cardId(index));
   }
 
   private focusItem(index: number): void {
@@ -112,7 +113,7 @@ export struct MediaCollectionView {
       return;
     }
     this.initialFocusApplied = true;
-    TvMode.requestFocus(this.getUIContext(), this.cardId(0));
+    TvMode.requestFocusRetry(this.cardId(0));
   }
 
   private handleRefresh(): void {
@@ -145,9 +146,12 @@ export struct MediaCollectionView {
     return WindowLayout.cardWidth(this.resolvedColumns());
   }
 
-  /** 海报 0.7 宽高比 + 文案块高度（标题 2 行 + 间隙 + 元信息） */
+  /**
+   * 海报 0.7 宽高比 + 文案块高度（标题 2 行 + 间隙 + 元信息）。
+   * 文案块基准 60vp，电视上随字号放大（`sz`）——写死 60 会让放大后的两行标题被格子裁掉。
+   */
   private gridItemHeight(): number {
-    return Math.floor(this.cardWidthForColumns() / ThemeConstants.POSTER_RATIO) + 60;
+    return Math.floor(this.cardWidthForColumns() / ThemeConstants.POSTER_RATIO) + TvMode.sz(60);
   }
 
   private columnsTemplate(): string {
@@ -348,7 +352,7 @@ export struct LibraryShelf {
         .listDirection(Axis.Horizontal)
         .scrollBar(BarState.Off)
         .height(ThemeConstants.SHELF_LIBRARY_HEIGHT)
-        .padding({ left: 16, right: 16 })
+        .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING })
         .width('100%')
       }
       .width('100%')

@@ -32,12 +32,17 @@ export struct SettingCell {
   icon: Resource | null = null;
   onToggle: (value: boolean) => void = () => {};
   onTap: () => void = () => {};
+  /** 是否持有遥控器焦点（`stateStyles.focused` 在本平台只加不清，改用显式状态） */
+  @State private focused: boolean = false;
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
   }
 
   build() {
+    // 根用 `Button`：ArkUI-X 的 Android 引擎只把真实控件登记为焦点目标，
+    // 可聚焦容器（Row/Column）不登记 —— 设置页整页由本组件组成，容器根会让遥控器进不了任何一行
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
     Row({ space: 12 }) {
       if (this.showIcon && this.icon !== null) {
         SymbolGlyph(this.icon)
@@ -92,22 +97,25 @@ export struct SettingCell {
       }
     }
     .width('100%')
+    }
+    .width('100%')
     .padding(ThemeConstants.PAGE_PADDING)
-    .backgroundColor(Color.Transparent)
+    .backgroundColor(this.focused ? this.colors().surfacePressed : Color.Transparent)
+    .borderRadius(8)
     // 可聚焦：设置页整页由 SettingCell 组成，不可聚焦的话遥控器进不了任何一行
     .focusable(true)
     .id(this.controlId)
-    .stateStyles({
-      pressed: {
-        .backgroundColor(this.colors().surfacePressed)
-      },
-      focused: {
-        .border({
-          width: TvMode.focusRingWidth(),
-          color: this.colors().brandPrimary,
-          radius: 8
-        })
-      }
+    // 焦点态由 onFocus/onBlur 显式驱动（`stateStyles.focused` 在本平台只加不清）
+    .border({
+      width: this.focused ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: 8
+    })
+    .onFocus(() => {
+      this.focused = true;
+    })
+    .onBlur(() => {
+      this.focused = false;
     })
     .onClick(() => {
       if (!this.showToggle) {

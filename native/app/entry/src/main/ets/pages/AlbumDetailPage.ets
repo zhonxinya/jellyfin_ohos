@@ -369,15 +369,18 @@ struct AlbumDetailPage {
       .shadow({ radius: 10, color: this.colors().buttonShadow, offsetX: 0, offsetY: 4 })
       .id('album-play-all')
       .focusable(true)
-      .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary,
-        radius: ThemeConstants.BUTTON_RADIUS })
-      .onAppear(() => {
-        TvMode.requestFocus(this.getUIContext(), 'album-play-all');
-      })
       .stateStyles({
         pressed: {
           .backgroundColor(this.colors().brandPrimaryPressed)
+        },
+        // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
+        focused: {
+          .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary,
+            radius: ThemeConstants.BUTTON_RADIUS })
         }
+      })
+      .onAppear(() => {
+        TvMode.requestFocus(this.getUIContext(), 'album-play-all');
       })
       .onClick(() => {
         this.playAll();
@@ -400,10 +403,12 @@ struct AlbumDetailPage {
       .backgroundColor(this.colors().surfacePressed)
       .id('album-shuffle')
       .focusable(true)
-      .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary, radius: 24 })
       .stateStyles({
         pressed: {
           .backgroundColor(this.colors().chipBackgroundPressed)
+        },
+        focused: {
+          .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary, radius: 24 })
         }
       })
       .onClick(() => {
@@ -458,11 +463,13 @@ struct AlbumDetailPage {
       .padding({ top: 12, bottom: 12 })
       .borderRadius(ThemeConstants.CHIP_RADIUS)
       .focusable(true)
-      .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary,
-        radius: ThemeConstants.CHIP_RADIUS })
       .stateStyles({
         pressed: {
           .backgroundColor(this.colors().surfacePressed)
+        },
+        focused: {
+          .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary,
+            radius: ThemeConstants.CHIP_RADIUS })
         }
       })
       .onClick(() => {

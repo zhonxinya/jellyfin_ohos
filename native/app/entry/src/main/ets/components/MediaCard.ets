@@ -4,8 +4,21 @@ import { MediaItem } from '../models/MediaItem';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { JellyfinImage } from './JellyfinImage';
 
-const TITLE_LINE_HEIGHT: number = 18;
-const META_LINE_HEIGHT: number = 15;
+/**
+ * 标题/元信息行高。**必须跟着字号走**：字号放大而行高不变时，两行标题会互相压住
+ * （电视上 13fp→18fp、行高 18→18 就是典型的糊成一团）。基准值取自手机，电视经 `sz` 放大。
+ */
+function titleLineHeight(): number {
+  return TvMode.sz(18);
+}
+function metaLineHeight(): number {
+  return TvMode.sz(15);
+}
+
+/** 封面上的「继续播放」圆钮尺寸（电视上要够大，遥控器才瞄得准） */
+function quickPlaySize(): number {
+  return TvMode.sz(56);
+}
 
 /**
  * 媒体卡片 —— 按 mybooks_ohos 的卡片语言重做。
@@ -44,6 +57,15 @@ export struct MediaCard {
    */
   @Prop quickPlay: boolean = false;
   onQuickPlay: () => void = () => {};
+  /**
+   * 是否处于遥控器焦点。
+   *
+   * 为什么不用 `stateStyles.focused`：ArkUI-X on Android 上它**只会加、不会清** ——
+   * 实测一张卡片拿到焦点后，后续被 `requestFocus` 命中的卡片都会各自留一圈品牌色描边，
+   * 媒体库 6 列时会同时亮 3~4 张卡的框，用户根本不知道光标在哪。
+   * 改成 `onFocus`/`onBlur` 驱动的显式状态后，边框与放大都跟着真实焦点走。
+   */
+  @State private focusedRing: boolean = false;
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
@@ -56,6 +78,11 @@ export struct MediaCard {
 
   @Builder
   GridMode() {
+    // 根必须是 `Button` 而不是 `Column`：实测 ArkUI-X 的 Android 引擎里，
+    // 显式 `focusable(true)` 的**容器**（Row/Column）不会被登记成可聚焦目标，
+    // 遥控器焦点永远进不了网格（`focusControl.requestFocus` 对容器 id 返回 false）。
+    // `Button` 这类真实控件可以；内容与尺寸完全沿用原来的 Column。
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
     Column({ space: 6 }) {
       Stack({ alignContent: Alignment.TopEnd }) {
         JellyfinImage({
@@ -115,11 +142,11 @@ export struct MediaCard {
           Stack({ alignContent: Alignment.Center }) {
             Button({ type: ButtonType.Circle, stateEffect: true }) {
               SymbolGlyph($r('sys.symbol.play_fill'))
-                .fontSize(26)
+                .fontSize(TvMode.sz(26))
                 .fontColor([this.colors().onBrand])
             }
-            .width(56)
-            .height(56)
+            .width(quickPlaySize())
+            .height(quickPlaySize())
             .backgroundColor(this.colors().brandPrimary)
             .shadow({ radius: 10, color: this.colors().shadowColor, offsetX: 0, offsetY: 3 })
             // 可聚焦：电视上「继续播放」是比进详情更常用的动作，要能单独选中
@@ -156,10 +183,10 @@ export struct MediaCard {
       .border({ width: 0.5, color: this.colors().divider })
 
       Text(this.item.displayTitle())
-        .fontSize(ThemeConstants.META_MEDIUM)
+        .fontSize(ThemeConstants.BODY_MEDIUM)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.colors().textPrimary)
-        .lineHeight(TITLE_LINE_HEIGHT)
+        .lineHeight(titleLineHeight())
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
@@ -167,50 +194,56 @@ export struct MediaCard {
       if (this.item.metaLine().length > 0) {
         Text(this.item.metaLine())
           .fontSize(ThemeConstants.LABEL_SMALL)
-          .fontColor(this.colors().textTertiary)
-          .lineHeight(META_LINE_HEIGHT)
+          // 元信息用次级文字色而不是三级：三级是 40% 透明度，电视 3 米观距下基本读不出来
+          .fontColor(this.colors().textSecondary)
+          .lineHeight(metaLineHeight())
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
       }
     }
     .width(this.cardWidth)
-    .id(this.controlId)
-    // 填满 GridItem 的高度，并使各部件从**顶部**开始排。
-    //
-    // 为什么必须这样（设备实测的 bug）：GridItem 的高度由
-    // `MediaCollectionView.gridItemHeight()` 预留（= 海报高 + 60vp 文案区，实测 709px），
-    // 而卡片本身是按内容收缩的 —— 标题只有一行时只有 659px。GridItem 对**高度不足的
-    // 内容默认垂直居中**，于是那张卡上下各留 25px、飘在格子中间，同一行看起来参差不齐。
-    // （`GridItemAttribute` 并没有提供任何垂直对齐方法，只有 rowStart/columnStart 这类
-    //   跨格属性；`Grid.alignItems(GridItemAlignment.STRETCH)` 也解决不了 —— 同行格子
-    //   本来就等高，没有可拉伸的对象。所以唯一可靠的办法是让卡片自己占满格子高度。）
-    // 设成 `100%` 后：卡片高度 = 格子高度，海报贴顶，多出的空间留在底部。
     .height('100%')
     .justifyContent(FlexAlign.Start)
     .alignItems(HorizontalAlign.Start)
+    }
+    .width(this.cardWidth)
+    // 填满 GridItem 的高度：GridItem 对**高度不足**的内容默认垂直居中，卡片会飘在格子中间、
+    // 同行参差不齐（GridItemAttribute 没有垂直对齐方法，Grid.alignItems 也解决不了）。
+    .height('100%')
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .borderRadius(ThemeConstants.CARD_RADIUS)
+    .id(this.controlId)
     // 按下变暗：点卡片要有即时的手感反馈（此前只有点击回调，视觉上毫无反应）
     // 可聚焦：遥控器 D-pad 需要光标落点，卡片不 focusable 时焦点进不了网格
     .focusable(true)
+    // 焦点态 = 遥控器光标：品牌色描边 + 轻微放大（见 focusedRing 的说明）。
+    // 描边画在盒内（不撑大格子，整行不会抖）；放大是渲染变换，不改布局。
+    .border({
+      width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: ThemeConstants.CARD_RADIUS
+    })
+    .scale({
+      x: this.focusedRing ? TvMode.cardFocusScale() : 1,
+      y: this.focusedRing ? TvMode.cardFocusScale() : 1
+    })
+    // 按下变暗：点卡片要有即时的手感反馈
     .stateStyles({
       pressed: {
         .opacity(0.82)
-      },
-      // 焦点态 = 遥控器光标：品牌色描边，画在盒内（不撑大格子，整行不会抖）。
-      // 宽度由 TvMode 决定：触屏设备为 0（描边消失），电视上 3vp。
-      focused: {
-        .border({
-          width: TvMode.focusRingWidth(),
-          color: this.colors().brandPrimary,
-          radius: ThemeConstants.CARD_RADIUS
-        })
       }
     })
     .onClick(() => {
       this.onTap();
     })
     .onFocus(() => {
+      this.focusedRing = true;
       this.onFocused();
+    })
+    .onBlur(() => {
+      this.focusedRing = false;
     })
     // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
     .onKeyEvent((event: KeyEvent) => {
@@ -232,6 +265,8 @@ export struct MediaCard {
 
   @Builder
   ListMode() {
+    // 同 GridMode：可聚焦目标必须是 `Button` 这类真实控件，容器不登记焦点
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
     Row({ space: 12 }) {
       JellyfinImage({
         url: this.item.imageUrl(128, 'Primary'),
@@ -273,26 +308,30 @@ export struct MediaCard {
         .fontColor([this.colors().textTertiary])
     }
     .width('100%')
-    .id(this.controlId)
+    }
+    .width('100%')
+    // 列表卡片的视觉（底色/内边距/圆角）挂在 Button 上：外层 Button 才是被点击与聚焦的盒子
     .padding(ThemeConstants.CARD_PADDING)
     .backgroundColor(this.colors().cardBackground)
     .borderRadius(ThemeConstants.CARD_RADIUS)
+    .id(this.controlId)
     // 可聚焦：列表视图同样要能用遥控器选中（网格视图早已支持）
     .focusable(true)
-    .stateStyles({
-      focused: {
-        .border({
-          width: TvMode.focusRingWidth(),
-          color: this.colors().brandPrimary,
-          radius: ThemeConstants.CARD_RADIUS
-        })
-      }
+    // 焦点边框同样由显式状态驱动（见 focusedRing 的说明）
+    .border({
+      width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: ThemeConstants.CARD_RADIUS
     })
     .onClick(() => {
       this.onTap();
     })
     .onFocus(() => {
+      this.focusedRing = true;
       this.onFocused();
+    })
+    .onBlur(() => {
+      this.focusedRing = false;
     })
     // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
     .onKeyEvent((event: KeyEvent) => {

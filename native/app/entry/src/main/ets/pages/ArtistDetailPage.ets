@@ -254,8 +254,13 @@ struct ArtistDetailPage {
           .alignItems(HorizontalAlign.Start)
           .id(index === 0 ? 'artist-first-album' : '')
           .focusable(true)
-          .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary,
+          .stateStyles({
+            // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
+            focused: {
+              .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary,
             radius: ThemeConstants.CARD_RADIUS })
+            }
+          })
           .onAppear(() => {
             if (index === 0 && !this.firstFocusApplied) {
               this.firstFocusApplied = true;

@@ -14,6 +14,8 @@
  * 资源层（color.json / float.json）同步维护同一套名字，供后续迁移到 `$r('app.color.*')` 的组件使用。
  */
 
+import { DeviceForm } from './DeviceForm';
+
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type ThemeAccent = 'ocean' | 'jade' | 'amber' | 'coral';
 
@@ -128,107 +130,124 @@ export class ThemeColors {
 
 /**
  * 尺寸/排版令牌（对应参考项目 `app.float.*`，明暗通用）。
+ *
+ * ⚠️ 这些令牌是**按形态取值**的（`static get`），不是常量：
+ * 手机基准值 → 电视上返回放大后的值。原因是电视的逻辑画布是 1280×720vp、
+ * 观距约 3 米，手机那套 14vp 正文在这个观距下根本读不清
+ * （《通用应用UX体验标准》：智慧屏字号最小 14vp、推荐 ≥16vp、正文 22–26vp）。
+ *
+ * 用 getter 而不是给页面加参数，是为了让**全站调用点一行都不用改**：
+ * `ThemeConstants.BODY_MEDIUM` 在手机上仍是 14，在电视上自动变 20。
+ * 形态判定走 `DeviceForm`（零依赖模块），因此本文件不会与 `TvMode` 形成循环引用。
+ *
+ * 新增令牌的约定：写成 `px(手机值, 电视值)` 两个参数并列，
+ * 电视值按"字号 ≈ 手机 × 1.4、间距/高度 ≈ × 1.6–1.8"取值。
  */
 export class ThemeConstants {
+  /** 形态取值：手机返回 `phone`，电视返回 `tv` */
+  private static px(phone: number, tv: number): number {
+    return DeviceForm.isTv() ? tv : phone;
+  }
+
   // ── 间距与圆角 ──────────────────────────────────────────────────────
-  /** 页面左右留白 */
-  static readonly PAGE_PADDING: number = 16;
+  /** 页面左右留白。电视 32vp：既让开过扫描（overscan）裁切区，也给出 3 米观距的呼吸感 */
+  static get PAGE_PADDING(): number { return ThemeConstants.px(16, 32); }
   /** 卡片内边距 */
-  static readonly CARD_PADDING: number = 12;
+  static get CARD_PADDING(): number { return ThemeConstants.px(12, 18); }
   /** 卡片圆角 */
-  static readonly CARD_RADIUS: number = 12;
+  static get CARD_RADIUS(): number { return ThemeConstants.px(12, 16); }
   /** 封面圆角 */
-  static readonly COVER_RADIUS: number = 8;
+  static get COVER_RADIUS(): number { return ThemeConstants.px(8, 12); }
   /** chip 圆角 */
-  static readonly CHIP_RADIUS: number = 10;
+  static get CHIP_RADIUS(): number { return ThemeConstants.px(10, 12); }
   /** 按钮/输入框圆角（与卡片对齐，避免胶囊观感） */
-  static readonly BUTTON_RADIUS: number = 12;
+  static get BUTTON_RADIUS(): number { return ThemeConstants.px(12, 16); }
   /** 徽标圆角 */
-  static readonly BADGE_RADIUS: number = 10;
+  static get BADGE_RADIUS(): number { return ThemeConstants.px(10, 12); }
 
   // ── 高度与尺寸 ──────────────────────────────────────────────────────
   /** 顶栏高度 */
-  static readonly TOP_BAR_HEIGHT: number = 56;
-  /** 底部标签栏高度 */
-  static readonly TAB_BAR_HEIGHT: number = 56;
+  static get TOP_BAR_HEIGHT(): number { return ThemeConstants.px(56, 76); }
+  /** 底部标签栏高度（电视 80：图标 28 + 文字 15 + 上下留白，且远离屏幕下沿） */
+  static get TAB_BAR_HEIGHT(): number { return ThemeConstants.px(56, 80); }
   /** 列表行高度 */
-  static readonly LIST_ITEM_HEIGHT: number = 108;
+  static get LIST_ITEM_HEIGHT(): number { return ThemeConstants.px(108, 140); }
   /** 按钮高度 */
-  static readonly BUTTON_HEIGHT: number = 48;
+  static get BUTTON_HEIGHT(): number { return ThemeConstants.px(48, 60); }
   /** 紧凑按钮/搜索框高度 */
-  static readonly BUTTON_HEIGHT_COMPACT: number = 40;
-  /** 圆形图标按钮尺寸 */
-  static readonly ICON_BUTTON_SIZE: number = 40;
+  static get BUTTON_HEIGHT_COMPACT(): number { return ThemeConstants.px(40, 52); }
+  /** 圆形图标按钮尺寸（电视 52：满足智慧屏"光标交互 ≥2.5cm"的落点要求） */
+  static get ICON_BUTTON_SIZE(): number { return ThemeConstants.px(40, 52); }
   /** chip 高度 */
-  static readonly CHIP_HEIGHT: number = 34;
+  static get CHIP_HEIGHT(): number { return ThemeConstants.px(34, 44); }
   /** 表单输入框高度 */
-  static readonly INPUT_HEIGHT: number = 44;
+  static get INPUT_HEIGHT(): number { return ThemeConstants.px(44, 56); }
   /** 表单多行输入高度 */
-  static readonly TEXTAREA_HEIGHT: number = 90;
+  static get TEXTAREA_HEIGHT(): number { return ThemeConstants.px(90, 120); }
 
   // ── 海报与栅格 ──────────────────────────────────────────────────────
-  /** 海报宽高比（宽/高），参考项目全站统一 0.7 */
+  /** 海报宽高比（宽/高），参考项目全站统一 0.7 —— 不随形态变化 */
   static readonly POSTER_RATIO: number = 0.7;
   /** 列表缩略图 */
-  static readonly LIST_THUMB_WIDTH: number = 64;
-  static readonly LIST_THUMB_HEIGHT: number = 92;
+  static get LIST_THUMB_WIDTH(): number { return ThemeConstants.px(64, 84); }
+  static get LIST_THUMB_HEIGHT(): number { return ThemeConstants.px(92, 118); }
   /** 独立封面瓦片 */
-  static readonly COVER_TILE_WIDTH: number = 100;
-  static readonly COVER_TILE_HEIGHT: number = 140;
+  static get COVER_TILE_WIDTH(): number { return ThemeConstants.px(100, 140); }
+  static get COVER_TILE_HEIGHT(): number { return ThemeConstants.px(140, 196); }
   /** 详情页 hero 封面 */
-  static readonly DETAIL_POSTER_WIDTH: number = 120;
-  static readonly DETAIL_POSTER_HEIGHT: number = 170;
+  static get DETAIL_POSTER_WIDTH(): number { return ThemeConstants.px(120, 160); }
+  static get DETAIL_POSTER_HEIGHT(): number { return ThemeConstants.px(170, 226); }
   /** 横向轨道封面 */
-  static readonly RAIL_POSTER_WIDTH: number = 110;
-  static readonly RAIL_POSTER_HEIGHT: number = 154;
-  /** 栅格列数与间距 */
-  static readonly GRID_COLUMNS: number = 3;
-  static readonly GRID_COLUMN_GAP: number = 10;
-  static readonly GRID_ROW_GAP: number = 14;
+  static get RAIL_POSTER_WIDTH(): number { return ThemeConstants.px(110, 150); }
+  static get RAIL_POSTER_HEIGHT(): number { return ThemeConstants.px(154, 210); }
+  /** 栅格列数（电视 6 列：1280vp 宽下每张 189vp，与主流电视端媒体库密度一致） */
+  static get GRID_COLUMNS(): number { return ThemeConstants.px(3, 6); }
+  static get GRID_COLUMN_GAP(): number { return ThemeConstants.px(10, 16); }
+  static get GRID_ROW_GAP(): number { return ThemeConstants.px(14, 20); }
   /** 列表项间距 */
-  static readonly LIST_SPACE: number = 8;
+  static get LIST_SPACE(): number { return ThemeConstants.px(8, 12); }
   /** 卡片纵向堆叠间距 */
-  static readonly CARD_STACK_SPACE: number = 12;
+  static get CARD_STACK_SPACE(): number { return ThemeConstants.px(12, 18); }
 
   // ── 字号阶梯（参考项目字面量，此处收敛为令牌）────────────────────────
   /** 启动页应用名等展示型标题 */
-  static readonly TITLE_DISPLAY: number = 28;
+  static get TITLE_DISPLAY(): number { return ThemeConstants.px(28, 36); }
   /** 页面/顶栏标题 */
-  static readonly TITLE_XLARGE: number = 21;
+  static get TITLE_XLARGE(): number { return ThemeConstants.px(21, 28); }
   /** 封面角标/徽标（参考项目 9fp） */
-  static readonly BADGE_LABEL: number = 9;
-  static readonly TITLE_LARGE: number = 20;
+  static get BADGE_LABEL(): number { return ThemeConstants.px(9, 13); }
+  static get TITLE_LARGE(): number { return ThemeConstants.px(20, 26); }
   /** 区块标题（参考项目 SectionTitle 为 17fp Medium） */
-  static readonly TITLE_SECTION: number = 17;
+  static get TITLE_SECTION(): number { return ThemeConstants.px(17, 24); }
   /** 区块标题、列表项标题、设置行标题 */
-  static readonly TITLE_MEDIUM: number = 16;
-  /** 正文 */
-  static readonly BODY_MEDIUM: number = 14;
+  static get TITLE_MEDIUM(): number { return ThemeConstants.px(16, 22); }
+  /** 正文（电视 20vp：标准要求智慧屏正文 22–26vp，卡片标题同档；正文行文用 20 已是可读下限之上） */
+  static get BODY_MEDIUM(): number { return ThemeConstants.px(14, 20); }
   /** 次级正文 */
-  static readonly META_MEDIUM: number = 13;
+  static get META_MEDIUM(): number { return ThemeConstants.px(13, 18); }
   /** 元信息 */
-  static readonly META_SMALL: number = 12;
+  static get META_SMALL(): number { return ThemeConstants.px(12, 17); }
   /** 三级元信息 */
-  static readonly LABEL_SMALL: number = 11;
+  static get LABEL_SMALL(): number { return ThemeConstants.px(11, 16); }
   /** 底部标签栏文字 */
-  static readonly TAB_LABEL: number = 10;
+  static get TAB_LABEL(): number { return ThemeConstants.px(10, 15); }
   /** 空态图标 */
-  static readonly EMPTY_ICON_SIZE: number = 48;
+  static get EMPTY_ICON_SIZE(): number { return ThemeConstants.px(48, 60); }
   // 图标字号梯度（SymbolGlyph 用；与文字字号分开，避免"图标当文字用"）
-  static readonly ICON_SMALL: number = 16;
-  static readonly ICON_MEDIUM: number = 18;
-  static readonly ICON_LARGE: number = 20;
-  static readonly ICON_XLARGE: number = 22;
-  static readonly ICON_XXL: number = 28;
-  static readonly ICON_HERO: number = 40;
+  static get ICON_SMALL(): number { return ThemeConstants.px(16, 20); }
+  static get ICON_MEDIUM(): number { return ThemeConstants.px(18, 22); }
+  static get ICON_LARGE(): number { return ThemeConstants.px(20, 26); }
+  static get ICON_XLARGE(): number { return ThemeConstants.px(22, 28); }
+  static get ICON_XXL(): number { return ThemeConstants.px(28, 34); }
+  static get ICON_HERO(): number { return ThemeConstants.px(40, 50); }
   /** 启动页品牌标识（唯一一处超大图标） */
-  static readonly ICON_LOGO: number = 56;
+  static get ICON_LOGO(): number { return ThemeConstants.px(56, 66); }
   /** 空态/加载态主文案 */
-  static readonly STATE_TITLE: number = 16;
+  static get STATE_TITLE(): number { return ThemeConstants.px(16, 22); }
   /** 空态说明文案 */
-  static readonly STATE_DETAIL: number = 13;
-  /** 底部标签栏图标 */
-  static readonly TAB_ICON: number = 22;
+  static get STATE_DETAIL(): number { return ThemeConstants.px(13, 18); }
+  /** 底部标签栏图标（电视 28：图标最小 22vp、推荐 ≥26vp） */
+  static get TAB_ICON(): number { return ThemeConstants.px(22, 28); }
 
   // ── 强调色种子 ──────────────────────────────────────────────────────
   /** 默认品牌色（对齐 mybooks_ohos 的 brand_primary） */
@@ -237,23 +256,29 @@ export class ThemeConstants {
   static readonly ACCENT_AMBER: string = '#F59E0B';
   static readonly ACCENT_CORAL: string = '#E76F51';
 
-  /** 兼容旧代码：卡片宽度 */
-  static readonly CARD_WIDTH: number = 120;
-  static readonly LIBRARY_TILE_WIDTH: number = 120;
-  static readonly LIBRARY_TILE_IMAGE_HEIGHT: number = 110;
-  static readonly CARD_GAP: number = 12;
-  static readonly GRID_MAIN_SPACING: number = 16;
-  static readonly SHELF_MEDIA_HEIGHT: number = 240;
-  static readonly SHELF_LIBRARY_HEIGHT: number = 150;
-  static readonly POSTER_RADIUS: number = 12;
-  static readonly LIST_THUMB_RADIUS: number = 8;
+  /** 兼容旧代码：卡片宽度（电视 165：1280vp 宽下一屏 6 张 + 留白刚好铺满） */
+  static get CARD_WIDTH(): number { return ThemeConstants.px(120, 165); }
+  static get LIBRARY_TILE_WIDTH(): number { return ThemeConstants.px(120, 150); }
+  static get LIBRARY_TILE_IMAGE_HEIGHT(): number { return ThemeConstants.px(110, 138); }
+  static get CARD_GAP(): number { return ThemeConstants.px(12, 18); }
+  static get GRID_MAIN_SPACING(): number { return ThemeConstants.px(16, 24); }
+  /**
+   * 横向货架高度 = 海报高 + 文案块（标题 2 行 + 元信息行 + 间隙）。
+   * 电视：海报 235 + 标题 2×25 + 元信息 21 + 间隙 8 ≈ 314，取 330 留一点余量。
+   */
+  static get SHELF_MEDIA_HEIGHT(): number { return ThemeConstants.px(240, 330); }
+  /** 媒体库瓦片货架高度（图片 138 + 标题 2 行） */
+  static get SHELF_LIBRARY_HEIGHT(): number { return ThemeConstants.px(150, 205); }
+  static get POSTER_RADIUS(): number { return ThemeConstants.px(12, 16); }
+  static get LIST_THUMB_RADIUS(): number { return ThemeConstants.px(8, 12); }
   static readonly PAGE_SIZE: number = 40;
   static readonly FORM_MAX_WIDTH: number = 420;
   /** 电视上表单放宽：手机宽度居中到 1280vp 屏幕里会显得很窄 */
   static readonly TV_FORM_MAX_WIDTH: number = 640;
-  static readonly SETTINGS_MAX_WIDTH: number = 720;
-  static readonly DETAIL_POSTER_WIDTH_LEGACY: number = 130;
-  static readonly TITLE_SMALL: number = 14;
+  /** 设置页最大宽度（电视放宽到 900：1280vp 下不至于缩成一条窄柱子） */
+  static get SETTINGS_MAX_WIDTH(): number { return ThemeConstants.px(720, 900); }
+  static get DETAIL_POSTER_WIDTH_LEGACY(): number { return ThemeConstants.px(130, 170); }
+  static get TITLE_SMALL(): number { return ThemeConstants.px(14, 19); }
 
   /**
    * 给颜色叠加固定透明度，返回 `#AARRGGBB`（ArkUI 约定，透明度在前）。

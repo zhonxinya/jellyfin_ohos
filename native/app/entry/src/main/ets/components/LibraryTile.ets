@@ -15,13 +15,21 @@ import { JellyfinImage } from './JellyfinImage';
 export struct LibraryTile {
   @Prop item: MediaItem = new MediaItem();
   onTap: () => void = () => {};
+  /**
+   * 是否处于遥控器焦点。见 `MediaCard.focusedRing`：`stateStyles.focused` 在 ArkUI-X
+   * 上只会加不会清，多张卡会同时亮框，所以焦点环改由 `onFocus`/`onBlur` 显式驱动。
+   */
+  @State private focusedRing: boolean = false;
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
   }
 
   build() {
-    Column({ space: 6 }) {
+    // 根用 `Button`：ArkUI-X 的 Android 引擎只把真实控件登记为焦点目标，
+    // 显式 `focusable(true)` 的容器（Row/Column）不登记，遥控器焦点进不来（见 MediaCard 同处注释）
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+    Column({ space: TvMode.sz(6) }) {
       Stack() {
         JellyfinImage({
           url: this.item.imageUrl(240, 'Primary'),
@@ -39,27 +47,40 @@ export struct LibraryTile {
         .fontSize(ThemeConstants.META_MEDIUM)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.colors().textPrimary)
-        .lineHeight(18)
+        .lineHeight(TvMode.sz(18))
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width(ThemeConstants.LIBRARY_TILE_WIDTH)
         .textAlign(TextAlign.Start)
     }
     .width(ThemeConstants.LIBRARY_TILE_WIDTH)
-    // 按下变暗：与 MediaCard 保持同一套按压反馈
+    }
+    .width(ThemeConstants.LIBRARY_TILE_WIDTH)
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .borderRadius(ThemeConstants.CARD_RADIUS)
     // 可聚焦：遥控器光标要能停在媒体库瓦片上（TV 形态）
     .focusable(true)
+    .border({
+      width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: ThemeConstants.CARD_RADIUS
+    })
+    .scale({
+      x: this.focusedRing ? TvMode.cardFocusScale() : 1,
+      y: this.focusedRing ? TvMode.cardFocusScale() : 1
+    })
+    // 按下变暗：与 MediaCard 保持同一套按压反馈
     .stateStyles({
       pressed: {
         .opacity(0.82)
-      },
-      focused: {
-        .border({
-          width: TvMode.focusRingWidth(),
-          color: this.colors().brandPrimary,
-          radius: ThemeConstants.CARD_RADIUS
-        })
       }
+    })
+    .onFocus(() => {
+      this.focusedRing = true;
+    })
+    .onBlur(() => {
+      this.focusedRing = false;
     })
     .onClick(() => {
       this.onTap();

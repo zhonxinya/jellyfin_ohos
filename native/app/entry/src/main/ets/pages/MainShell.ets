@@ -7,6 +7,7 @@ import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { MusicPlayback, MusicPlaybackState } from '../common/MusicPlayback';
 import { AppIconButton } from '../components/AppIconButton';
+import { ShellTab } from '../components/ShellTab';
 import { AppTopBar } from '../components/AppTopBar';
 import { JellyfinImage } from '../components/JellyfinImage';
 import { HomePage } from './HomePage';
@@ -42,6 +43,14 @@ const kTopInsetKey: string = 'shellTopInsetVp';
 @Component
 struct MainShell {
   @State private shellTabIndex: number = 0;
+  /**
+   * 当前获得焦点的页签下标（-1 表示页签行没有焦点）。
+   *
+   * 为什么不用 `stateStyles.focused`：ArkUI-X 的 Android 适配层上它**只加不清** ——
+   * 实测媒体库栅格里会同时亮起三四张卡的描边，页签行同理（两个页签同时带框）。
+   * 焦点环改由 `onFocus`/`onBlur` 驱动一个显式状态位，什么时候画、什么时候擦都可控。
+   */
+  @State private focusedTabIndex: number = -1;
   @State private themeTick: number = 0;
   @State private drawerOpen: boolean = false;
   /**
@@ -272,9 +281,38 @@ struct MainShell {
     router.pushUrl({ url: 'pages/MusicPlayerPage' });
   }
 
-  /** 电视上把光标放回当前页签：抽屉关闭、页面首次进入时都要有个确定的落点 */
-  private requestShellFocus(): void {
-    TvMode.requestFocus(this.getUIContext(), `shell-tab-${this.shellTabIndex}`);
+  /**
+   * 电视上把光标放回当前页签：抽屉关闭、页面首次进入时都要有个确定的落点。
+   *
+   * **必须延后一帧**：`onAppear` / `onPageShow` 触发时页签节点还没挂进焦点树，
+   * 立即 `requestFocus(id)` 会静默失败（`getFocusController().requestFocus` 查不到 id 只返回 false，
+   * 不抛异常）。电视实测表现：冷启动、以及从详情页/播放页返回后**没有任何焦点**，
+   * 遥控器方向键与确定键完全无响应，用户只能重启应用。
+   *
+   * 单帧延后仍不够：冷启动时 Surface 与焦点树要建 0.5 秒以上，所以改成**有限次重试**，
+   * 并且一旦页签真正拿到焦点（`onFocus` 回写 `focusedTabIndex`）就立刻收手 ——
+   * 否则重试会把用户已经移到内容区的光标又拽回页签行。
+   */
+  private requestShellFocus(attempt: number = 0): void {
+    const target: string = `shell-tab-${this.shellTabIndex}`;
+    // 第 0 次**同步**申请：实测在本平台上，`onAppear` 里同步申请是有效的（空态页的
+    // 「重试」按钮就是这么做才拿到焦点的），而 `setTimeout` 里的申请会静默落空 ——
+    // 屏上 HUD 实测：连申请六次，`focusControl` 一律返回 false，页签至今 `tab=-1`。
+    if (attempt === 0) {
+      TvMode.logFocus(`请求外壳焦点(同步) -> ${target}`);
+      TvMode.requestFocus(this.getUIContext(), target);
+    } else {
+      setTimeout(() => {
+        if (this.focusedTabIndex >= 0) {
+          return;
+        }
+        TvMode.logFocus(`请求外壳焦点(重试${attempt}) -> ${target}`);
+        TvMode.requestFocus(this.getUIContext(), target);
+        if (attempt < 4) {
+          this.requestShellFocus(attempt + 1);
+        }
+      }, 300);
+    }
   }
 
   private closeDrawer(): void {
@@ -312,12 +350,12 @@ struct MainShell {
       Divider()
         .color(this.colors().divider)
         .strokeWidth(0.5)
-      Row({ space: 8 }) {
-        Row({ space: 10 }) {
+      Row({ space: TvMode.sz(8) }) {
+        Row({ space: TvMode.sz(10) }) {
           JellyfinImage({
             url: this.miniCover,
-            imgWidth: 40,
-            imgHeight: 40,
+            imgWidth: TvMode.sz(40),
+            imgHeight: TvMode.sz(40),
             cornerRadius: 6,
             placeholderIcon: 'music'
           })
@@ -392,7 +430,7 @@ struct MainShell {
         })
       }
       .width('100%')
-      .height(64)
+      .height(TvMode.sz(64))
       .padding({ left: ThemeConstants.PAGE_PADDING, right: 4 })
     }
     .width('100%')
@@ -400,48 +438,13 @@ struct MainShell {
   }
 
   /**
-   * 标签项：图标 22fp + 文字 10fp。
-   * 对齐参考项目 tabBuilder：**选中与未选中共用同一个图标**，只靠颜色区分
-   * （选中 `brand_primary`、未选中 `text_secondary`），不再画下划线指示器。
+   * 标签项已抽成独立组件 `components/ShellTab`。
+   *
+   * 为什么不能留在这里当 `@Builder`：ArkUI-X 的 Android 引擎上 `@Builder` 生成的节点
+   * **不会登记进焦点树**（同一个 id 用 `focusControl.requestFocus` 查，build() 根节点返回 true、
+   * `@Builder` 里的页签返回 false），遥控器因此永远没有落点。
    */
-  @Builder
-  TabItem(index: number, icon: Resource, label: ResourceStr) {
-    Column({ space: 4 }) {
-      SymbolGlyph(icon)
-        .fontSize(ThemeConstants.TAB_ICON)
-        .fontColor([this.shellTabIndex === index ? this.colors().brandPrimary : this.colors().textSecondary])
-      Text(label)
-        .fontSize(ThemeConstants.TAB_LABEL)
-        .fontColor(this.shellTabIndex === index ? this.colors().brandPrimary : this.colors().textSecondary)
-    }
-    .id(`shell-tab-${index}`)
-    .layoutWeight(1)
-    .height('100%')
-    .justifyContent(FlexAlign.Center)
-    // 可聚焦：底部页签是电视上离开「无焦点」状态的起点（外壳 onAppear 会聚焦当前页签）
-    .focusable(true)
-    .stateStyles({
-      focused: {
-        .backgroundColor(this.colors().surfacePressed)
-        .border({
-          width: TvMode.focusRingWidth(),
-          color: this.colors().brandPrimary,
-          radius: 8
-        })
-      }
-    })
-    .onClick(() => {
-      this.selectTab(index);
-    })
-    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
-    .onKeyEvent((event: KeyEvent) => {
-      if (TvMode.handleConfirmKey(event, () => {
-        this.selectTab(index);
-      })) {
-        event.stopPropagation();
-      }
-    })
-  }
+
 
   private openSearch(): void {
     this.drawerOpen = false;
@@ -461,11 +464,11 @@ struct MainShell {
   /** 抽屉行：52vp / 图标 20fp / 标题 16fp，按下态 surface_pressed（对齐参考项目设置行） */
   @Builder
   DrawerItem(label: string, icon: Resource, onTap: () => void, controlId: string) {
-    Row({ space: 14 }) {
+    Row({ space: TvMode.sz(14) }) {
       SymbolGlyph(icon)
         .fontSize(ThemeConstants.ICON_LARGE)
         .fontColor([this.colors().textSecondary])
-        .width(28)
+        .width(TvMode.sz(28))
       Text(label)
         .fontSize(ThemeConstants.TITLE_MEDIUM)
         .fontColor(this.colors().textPrimary)
@@ -473,7 +476,8 @@ struct MainShell {
     }
     .id(controlId)
     .width('100%')
-    .height(52)
+    // 抽屉行高随形态放大：手机上 52vp，电视上 73vp（遥控器落点要够大）
+    .height(TvMode.sz(52))
     .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING })
     .backgroundColor(Color.Transparent)
     // 可聚焦：抽屉打开后必须能立刻用方向键选条目（否则焦点还停在已滑出的遮罩上）
@@ -577,7 +581,7 @@ struct MainShell {
         .width('100%')
         .padding({ left: ThemeConstants.PAGE_PADDING, top: 12, bottom: 16 })
     }
-    .width(280)
+    .width(TvMode.sz(280))
     .height('100%')
     .backgroundColor(this.colors().cardBackground)
     .shadow({ radius: 18, color: this.colors().shadowColor, offsetX: 4, offsetY: 0 })
@@ -586,7 +590,7 @@ struct MainShell {
       TvMode.requestFocus(this.getUIContext(), 'drawer-first');
     })
     // 从左侧滑入/滑出（宽度固定 280；淡入淡出由外层 Row 的 transition 负责）
-    .transition(TransitionEffect.translate({ x: -280 }).animation({ duration: 220, curve: Curve.EaseOut }))
+    .transition(TransitionEffect.translate({ x: -TvMode.sz(280) }).animation({ duration: 220, curve: Curve.EaseOut }))
   }
 
   build() {
@@ -665,23 +669,74 @@ struct MainShell {
           })
 
           // 主动全屏时整条页签栏收起（`Tabs` 是 layoutWeight(1)，自然拿到这 56vp）。
-          // 用 `if` 而不是 `opacity(0)`：透明的页签按钮**仍然可点**，
-          // "藏起来却还吃触摸"是本项目已经踩过的一类 bug（见 ShortVideoPage 的工具行说明）。
-          if (!this.videoFullscreen) {
+          //
+          // **不能用 `if` 收起**：实测 ArkUI-X 的 Android 引擎上，`if` 分支里创建的节点
+          // 不会登记进焦点树（同一 id 用 `focusControl.requestFocus` 查：`if` 外的节点返回 true，
+          // `if` 内的返回 false），页签因此永远拿不到遥控器焦点。改用 `Visibility.None` ——
+          // 节点保留在树上（可登记焦点），但不占布局、不参与命中测试。
+          // 也不能用 `opacity(0)`：透明的页签按钮**仍然可点**（本项目已踩过的一类 bug）。
+          if (this.miniVisible && !this.videoFullscreen) {
             // 「正在播放」迷你条：播放与播放页解耦后，用户离开播放页也能看到/控制/回到播放
-            if (this.miniVisible) {
-              this.MiniPlayerBar()
-            }
-            Row() {
-              this.TabItem(0, $r('sys.symbol.square_grid_2x2'), $r('app.string.tab_library'))
-              this.TabItem(1, $r('sys.symbol.play_circle'), '视频')
-              this.TabItem(kMusicTabIndex, $r('sys.symbol.music'), '音乐')
-              this.TabItem(kSettingsTabIndex, $r('sys.symbol.gearshape'), $r('app.string.nav_settings'))
+            this.MiniPlayerBar()
+          }
+          // 临时排障探针：原生可聚焦叶子（0 高度，不可见），与页签行同父同级
+          Row() {
+              ShellTab({
+                index: 0, selected: this.shellTabIndex === 0, controlId: 'shell-tab-0',
+                icon: $r('sys.symbol.square_grid_2x2'), label: $r('app.string.tab_library'),
+                themeTick: this.themeTick,
+                onSelect: () => {
+                  this.selectTab(0);
+                },
+                onFocused: () => {
+                  this.focusedTabIndex = 0;
+                }
+              })
+              ShellTab({
+                index: 1, selected: this.shellTabIndex === 1, controlId: 'shell-tab-1',
+                icon: $r('sys.symbol.play_circle'), label: '视频',
+                themeTick: this.themeTick,
+                onSelect: () => {
+                  this.selectTab(1);
+                },
+                onFocused: () => {
+                  this.focusedTabIndex = 1;
+                }
+              })
+              ShellTab({
+                index: kMusicTabIndex, selected: this.shellTabIndex === kMusicTabIndex,
+                controlId: `shell-tab-${kMusicTabIndex}`,
+                icon: $r('sys.symbol.music'), label: '音乐',
+                themeTick: this.themeTick,
+                onSelect: () => {
+                  this.selectTab(kMusicTabIndex);
+                },
+                onFocused: () => {
+                  this.focusedTabIndex = kMusicTabIndex;
+                }
+              })
+              ShellTab({
+                index: kSettingsTabIndex, selected: this.shellTabIndex === kSettingsTabIndex,
+                controlId: `shell-tab-${kSettingsTabIndex}`,
+                icon: $r('sys.symbol.gearshape'), label: $r('app.string.nav_settings'),
+                themeTick: this.themeTick,
+                onSelect: () => {
+                  this.selectTab(kSettingsTabIndex);
+                },
+                onFocused: () => {
+                  this.focusedTabIndex = kSettingsTabIndex;
+                }
+              })
             }
             .width('100%')
             .height(ThemeConstants.TAB_BAR_HEIGHT)
             .backgroundColor(this.colors().cardBackground)
-          }
+            // 主动全屏时"收起"而不是销毁：见上方注释（`if` 会让节点失去焦点登记）
+            .visibility(this.videoFullscreen ? Visibility.None : Visibility.Visible)
+            // 页签行挂载即申请：`onAppear` 同步申请是本平台上唯一被验证有效的时机
+            .onAppear(() => {
+              TvMode.requestFocus(this.getUIContext(), `shell-tab-${this.shellTabIndex}`);
+            })
         }
         .width('100%')
         .height('100%')

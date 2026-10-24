@@ -46,13 +46,23 @@ export struct HeroBanner {
     return AppViewModel.getInstance().colors();
   }
 
-  /** banner 高度：约 34% 屏幕高，最大 320vp（原实现因密率换算错误恒为 360vp） */
+  /**
+   * banner 高度：约 34% 屏幕高、最大 320vp（原实现因密率换算错误恒为 360vp）。
+   *
+   * 电视上取 42% / 上限 340vp：1280×720vp 画布下 34% 只有 244vp 高，
+   * 在 3 米观距里压不住首屏，看起来像一条细横条；42% 约 302vp，
+   * 正好与下方一排货架形成"一大两小"的首屏节奏。
+   */
   private bannerHeight(): number {
     try {
       const info: display.Display = display.getDefaultDisplaySync();
       const density: number = info.densityPixels > 0 ? info.densityPixels : 1;
       const screenHeightVp: number = info.height / density;
-      return Math.min(320, Math.floor(screenHeightVp * 0.34));
+      // 电视上横幅占比要收一些：42% 会吃掉近半屏，把下面第一排货架压出视野，
+      // 而 3 米观距下用户主要靠标题+首排卡片做选择，横幅只是氛围。
+      const ratio: number = 0.34;
+      const cap: number = TvMode.isTv() ? 280 : 320;
+      return Math.min(cap, Math.floor(screenHeightVp * ratio));
     } catch (_) {
       return 260;
     }
@@ -80,8 +90,8 @@ export struct HeroBanner {
           .height(this.bannerHeight())
           .backgroundColor(this.colors().cardBackground)
         LoadingProgress()
-          .width(48)
-          .height(48)
+          .width(TvMode.sz(48))
+          .height(TvMode.sz(48))
           .color(this.colors().brandPrimary)
       }
       .width('100%')
@@ -111,10 +121,10 @@ export struct HeroBanner {
     })
     // 分页圆点：有圆点用户才知道这里可以滑；放右下角（原按钮的位置）
     .indicator(Indicator.dot()
-      .itemWidth(6)
-      .itemHeight(6)
-      .selectedItemWidth(16)
-      .selectedItemHeight(6)
+      .itemWidth(TvMode.sz(6))
+      .itemHeight(TvMode.sz(6))
+      .selectedItemWidth(TvMode.sz(16))
+      .selectedItemHeight(TvMode.sz(6))
       .color(this.colors().onOverlayMuted)
       .selectedColor(this.colors().onOverlay)
       .right(ThemeConstants.PAGE_PADDING)
@@ -172,13 +182,18 @@ export struct HeroBanner {
       }
       .alignItems(HorizontalAlign.Start)
       // 右侧让出分页圆点的位置（圆点在右下角，标题不该压上去）
-      .padding({ left: ThemeConstants.PAGE_PADDING, right: 64, bottom: 20 })
+      .padding({ left: ThemeConstants.PAGE_PADDING, right: TvMode.sz(64), bottom: TvMode.sz(20) })
       .width('100%')
     }
     .width('100%')
     .height(this.bannerHeight())
     .focusable(true)
-    .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary, radius: 8 })
+    .stateStyles({
+      // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
+      focused: {
+        .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary, radius: 8 })
+      }
+    })
     .onClick(() => {
       this.openDetail(item);
     })

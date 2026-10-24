@@ -75,12 +75,12 @@ export struct AppTopBar {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
-          .margin({ left: this.showBack ? 4 : 16 })
+          .margin({ left: this.showBack ? TvMode.sz(4) : ThemeConstants.PAGE_PADDING })
         this.action()
       }
       .width('100%')
       .height(ThemeConstants.TOP_BAR_HEIGHT)
-      .padding({ right: 16 })
+      .padding({ right: ThemeConstants.PAGE_PADDING })
       .alignItems(VerticalAlign.Center)
 
       Divider()
@@ -94,7 +94,8 @@ export struct AppTopBar {
     // 压栈页（如协议页）除了顶栏没有别的可聚焦项：不主动落焦，遥控器就完全没反应
     .onAppear(() => {
       if (this.autoFocusBack && this.showBack) {
-        TvMode.requestFocus(this.getUIContext(), this.backId);
+        // 带重试：见 PageHeader 同处说明（节点登记晚于 onAppear 会让一次性申请落空）
+        TvMode.requestFocusRetry(this.backId);
       }
     })
   }

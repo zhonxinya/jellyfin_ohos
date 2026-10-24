@@ -102,7 +102,9 @@ export struct PageHeader {
     .backgroundColor(this.transparent ? Color.Transparent : this.colors().cardBackground)
     .onAppear(() => {
       if (this.autoFocusBack && this.showBack) {
-        TvMode.requestFocus(this.getUIContext(), this.backId);
+        // 带重试：返回按钮在 onAppear 这一刻可能还没登记进焦点树，
+        // 一次性申请会静默落空 —— 表现就是"进入设置类页面后遥控器完全没反应"
+        TvMode.requestFocusRetry(this.backId);
       }
     })
   }

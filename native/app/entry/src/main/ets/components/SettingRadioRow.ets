@@ -19,6 +19,8 @@ export struct SettingRadioRow {
   @Prop title: string = '';
   @Prop subtitle: string = '';
   onTap: () => void = () => {};
+  /** 是否持有遥控器焦点（`stateStyles.focused` 在本平台只加不清，改用显式状态） */
+  @State private focused: boolean = false;
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
@@ -30,6 +32,8 @@ export struct SettingRadioRow {
   }
 
   build() {
+    // 根用 `Button`（同 SettingCell）：可聚焦容器在 ArkUI-X 上不登记焦点
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
     Row({ space: 16 }) {
       Stack({ alignContent: Alignment.Center }) {
         Circle()
@@ -63,17 +67,23 @@ export struct SettingRadioRow {
       .layoutWeight(1)
     }
     .width('100%')
+    }
+    .width('100%')
     .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+    .backgroundColor(this.focused ? this.colors().surfacePressed : Color.Transparent)
+    .borderRadius(8)
     // 可聚焦：主题/清晰度等单选行要能被遥控器选中
     .focusable(true)
-    .stateStyles({
-      focused: {
-        .border({
-          width: TvMode.focusRingWidth(),
-          color: this.colors().brandPrimary,
-          radius: 8
-        })
-      }
+    .border({
+      width: this.focused ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: 8
+    })
+    .onFocus(() => {
+      this.focused = true;
+    })
+    .onBlur(() => {
+      this.focused = false;
     })
     .onClick(() => {
       this.onTap();

@@ -1,7 +1,7 @@
-import { deviceInfo } from '@kit.BasicServicesKit';
 import { KeyboardAvoidMode, UIContext } from '@kit.ArkUI';
 import hilog from '@ohos.hilog';
 import { ThemeConstants } from './ThemeConstants';
+import { DeviceForm } from './DeviceForm';
 
 /**
  * 电视形态（Android TV / 机顶盒）判定与 TV 专属 UI 开关。
@@ -11,16 +11,8 @@ import { ThemeConstants } from './ThemeConstants';
  * 所有交互观感都得换一套。所以"是不是电视"的判断必须集中在一处，
  * 而不是散落成各页面各写一遍的 `deviceType === 'tv'`。
  *
- * 判定走**运行时**信号（不做 `//#if` 条件编译：DevEco/hvigor 构建不认识那套预处理，
- * 两个分支会被同时编译，详见 mybooks 迁移指南「为什么不用 //#if」一节）：
- *  1. `deviceInfo.deviceType` 归一化成小写后 == 'tv'。两端取值大小写并不一致：
- *     ArkUI-X 在 Android TV 上实测返回 **`Tv`**（首字母大写），鸿蒙侧返回 `tv`，
- *     所以必须忽略大小写比较，否则电视上永远判不出 TV。
- *  2. `Configuration.uiMode` 低 4 位 == 3（TELEVISION）。ArkTS 的 `Configuration` 类型上
- *     没有 `uiMode` 字段声明（点属性编译不过），故由 `EntryAbility` 把
- *     `JSON.stringify(context.config)` 交给本类解析。Android 侧 ArkUI-X 序列化出的 config
- *     里**没有** uiMode（实测 -1），这条只在鸿蒙侧兜底。
- * 任一命中即判定为电视。取不到任何信号时按**非电视**处理（触屏是主目标，保守更安全）。
+ * 形态探测本身在 `DeviceForm`（零依赖模块，设计令牌也要用它）；本类负责
+ * **电视专属的交互策略**：焦点环、焦点落点、键码语义、字号放大系数。
  */
 export class TvMode {
   /**
@@ -46,54 +38,73 @@ export class TvMode {
    *  条目操作菜单（收藏/标记已看/加入播放列表）只能靠它唤出。 */
   static readonly KEY_MENU: number = 2067;
 
-  private static deviceTypeTv: boolean = false;
-  private static uiModeTv: boolean = false;
-  private static probed: boolean = false;
-
-  /** 启动时调用一次（EntryAbility.onCreate）：读设备类型。 */
-  static probeDeviceInfo(): void {
-    let type: string = '';
-    try {
-      type = deviceInfo.deviceType ?? '';
-    } catch (_e) {
-      type = '';
-    }
-    TvMode.deviceTypeTv = type.toLowerCase() === 'tv';
-    TvMode.probed = true;
-    hilog.info(0x0000, 'TvMode', 'deviceType=%{public}s -> tv=%{public}s',
-      type, TvMode.deviceTypeTv ? 'true' : 'false');
+  /**
+   * 电视形态相对手机基准的放大系数。
+   *
+   * 为什么需要放大：电视的逻辑画布是 **1280×720vp**（1920×1080 @ density 1.5），
+   * 观距约 3 米。手机那套 14vp 正文字号在这个观距下只有约 0.4° 视角，远低于
+   * 《通用应用UX体验标准》对智慧屏的要求（最小 14vp、推荐 ≥16vp、正文 22–26vp）。
+   * 所以电视上把字号/间距/控件高度整体放大一档，触屏保持原样。
+   *
+   * 系数取 1.4：14vp → 20vp、17vp → 24vp，既落到标准区间，又不会把
+   * 720vp 高的画布挤爆（一屏仍能放下两排货架）。
+   */
+  static scale(): number {
+    return DeviceForm.isTv() ? 1.4 : 1;
   }
 
   /**
-   * 启动时调用一次（EntryAbility.onWindowStageCreate）：从 Configuration 的序列化文本里
-   * 取 uiMode 低 4 位判定设备形态（3 = TV，两端同值：Android `UI_MODE_TYPE_TELEVISION`、
-   * OpenHarmony `ConfigurationConstant.UiMode.DeviceDeviceType.TV_TYPE`；2 分别是 DESKTOP
-   * 与 TABLET，取错会把台式机/平板误判成电视）。解析不到时保持非电视。
+   * 把**手机基准尺寸**换算成当前形态下的尺寸。
+   *
+   * 用途：组件里那些没走设计令牌的硬编码数字（行高、文案块高度、抽屉宽度、
+   * 播放器控件尺寸等），在电视上要跟着放大。触屏原样返回，行为不变。
+   */
+  static sz(phoneValue: number): number {
+    if (!DeviceForm.isTv()) {
+      return phoneValue;
+    }
+    return Math.round(phoneValue * 1.4);
+  }
+
+  /** 启动时调用一次（EntryAbility.onCreate）：读设备类型。 */
+  static probeDeviceInfo(): void {
+    DeviceForm.probeDeviceInfo();
+  }
+
+  /**
+   * 启动时调用一次（EntryAbility.onWindowStageCreate）：从 Configuration 解析 uiMode。
+   * 细节见 `DeviceForm.probeUiMode`。
    *
    * @param configJson `JSON.stringify(context.config)` 的结果
    */
   static probeUiMode(configJson: string): void {
-    const matched = /"uiMode"\s*:\s*(-?\d+)/.exec(configJson);
-    const uiMode: number = matched !== null ? Number(matched[1]) : -1;
-    TvMode.uiModeTv = (uiMode & 0x0f) === 3;
-    hilog.info(0x0000, 'TvMode', 'uiMode=%{public}d -> tv=%{public}s',
-      uiMode, TvMode.uiModeTv ? 'true' : 'false');
+    DeviceForm.probeUiMode(configJson);
   }
 
   /** 当前是否运行在电视形态。未探测过时先做一次设备探测，避免拿默认值误判。 */
   static isTv(): boolean {
-    if (!TvMode.probed) {
-      TvMode.probeDeviceInfo();
-    }
-    return TvMode.deviceTypeTv || TvMode.uiModeTv;
+    return DeviceForm.isTv();
   }
 
   /**
    * 焦点环宽度（vp）：只在电视形态描边。
    * 触屏设备上焦点环会随每次点按闪出，属于视觉噪声，所以这里置 0。
+   *
+   * 电视取 4vp：3 米观距下 3vp（=4.5px 物理）太细，扫视时容易看丢光标。
    */
   static focusRingWidth(): number {
-    return TvMode.isTv() ? 3 : 0;
+    return DeviceForm.isTv() ? 4 : 0;
+  }
+
+  /**
+   * 卡片获得焦点时的放大倍数（电视 1.05，触屏 1）。
+   *
+   * 电视端"焦点卡片轻微放大"是通行的光标语言：3 米观距下，密集网格里只靠一圈描边
+   * 找光标很吃力，放大一档后眼睛能立刻锁定。倍数刻意取得小（5%）——
+   * 再大会让相邻卡片看起来挤在一起，也容易压到上下两行。
+   */
+  static cardFocusScale(): number {
+    return DeviceForm.isTv() ? 1.05 : 1;
   }
 
   /** 表单最大宽度：电视上放宽，手机保持原宽度。 */
@@ -226,14 +237,71 @@ export class TvMode {
     if (!TvMode.isTv()) {
       return;
     }
+    // 三段分开 try（实测踩坑）：整段包一个 try 时，只要 `activate()` 在 ArkUI-X 的
+    // Android 适配层上抛异常，catch 就把后续的 `requestFocus` 一起吞掉，
+    // 表面症状是"焦点怎么也落不下去"，而日志里只有一句笼统的"不可用"。
+    // 电视没有触摸：ArkUI 默认可能在 touch-mode 下把焦点系统置为非激活，
+    // 此时节点虽标记 focused，方向键/确认键却不会触发导航与点击 —— 每次要焦点前重新激活。
     try {
-      const controller = uiContext.getFocusController();
-      // 电视没有触摸：ArkUI 默认可能在 touch-mode 下把焦点系统置为非激活，
-      // 此时节点虽标记 focused，方向键/确认键却不会触发导航与点击。每次要焦点时一并激活。
-      controller.activate(true);
-      controller.requestFocus(id);
-    } catch (_e) {
-      hilog.warn(0x0000, 'TvMode', 'requestFocus(%{public}s) 不可用', id);
+      uiContext.getFocusController().activate(true);
+    } catch (error) {
+      TvMode.logFocus(`activate 失败：${JSON.stringify(error)}`);
+    }
+    try {
+      uiContext.getFocusController().requestFocus(id);
+    } catch (error) {
+      TvMode.logFocus(`requestFocus(${id}) 抛异常：${JSON.stringify(error)}`);
+    }
+    TvMode.probeFocus(id);
+  }
+
+  /**
+   * 按 id 申请焦点，失败则短间隔重试。
+   *
+   * 为什么需要重试：目标节点往往是"数据到位后才渲染"的（列表首卡、货架首卡），
+   * 在它 `onAppear` 的那一刻节点还没登记进焦点树，一次性申请会静默落空，
+   * 于是页面进来后遥控器完全没反应。`focusControl.requestFocus` 会返回"有没有命中"，
+   * 用它做重试判据（不依赖 UIContext，避免 `setTimeout` 里上下文失效）。
+   */
+  static requestFocusRetry(id: string, attempt: number = 0): void {
+    if (!TvMode.isTv() || id.length === 0) {
+      return;
+    }
+    if (TvMode.probeFocus(id)) {
+      return;
+    }
+    if (attempt >= 6) {
+      TvMode.logFocus(`焦点 ${id} 重试 ${attempt} 次仍失败`);
+      return;
+    }
+    setTimeout(() => {
+      TvMode.requestFocusRetry(id, attempt + 1);
+    }, 120);
+  }
+
+  /**
+   * 焦点相关诊断日志（hilog + console 双写）。
+   *
+   * TCL 电视上 `hilog` 不进 logcat（该系统把 hilog 的 sink 裁掉了），而 `console.log`
+   * 走 ArkUI-X 的 Android 桥、能进 logcat —— 排障期间两路都留，正式运行几乎不会命中。
+   */
+  static logFocus(message: string): void {
+    hilog.warn(0x0000, 'TvFocus', '%{public}s', message);
+    console.log(`[TvFocus] ${message}`);
+  }
+
+  /**
+   * 按 id 查找并申请焦点，返回"是否命中"。
+   *
+   * 单个 try：`focusControl` 是全局 API（不依赖 UIContext 实例），在 `setTimeout`
+   * 回调里同样可用 —— 这正是页面内"数据到位后再要焦点"需要的通道。
+   */
+  static probeFocus(id: string): boolean {
+    try {
+      return focusControl.requestFocus(id);
+    } catch (error) {
+      TvMode.logFocus(`requestFocus(${id}) 抛异常：${JSON.stringify(error)}`);
+      return false;
     }
   }
 }

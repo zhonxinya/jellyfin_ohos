@@ -501,8 +501,8 @@ export struct SettingsPage {
     Row({ space: 12 }) {
       Stack({ alignContent: Alignment.Center }) {
         Circle()
-          .width(52)
-          .height(52)
+          .width(TvMode.sz(52))
+          .height(TvMode.sz(52))
           .fill(this.colors().surfacePressed)
         Text(AppViewModel.getInstance().userName.length > 0 ?
           AppViewModel.getInstance().userName.substring(0, 1).toUpperCase() : '?')
@@ -751,8 +751,8 @@ export struct SettingsPage {
               .fontWeight(FontWeight.Medium)
               .fontColor(this.colors().textPrimary)
               .width('100%')
-              .height(56)
-              .padding({ left: 16, right: 16 })
+              .height(TvMode.sz(56))
+              .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING })
               .backgroundColor(this.colors().cardBackground)
           }
 

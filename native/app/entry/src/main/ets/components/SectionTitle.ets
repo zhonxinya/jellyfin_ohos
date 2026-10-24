@@ -42,11 +42,11 @@ export struct SectionTitle {
   }
 
   build() {
-    Row({ space: 8 }) {
+    Row({ space: TvMode.sz(8) }) {
       Column()
-        .width(4)
-        .height(16)
-        .borderRadius(2)
+        .width(TvMode.sz(4))
+        .height(TvMode.sz(16))
+        .borderRadius(TvMode.sz(2))
         .backgroundColor(this.colors().brandPrimary)
       Text(this.title)
         .fontSize(ThemeConstants.TITLE_SECTION)
@@ -59,7 +59,7 @@ export struct SectionTitle {
         Text(this.resolvedActionLabel())
           .fontSize(ThemeConstants.META_MEDIUM)
           .fontColor(this.colors().brandPrimary)
-          .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+          .padding({ left: TvMode.sz(8), right: TvMode.sz(8), top: TvMode.sz(6), bottom: TvMode.sz(6) })
           // 可聚焦：首页「查看全部」这类跳转入口要能被遥控器选中
           .focusable(true)
           .stateStyles({
@@ -88,8 +88,8 @@ export struct SectionTitle {
     .padding({
       left: ThemeConstants.PAGE_PADDING,
       right: ThemeConstants.PAGE_PADDING,
-      top: 12,
-      bottom: 8
+      top: TvMode.sz(12),
+      bottom: TvMode.sz(8)
     })
     .alignItems(VerticalAlign.Center)
   }
