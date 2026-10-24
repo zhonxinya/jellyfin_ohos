@@ -2,6 +2,7 @@ import preferences from '@ohos.data.preferences';
 import common from '@ohos.app.ability.common';
 import fs from '@ohos.file.fs';
 import hilog from '@ohos.hilog';
+import { BusinessError } from '@ohos.base';
 import { SecureStore } from './SecureStore';
 
 const DOMAIN: number = 0x0000;
@@ -45,6 +46,8 @@ export class SessionStore {
     try {
       const appCtx: common.Context = context.getApplicationContext();
       SessionStore.pref = await preferences.getPreferences(appCtx, STORE_NAME);
+      // SecureStore 的降级密钥存储（asset 服务不可用的平台上使用，见 SecureStore）
+      await SecureStore.init(appCtx);
       SessionStore.migratePlaintextAtRest();
       return true;
     } catch (error) {
@@ -86,19 +89,28 @@ export class SessionStore {
     }
   }
 
+  /** 最近一次写盘失败的简短原因（供 UI 展示诊断信息；成功时清空） */
+  static lastWriteError: string = '';
+
   static async saveSession(sessionJson: string): Promise<boolean> {
     if (SessionStore.pref === null) {
+      SessionStore.lastWriteError = 'preferences未初始化';
       hilog.warn(DOMAIN, TAG, 'saveSession skipped: preferences not initialized');
       return false;
     }
     if (sessionJson.length === 0) {
+      SessionStore.lastWriteError = '会话内容为空';
       return false;
     }
     try {
       await SessionStore.pref.put(KEY_SESSION, SecureStore.encrypt(sessionJson));
       await SessionStore.pref.flush();
+      SessionStore.lastWriteError = '';
       return true;
     } catch (error) {
+      const err: Error = error as Error;
+      const be: BusinessError = error as BusinessError;
+      SessionStore.lastWriteError = `code=${be.code} msg=${err.message}`.substring(0, 160);
       hilog.warn(DOMAIN, TAG, 'saveSession failed: %{public}s', JSON.stringify(error));
       return false;
     }
