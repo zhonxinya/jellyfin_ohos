@@ -39,15 +39,6 @@ export struct HeroBanner {
   @Prop items: MediaItem[] = [];
   @Prop status: string = UiState.LOADING;
   @Prop errorMsg: string = '';
-  /** 当前显示第几条（分页圆点与"点开的是哪一条"都按它走） */
-  @State private currentIndex: number = 0;
-  /**
-   * 横幅是否持有遥控器焦点（显式状态驱动焦点环）。
-   *
-   * 为什么不用 `stateStyles.focused`：本平台它**只加不清**（多张卡同时亮框）。
-   * 同时所有轮播页共用这一个状态位：同一时刻至多一个滑动页持有焦点，够用。
-   */
-  @State private bannerFocused: boolean = false;
   /** 程序化切换轮播页：电视上聚焦后用遥控器左右键换推荐位（见 BannerSlide 的 onKeyEvent）。
    *  注意控制器要传给 Swiper 构造参数（本 SDK 的 SwiperAttribute 没有 .controller() 方法） */
   private swiperController: SwiperController = new SwiperController();
@@ -120,15 +111,18 @@ export struct HeroBanner {
   BannerContent() {
     Swiper(this.swiperController) {
       ForEach(this.items, (item: MediaItem) => {
-        this.BannerSlide(item)
+        BannerSlide({
+          item: item,
+          bannerHeight: this.bannerHeight(),
+          controller: this.swiperController,
+          onOpenDetail: (target: MediaItem) => {
+            this.openDetail(target);
+          }
+        })
       }, (item: MediaItem) => item.id)
     }
     .autoPlay(false)
     .loop(false)
-    .index(this.currentIndex)
-    .onChange((index: number) => {
-      this.currentIndex = index;
-    })
     // 分页圆点：有圆点用户才知道这里可以滑；放右下角（原按钮的位置）
     .indicator(Indicator.dot()
       .itemWidth(TvMode.sz(6))
@@ -142,96 +136,116 @@ export struct HeroBanner {
     .width('100%')
     .height(this.bannerHeight())
   }
+}
 
-  /**
-   * 单条推荐：背景图 + 渐变遮罩 + 标题/元信息。
-   *
-   * **没有播放按钮**（见文件头说明）：整块区域可点，进入该条详情页。
-   *
-   * 电视上的行为：根用 `Button`（可聚焦容器/`@Builder` 里的 Stack 都不登记焦点，
-   * 与 `ShellTab`/`MediaCard` 同一修法），聚焦后画焦点环，左右键切换推荐位、
-   * 确定键进详情 —— 横幅从"只能碰"升级为遥控器可导航的内容位。
-   */
-  @Builder
-  BannerSlide(item: MediaItem) {
+/**
+ * 单条推荐（**独立 @Component**）：背景图 + 渐变遮罩 + 标题/元信息。
+ *
+ * 为什么必须是独立组件而不能是父级的 `@Builder`：`@Builder` 里的节点**不登记焦点树**
+ * （与抽屉行 ShellDrawerItem 同一坑）—— 横幅此前在电视上 UP 不可达、永远拿不到
+ * 焦点环，正因 Button 住在 @Builder 里；抽成组件后引擎的方向键走焦才能找到它。
+ *
+ * **没有播放按钮**（见文件头说明）：整块区域可点，进入该条详情页。
+ *
+ * 电视上的行为：根用 `Button`（可聚焦容器不登记焦点，与 `ShellTab`/`MediaCard`
+ * 同一修法），聚焦后画焦点环；左右键切换推荐位（与滑动同义，不让焦点跳出横幅）、
+ * 确定键进详情。
+ */
+@Component
+struct BannerSlide {
+  @Prop item: MediaItem = new MediaItem();
+  @Prop bannerHeight: number = 260;
+  onOpenDetail: (item: MediaItem) => void = (_item: MediaItem) => {};
+  /** 父级的 Swiper 控制器（普通属性传引用即可）。边界处 loop=false 自动 no-op，
+   *  不需要知道当前索引 */
+  controller: SwiperController = new SwiperController();
+  /** 显式焦点态：`stateStyles.focused` 在本平台只加不清（见 MediaCard 同名注释） */
+  @State private focused: boolean = false;
+
+  private colors(): ThemeColors {
+    return AppViewModel.getInstance().colors();
+  }
+
+  build() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Stack({ alignContent: Alignment.BottomStart }) {
-      // 经 JellyfinImage 取图（本工程 HTTP + 磁盘缓存），不要用 Image(远程URL)：
-      // 前者会触发 ArkUI 自带的图片并发下载（大图库下 fd 逼近上限而 abort），
-      // 且会把请求 URL（含鉴权信息）交给不受本工程控制的网络栈。
-      JellyfinImage({
-        url: item.imageUrl(1200, 'Backdrop'),
-        fillMode: true
-      })
-        .width('100%')
-        .height(this.bannerHeight())
-
-      // 顶部透明 → 底部压暗 → 收进页面底色，避免与下方内容出现硬边
-      Column()
-        .width('100%')
-        .height(this.bannerHeight())
-        .linearGradient({
-          angle: 180,
-          colors: [
-            ['#00000000', 0.0],
-            ['#00000000', 0.45],
-            [this.colors().posterScrim, 0.82],
-            [this.colors().pageBackground, 1.0]
-          ]
+        // 经 JellyfinImage 取图（本工程 HTTP + 磁盘缓存），不要用 Image(远程URL)：
+        // 前者会触发 ArkUI 自带的图片并发下载（大图库下 fd 逼近上限而 abort），
+        // 且会把请求 URL（含鉴权信息）交给不受本工程控制的网络栈。
+        JellyfinImage({
+          url: this.item.imageUrl(1200, 'Backdrop'),
+          fillMode: true
         })
+          .width('100%')
+          .height(this.bannerHeight)
 
-      Column({ space: 4 }) {
-        Text(item.name)
-          .fontSize(ThemeConstants.TITLE_XLARGE)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.colors().onOverlay)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        if (item.metaLine().length > 0) {
-          Text(item.metaLine())
-            .fontSize(ThemeConstants.LABEL_SMALL)
-            .fontColor(this.colors().onOverlayMuted)
-            .maxLines(1)
+        // 顶部透明 → 底部压暗 → 收进页面底色，避免与下方内容出现硬边
+        Column()
+          .width('100%')
+          .height(this.bannerHeight)
+          .linearGradient({
+            angle: 180,
+            colors: [
+              ['#00000000', 0.0],
+              ['#00000000', 0.45],
+              [this.colors().posterScrim, 0.82],
+              [this.colors().pageBackground, 1.0]
+            ]
+          })
+
+        Column({ space: 4 }) {
+          Text(this.item.name)
+            .fontSize(ThemeConstants.TITLE_XLARGE)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.colors().onOverlay)
+            .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.item.metaLine().length > 0) {
+            Text(this.item.metaLine())
+              .fontSize(ThemeConstants.LABEL_SMALL)
+              .fontColor(this.colors().onOverlayMuted)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
         }
-      }
-      .alignItems(HorizontalAlign.Start)
-      // 右侧让出分页圆点的位置（圆点在右下角，标题不该压上去）
-      .padding({ left: ThemeConstants.PAGE_PADDING, right: TvMode.sz(64), bottom: TvMode.sz(20) })
-      .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        // 右侧让出分页圆点的位置（圆点在右下角，标题不该压上去）
+        .padding({ left: ThemeConstants.PAGE_PADDING, right: TvMode.sz(64), bottom: TvMode.sz(20) })
+        .width('100%')
       }
     }
     .width('100%')
-    .height(this.bannerHeight())
+    .height(this.bannerHeight)
     .padding(0)
     .backgroundColor(Color.Transparent)
     .border({
-      width: this.bannerFocused ? TvMode.focusRingWidth() : 0,
+      width: this.focused ? TvMode.focusRingWidth() : 0,
       color: this.colors().brandPrimary,
       radius: TvMode.sz(8)
     })
     .onFocus(() => {
-      this.bannerFocused = true;
+      this.focused = true;
     })
     .onBlur(() => {
-      this.bannerFocused = false;
+      this.focused = false;
     })
     .onClick(() => {
-      this.openDetail(item);
+      this.onOpenDetail(this.item);
     })
     .onKeyEvent((event: KeyEvent) => {
       if (event.type !== KeyType.Down) {
         return;
       }
-      if (TvMode.handleConfirmKey(event, () => { this.openDetail(item); })) {
+      if (TvMode.handleConfirmKey(event, () => {
+        this.onOpenDetail(this.item);
+      })) {
         event.stopPropagation();
-      } else if (event.keyCode === TvMode.KEY_DPAD_LEFT && this.currentIndex > 0) {
+      } else if (event.keyCode === TvMode.KEY_DPAD_LEFT) {
         // 聚焦在横幅上时左右键=换推荐位（与滑动同义），不再让焦点跳到页面外
-        this.swiperController.showPrevious();
+        this.controller.showPrevious();
         event.stopPropagation();
-      } else if (event.keyCode === TvMode.KEY_DPAD_RIGHT
-        && this.currentIndex < this.items.length - 1) {
-        this.swiperController.showNext();
+      } else if (event.keyCode === TvMode.KEY_DPAD_RIGHT) {
+        this.controller.showNext();
         event.stopPropagation();
       }
     })

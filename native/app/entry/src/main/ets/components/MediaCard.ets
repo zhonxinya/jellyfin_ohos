@@ -265,6 +265,17 @@ export struct MediaCard {
       x: this.focusedRing ? TvMode.cardFocusScale() : 1,
       y: this.focusedRing ? TvMode.cardFocusScale() : 1
     })
+    // 焦点反馈强化（官方智慧屏设计规范：描边+放大+投影组合强化，动画 150~200ms；
+    // 3 米观距下只有单圈描边不够醒目，补一层柔和投影把焦点卡片"抬"起来）。
+    // 注意 .animation 只作用于它之前声明的属性（宽高/边框/缩放/投影），
+    // 聚焦态依旧零节点增删 —— 不会触发 v1001052 那类焦点抖动。
+    .shadow({
+      radius: this.focusedRing ? TvMode.sz(16) : 0,
+      color: this.colors().shadowColor,
+      offsetX: 0,
+      offsetY: this.focusedRing ? TvMode.sz(6) : 0
+    })
+    .animation({ duration: 150, curve: Curve.EaseOut })
     // 按下变暗：点卡片要有即时的手感反馈
     .stateStyles({
       pressed: {
