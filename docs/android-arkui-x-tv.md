@@ -151,6 +151,38 @@ bounds 变成 `[0,0][0,0]`）。
 `handleInputVerticalNav` 把 DOWN 改写成"聚焦下方控件"。登录页、服务器页、搜索页已接
 （搜索框 DOWN → 类型筛选第一个 chip）；管理端表单里的输入框仍只有软键盘「完成」一条出路。
 
+### 焦点树登记的三条平台限制（2026-10 实测，v1001025 已修）
+
+这三条是本项目在 TCL 电视上"遥控器完全没反应"的真正根因，之前误判为"引擎不支持焦点"：
+
+1. **可聚焦容器不登记焦点**。`Row`/`Column` 即使显式 `.focusable(true)` 并挂了 `.id()`，
+   `focusControl.requestFocus(id)` 也返回 `false`，遥控器永远落不上去。
+   只有 `Button`、`Text` 这类**真实控件**才会被登记（`PrimaryButton` 里的 `Button` 一直能命中）。
+   修法：`MediaCard` / `LibraryTile` / `EpisodeCard` / `SettingCell` / `SettingRadioRow` /
+   `ShellTab` 的根统一改成 `Button({ type: ButtonType.Normal, stateEffect: false })`，
+   加 `.padding(0)` + 透明底，视觉与布局不变，焦点环仍由显式状态画。
+   > 判据：拿 `focusControl.requestFocus(id)` 的布尔返回值探；`false` 就是没登记。
+2. **`if` 条件分支里创建的节点不进焦点树**。底部页签行原本整块包在
+   `if (!this.videoFullscreen)` 里，页签 id 一律查不到。改用
+   `.visibility(Visibility.None)` 收起（节点留在树上、不占布局、不吃点击）；
+   不能用 `opacity(0)`（透明按钮仍可点）。
+3. **`stateStyles.focused` 只加不清**。一张卡拿到焦点后，后续被焦点命中的卡都会各自
+   留一圈品牌色描边（媒体库 6 列同时亮 3~4 个框）。焦点环一律改成 `onFocus`/`onBlur`
+   驱动 `@State focusedRing`，边框与缩放都跟着真实焦点走。
+
+另外两点配套修正：
+
+- **一次性申请会静默落空**。卡片/设置行多是"数据到位后才渲染"，在它 `onAppear` 那一刻
+  节点还没登记，`requestFocus` 返回 false 且不抛异常。`TvMode.requestFocusRetry(id)`
+  用返回布尔值做有限次重试（120ms × 6），列表首页卡、压栈页返回按钮都改走它 ——
+  这修掉了"进入列表页/设置页后遥控器没反应"。
+- **`activate()` 抛异常会连带吞掉 `requestFocus`**。`TvMode.requestFocus` 内部拆成
+  分段 try，并补 `focusControl` 全局通道（不依赖 `UIContext` 实例，`setTimeout` 里也可用）。
+
+诊断手段：release 包不可 `run-as`、TCL 的 hilog 又不进 logcat，排障期临时在页面根
+`.overlay()` 一个显示 `focusControl` 探针结果的 HUD（查得到/查不到直接上屏），
+比猜快得多；验证完记得删掉。日志用 `TvMode.logFocus`（hilog + console 双写）。
+
 ### 弹层关闭后焦点失效
 
 `bindSheet` / 自绘浮层关闭时，里面的焦点节点随组件卸载，**焦点不会还给打开它的按钮**。
