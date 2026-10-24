@@ -29,6 +29,19 @@ export struct ShellTab {
   /** 拿到焦点时的回调：外壳用它判断"焦点已落位"，从而停止重试申请 */
   onFocused: () => void = () => {
   };
+  /**
+   * 紧凑横排变体（电视顶部菜单栏用）：图标与文字同行、固定宽、不均分剩余空间；
+   * 默认 false：底部页签栏的竖排堆叠、layoutWeight 均分（手机端不变）。
+   */
+  @Prop compact: boolean = false;
+  /**
+   * 紧凑模式下的左右键处理（返回 true 表示已处理）。
+   *
+   * 为什么要手动处理：页签入口并入顶栏 middle 插槽后，真机实测引擎对同排相邻
+   * 页签的左右走焦静默失效（UP/DOWN 跨行正常）—— 手动按 delta 申请相邻页签，
+   * 边界外返回 false 交回引擎。底部页签栏不走此回调，仍用引擎原生走焦。
+   */
+  onMoveTab: (delta: number) => boolean = (_delta: number) => false;
   @State private focused: boolean = false;
   /** 主题变更信号：外壳改主题/强调色时自增，迫使本组件重取令牌 */
   @Prop themeTick: number = 0;
@@ -45,21 +58,38 @@ export struct ShellTab {
     // 而 `Button`（以及 `Text`）这类真实控件可以命中。页签因此包一层无样式的 Button，
     // 内容仍是原来的图标 + 文字。
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Column({ space: TvMode.sz(4) }) {
-        SymbolGlyph(this.icon)
-          .fontSize(ThemeConstants.TAB_ICON)
-          .fontColor([this.selected ? this.colors().brandPrimary : this.colors().textSecondary])
-        Text(this.label)
-          .fontSize(ThemeConstants.TAB_LABEL)
-          .fontColor(this.selected ? this.colors().brandPrimary : this.colors().textSecondary)
+      if (this.compact) {
+        Row({ space: TvMode.sz(6) }) {
+          SymbolGlyph(this.icon)
+            .fontSize(ThemeConstants.TAB_ICON)
+            .fontColor([this.selected ? this.colors().brandPrimary : this.colors().textSecondary])
+          Text(this.label)
+            .fontSize(ThemeConstants.TAB_LABEL)
+            .fontColor(this.selected ? this.colors().brandPrimary : this.colors().textSecondary)
+            .maxLines(1)
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+      } else {
+        Column({ space: TvMode.sz(4) }) {
+          SymbolGlyph(this.icon)
+            .fontSize(ThemeConstants.TAB_ICON)
+            .fontColor([this.selected ? this.colors().brandPrimary : this.colors().textSecondary])
+          Text(this.label)
+            .fontSize(ThemeConstants.TAB_LABEL)
+            .fontColor(this.selected ? this.colors().brandPrimary : this.colors().textSecondary)
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
       }
-      .width('100%')
-      .height('100%')
-      .justifyContent(FlexAlign.Center)
     }
     .id(this.controlId)
     .key(this.controlId)
-    .layoutWeight(1)
+    // 紧凑变体：固定宽、不均分（在顶栏中部按内容排布）；底部页签保持均分
+    .width(this.compact ? TvMode.sz(112) : '100%')
+    .layoutWeight(this.compact ? 0 : 1)
     .height('100%')
     .borderRadius(TvMode.sz(8))
     .padding(0)
@@ -87,6 +117,16 @@ export struct ShellTab {
     })
     // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 翻译成"激活"意图，这里自己触发（见 TvMode）
     .onKeyEvent((event: KeyEvent) => {
+      if (this.compact && event.type === KeyType.Down) {
+        if (event.keyCode === TvMode.KEY_DPAD_LEFT && this.onMoveTab(-1)) {
+          event.stopPropagation();
+          return;
+        }
+        if (event.keyCode === TvMode.KEY_DPAD_RIGHT && this.onMoveTab(1)) {
+          event.stopPropagation();
+          return;
+        }
+      }
       if (TvMode.handleConfirmKey(event, () => {
         this.onSelect();
       })) {

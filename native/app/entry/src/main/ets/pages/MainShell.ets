@@ -39,14 +39,6 @@ const kSettingsTabIndex: number = 3;
  * 用 `@StorageProp` 读它做顶部内缩 —— 沉浸式下系统不再替应用避让，这一步必须自己做。
  */
 const kTopInsetKey: string = 'shellTopInsetVp';
-/**
- * 外壳内嵌顶栏（AppTopBar）专用的顶部避让键。
- *
- * 为什么与 `kTopInsetKey` 分开：电视上页签栏移到了顶部并已吃掉挖孔/状态栏避让区，
- * 内嵌顶栏再避一次会出现双重空隙；而压栈页（PageScaffold/PageHeader）盖住整个屏幕、
- * 没有页签栏，仍需真实避让 —— 后者继续读 `kTopInsetKey`。手机上两者同值，行为不变。
- */
-const kEmbeddedTopInsetKey: string = 'shellEmbeddedTopInsetVp';
 
 @Entry
 @Component
@@ -252,8 +244,6 @@ struct MainShell {
     AppStorage.setOrCreate(kTopInsetKey, cutout);
     // 「视频」页的工具行是压在画面上的浮层，另行按整条状态栏内缩
     this.videoTopInsetVp = statusBarKept ? WindowFullscreen.statusBarTopVp(win) : cutout;
-    // 内嵌顶栏的避让：电视上顶部页签栏已吃掉避让区，内嵌顶栏不再重复避让（见 kEmbeddedTopInsetKey 注释）
-    AppStorage.setOrCreate(kEmbeddedTopInsetKey, TvMode.isTv() ? 0 : cutout);
   }
 
   private colors(): ThemeColors {
@@ -734,6 +724,86 @@ struct MainShell {
       })
   }
 
+  /**
+   * 顶部菜单栏页签的左右移动（紧凑页签的 onMoveTab 回调）：
+   * 引擎对 middle 插槽内同排页签的左右走焦静默失效，改为显式申请相邻页签；
+   * 越界返回 false 交回引擎。只移焦点不切页（与引擎行为一致，确定键才切页）。
+   */
+  private moveTopBarTab(index: number, delta: number): boolean {
+    const target: number = index + delta;
+    if (target < 0 || target > kSettingsTabIndex) {
+      return false;
+    }
+    TvMode.requestFocus(this.getUIContext(), `shell-tab-${target}`);
+    return true;
+  }
+
+  /**
+   * 电视顶部菜单栏里的页签入口（紧凑横排，经 AppTopBar 的 middle 插槽注入）。
+   * 独立页签行已移除 —— 用户要求把功能入口合并进顶部菜单栏行。
+   */
+  @Builder
+  TopBarTabs() {
+    Row({ space: TvMode.sz(4) }) {
+      ShellTab({
+        index: 0, compact: true, selected: this.shellTabIndex === 0, controlId: 'shell-tab-0',
+        icon: $r('sys.symbol.square_grid_2x2'), label: $r('app.string.tab_library'),
+        themeTick: this.themeTick,
+        onMoveTab: (delta: number): boolean => this.moveTopBarTab(0, delta),
+        onSelect: () => {
+          this.selectTab(0);
+        },
+        onFocused: () => {
+          this.focusedTabIndex = 0;
+        }
+      })
+      ShellTab({
+        index: 1, compact: true, selected: this.shellTabIndex === 1, controlId: 'shell-tab-1',
+        icon: $r('sys.symbol.play_circle'), label: '视频',
+        themeTick: this.themeTick,
+        onMoveTab: (delta: number): boolean => this.moveTopBarTab(1, delta),
+        onSelect: () => {
+          this.selectTab(1);
+        },
+        onFocused: () => {
+          this.focusedTabIndex = 1;
+        }
+      })
+      ShellTab({
+        index: kMusicTabIndex, compact: true, selected: this.shellTabIndex === kMusicTabIndex,
+        controlId: `shell-tab-${kMusicTabIndex}`,
+        icon: $r('sys.symbol.music'), label: '音乐',
+        themeTick: this.themeTick,
+        onMoveTab: (delta: number): boolean => this.moveTopBarTab(kMusicTabIndex, delta),
+        onSelect: () => {
+          this.selectTab(kMusicTabIndex);
+        },
+        onFocused: () => {
+          this.focusedTabIndex = kMusicTabIndex;
+        }
+      })
+      ShellTab({
+        index: kSettingsTabIndex, compact: true, selected: this.shellTabIndex === kSettingsTabIndex,
+        controlId: `shell-tab-${kSettingsTabIndex}`,
+        icon: $r('sys.symbol.gearshape'), label: $r('app.string.nav_settings'),
+        themeTick: this.themeTick,
+        onMoveTab: (delta: number): boolean => this.moveTopBarTab(kSettingsTabIndex, delta),
+        onSelect: () => {
+          this.selectTab(kSettingsTabIndex);
+        },
+        onFocused: () => {
+          this.focusedTabIndex = kSettingsTabIndex;
+        }
+      })
+    }
+    .height('100%')
+    .alignItems(VerticalAlign.Center)
+    // 页签挂载即申请：`onAppear` 同步申请是本平台上唯一被验证有效的时机
+    .onAppear(() => {
+      TvMode.requestFocus(this.getUIContext(), `shell-tab-${this.shellTabIndex}`);
+    })
+  }
+
   build() {
     // 外壳根容器铺满整屏，底色用页签行的颜色（`cardBackground`）。
     //
@@ -743,49 +813,30 @@ struct MainShell {
     Column() {
       Stack() {
         Column() {
-          // TV：页签栏移到**顶部**（遥控器 UP 从内容返回页签更近，也符合电视端
-          // 顶栏导航惯例）；手机仍留在底部（见 Tabs 之后的分支）。两分支同时
-          // 只存在一个，ShellTab 的 controlId 不会冲突。
-          //
-          // 主动全屏时整条页签栏收起（`Tabs` 是 layoutWeight(1)，自然拿到这 56vp）。
-          // 不能用 `opacity(0)`：透明的页签按钮**仍然可点**（本项目已踩过的一类 bug）；
-          // 用 `Visibility.None` 收起（节点保留在树上，不占布局不参与命中）。
-          if (TvMode.isTv()) {
+          // 顶栏：电视上它就是**唯一的顶部菜单栏** —— 页签入口（媒体库/视频/音乐/设置）
+          // 经 middle 插槽合并进来（独立页签行已按需求移除）；手机上「视频」页签
+          // 仍隐藏顶栏（沉浸式省高度），页签留在底部。
+          // 视频页主动全屏时整条顶栏收起（Visibility.None，理由见底部页签行注释）。
+          if (TvMode.isTv() || this.shellTabIndex !== kVideoTabIndex) {
             Row() {
-              this.TabBarItems()
+              AppTopBar({
+                title: 'Jellyfin',
+                showBack: true,
+                backIcon: $r('sys.symbol.list_bullet'),
+                onBackTap: () => {
+                  this.openDrawer();
+                },
+                middle: () => {
+                  this.TopBarTabs();
+                },
+                action: () => {
+                  this.TopBarActions();
+                }
+              })
             }
             .width('100%')
-            // 顶部避让：「视频」页保留状态栏 → 避让整条状态栏；其余沉浸页签 → 避让挖孔。
-            // 背景色铺满避让区，页签行与状态栏/挖孔之间不露底色。
-            .height(ThemeConstants.TAB_BAR_HEIGHT + this.videoTopInsetVp)
-            .padding({ top: this.videoTopInsetVp })
-            .backgroundColor(this.colors().cardBackground)
+            .alignItems(VerticalAlign.Top)
             .visibility(this.videoFullscreen ? Visibility.None : Visibility.Visible)
-            // 页签行挂载即申请：`onAppear` 同步申请是本平台上唯一被验证有效的时机
-            .onAppear(() => {
-              TvMode.requestFocus(this.getUIContext(), `shell-tab-${this.shellTabIndex}`);
-            })
-          }
-
-          // 「视频」页不显示外壳顶栏（沉浸式视频流）。
-          //
-          // 为什么：该页的心智是"打开就刷"，顶栏的抽屉/搜索入口在这条动线上用不上，
-          // 而 56vp 的顶栏是从画面里直接扣掉的 —— 竖屏手机上这接近可见高度的 1/10。
-          // 页面自己的浮层工具行已经提供「方向 / 设置」入口，底部页签仍可切换到别的页。
-          if (this.shellTabIndex !== kVideoTabIndex) {
-            AppTopBar({
-              title: 'Jellyfin',
-              // 外壳内嵌顶栏：电视上位于顶部页签栏之下，避让由页签栏负责（embedded 选择键）
-              embedded: true,
-              showBack: true,
-              backIcon: $r('sys.symbol.list_bullet'),
-              onBackTap: () => {
-                this.openDrawer();
-              },
-              action: () => {
-                this.TopBarActions();
-              }
-            })
           }
 
           Tabs({ barPosition: BarPosition.End, index: this.shellTabIndex }) {

@@ -38,25 +38,21 @@ export struct AppTopBar {
   onBackTap: () => void = () => { router.back(); };
   @BuilderParam action: () => void = this.defaultAction;
   /**
+   * 中部插槽：标题与右侧动作按钮之间的弹性区域。
+   *
+   * 电视上外壳用它放页签入口（媒体库/视频/音乐/设置），顶栏成为唯一的顶部菜单栏；
+   * 不传时为空，`layoutWeight(1)` 仍把动作按钮推到最右，行为与以前一致。
+   */
+  @BuilderParam middle: () => void = this.defaultAction;
+  /**
    * 挖孔（刘海/胶囊）要避让的高度（vp，由外壳写入 `AppStorage`）。
    *
    * 为什么需要：外壳是**整屏沉浸式**（见 `MainShell.applyChromeForTab`），系统不再替应用
    * 避让顶部，56vp 的顶栏会顶到屏幕最上边 —— 有挖孔的机型上标题会被压住。
    * 为什么走 `AppStorage`：顶栏被外壳与几十个页面共用，让它们各自异步取窗口既啰嗦、
    * 也可能拿到不同窗口实例。外壳不在栈上（例如登录页）或无挖孔时该值为 0，行为与以前一致。
-   *
-   * 为什么分两个键：压栈页（PageScaffold）盖住整屏、没有顶部页签栏，需要真实挖孔避让
-   * （`shellTopInsetVp`）；外壳内嵌顶栏在电视上位于顶部页签栏之下，页签栏已吃掉避让区，
-   * 不再重复避让（`shellEmbeddedTopInsetVp`，手机上与前者同值）。由 `embedded` 选择。
    */
-  /** 是否为外壳内嵌顶栏（true：读内嵌避让键；false：压栈页，读真实避让键） */
-  @Prop embedded: boolean = false;
-  @StorageProp('shellTopInsetVp') pageTopInsetVp: number = 0;
-  @StorageProp('shellEmbeddedTopInsetVp') shellEmbeddedInsetVp: number = 0;
-
-  private topInset(): number {
-    return this.embedded ? this.shellEmbeddedInsetVp : this.pageTopInsetVp;
-  }
+  @StorageProp('shellTopInsetVp') topInsetVp: number = 0;
 
   private backId: string = nextTopBarBackId();
 
@@ -85,8 +81,14 @@ export struct AppTopBar {
           .fontColor(this.colors().textPrimary)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
           .margin({ left: this.showBack ? TvMode.sz(4) : ThemeConstants.PAGE_PADDING })
+        // 中部插槽：电视上放页签入口；空插槽靠 layoutWeight(1) 把动作按钮推到最右
+        Column() {
+          this.middle()
+        }
+        .layoutWeight(1)
+        .height('100%')
+        .alignItems(HorizontalAlign.Start)
         this.action()
       }
       .width('100%')
@@ -100,7 +102,7 @@ export struct AppTopBar {
     }
     .width('100%')
     // 挖孔避让：沉浸式下顶栏顶到屏幕最上边，有挖孔的机型要让开那一条
-    .padding({ top: this.topInset() })
+    .padding({ top: this.topInsetVp })
     .backgroundColor(this.colors().cardBackground)
     // 压栈页（如协议页）除了顶栏没有别的可聚焦项：不主动落焦，遥控器就完全没反应
     .onAppear(() => {
