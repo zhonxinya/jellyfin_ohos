@@ -83,6 +83,23 @@ export struct MediaCollectionView {
   private lastFocusedIndex: number = -1;
   /** 只自动聚焦一次：后续滚动/刷新导致的首项重建不再抢走用户当前焦点 */
   private initialFocusApplied: boolean = false;
+  /**
+   * 正在等 onFocus 确认的焦点申请目标下标；-1 表示没有在途申请。
+   *
+   * 为什么不能信任 requestFocus 的返回值：v1001037 真机实测，压栈页面上两条通道
+   * （focusControl 布尔返回 / focusController 不抛异常）都会**假性成功** —— 引擎
+   * 报告 HIT，焦点环不出现、方向键与确定键全部无响应。外壳页签能最终拿到焦点，
+   * 靠的是 `requestShellFocus` 不看返回值、等页签 `onFocus` 回写确认、否则继续重试。
+   * 卡片的初始/恢复焦点照搬同一模式：申请 → 等卡片 onFocus 确认 → 未确认就重试。
+   */
+  private pendingFocusConfirm: number = -1;
+  /**
+   * 焦点代数：任一卡片 onFocus 时自增。
+   * blur 后观察窗口内若代数未变，说明焦点悬挂（没有新落点），需要恢复一次。
+   */
+  private focusGeneration: number = 0;
+  /** 悬挂恢复的连续次数上限：若每次恢复后焦点仍被夺，说明存在确定性夺焦源，停止重试避免循环抖动 */
+  private danglingRecoveries: number = 0;
   /** 顶部下拉刷新指示器状态（组件内部维护，页面只管干活） */
   @State private refreshing: boolean = false;
 
@@ -104,16 +121,92 @@ export struct MediaCollectionView {
       // 列表变短（播放列表被删）：落到新的最后一张，否则遥控器又没有落点
       index = this.items.length - 1;
     }
-    // 带重试：卡片是数据到位后才渲染的，在它 onAppear 的这一刻节点可能还没进焦点树
-    TvMode.requestFocusRetry(this.cardId(index));
+    this.requestCardFocusOnce(index);
+  }
+
+  /**
+   * 焦点申请（确认式，有界重试）：设置在途标记并申请一次；仅当仍未拿到 onFocus
+   * 确认时才补申请（至多 4 轮）——覆盖「节点晚于 onAppear 登记进焦点树」的竞态。
+   *
+   * 为什么确认后绝不重申请（v1001044，官方文档对齐）：requestFocus「当帧生效，
+   * 但会被下一帧组件树变化影响」，确认后继续定时重申请会与引擎默认走焦互殴 ——
+   * 真机时间线显示每轮 activate+request 后紧跟 onFocus→onBlur 连锁。
+   * 确认后焦点若被抖掉，由 onCardBlurred 的悬挂恢复接管。
+   */
+  private requestCardFocusOnce(index: number, attempt: number = 0): void {
+    this.pendingFocusConfirm = index;
+    // UIContext 通道（activate + request）：v1001052 修掉 JellyfinImage 分支重建这个
+    // 真正的夺焦源后，此前「假性成功/落上即被夺」的观察全部失效 —— 该通道自带
+    // activate，是方向键引擎导航生效的必要条件（v1001035 发现）；全局通道虽能
+    // 落上焦点环，但不激活焦点系统，方向键全部无效（1001052 媒体库实测）。
+    TvMode.requestFocus(this.getUIContext(), this.cardId(index));
+    if (attempt >= 4) {
+      TvMode.logFocus(`卡片焦点 4 轮未确认 ${this.cardId(index)}`);
+      return;
+    }
+    setTimeout(() => {
+      // 仅在仍未确认时补申请；已确认（pendingFocusConfirm 已清）则不再扰动焦点
+      if (this.pendingFocusConfirm === index) {
+        this.requestCardFocusOnce(index, attempt + 1);
+      }
+    }, 150);
+  }
+
+  /** 卡片 onFocus 汇总入口：确认在途申请 + 记录落点 + 焦点稳住后清恢复计数 */
+  private onCardFocused(index: number): void {
+    this.lastFocusedIndex = index;
+    // 确认式申请的确认信号：卡片真的拿到焦点了
+    if (this.pendingFocusConfirm === index) {
+      this.pendingFocusConfirm = -1;
+    }
+    this.focusGeneration++;
+    // 焦点稳住 800ms（未再 blur/未换卡）则焦点链路健康，恢复计数归零
+    const gen: number = this.focusGeneration;
+    setTimeout(() => {
+      if (this.focusGeneration === gen && this.lastFocusedIndex === index) {
+        this.danglingRecoveries = 0;
+      }
+    }, 800);
+  }
+
+  /**
+   * 卡片 onBlur 汇总入口：区分「正常导航」与「焦点悬挂」。
+   *
+   * 正常导航（DOWN 到下一张）：300ms 内新卡片 onFocus，代数变化 → 不干预。
+   * 焦点被抖掉（子树重建/引擎走焦异常）：代数不变 → 补一次申请；连续 4 次仍被夺则停止。
+   */
+  private onCardBlurred(index: number): void {
+    const gen: number = this.focusGeneration;
+    setTimeout(() => {
+      if (this.focusGeneration !== gen || this.lastFocusedIndex !== index) {
+        return; // 有新落点（正常导航或已被恢复），不干预
+      }
+      if (index >= this.items.length) {
+        return; // 卡片已随数据更新销毁，无需恢复
+      }
+      if (this.danglingRecoveries >= 4) {
+        TvMode.logFocus(`悬挂恢复连续 ${this.danglingRecoveries} 次仍被夺，停止 ${this.cardId(index)}`);
+        return;
+      }
+      this.danglingRecoveries++;
+      TvMode.logFocus(`blur 悬挂恢复#${this.danglingRecoveries} ${this.cardId(index)}`);
+      this.requestCardFocusOnce(index);
+    }, 300);
   }
 
   private focusItem(index: number): void {
     if (!this.focusFirst || this.initialFocusApplied || index !== 0) {
       return;
     }
+    // 外壳弹层（抽屉/菜单）持有焦点期间不抢：货架数据是异步到的，若恰在抽屉打开后
+    // 完成，这次 requestFocusRetry 会把焦点从抽屉行里夺走（v1001029 真机实测）。
+    // 锁由 MainShell 在开/关抽屉时置位（见 TvMode.OVERLAY_FOCUS_LOCK_KEY）。
+    // 不标 initialFocusApplied，抽屉关闭后首次出现的卡片仍能正常拿初始焦点。
+    if (TvMode.isOverlayFocusLocked()) {
+      return;
+    }
     this.initialFocusApplied = true;
-    TvMode.requestFocusRetry(this.cardId(0));
+    this.requestCardFocusOnce(0);
   }
 
   private handleRefresh(): void {
@@ -191,6 +284,10 @@ export struct MediaCollectionView {
         // 下拉刷新：Refresh 必须直接包住可滚动组件（List/Scroll），
         // 挂在外层 Column 上收不到下拉手势（ArkUI 的刷新依赖滚动事件）。
         // 内层保持原缩进，未做整块重排，避免大 diff。
+        // 下拉刷新：Refresh 必须直接包住可滚动组件（List/Scroll），
+        // 挂在外层 Column 上收不到下拉手势（ArkUI 的刷新依赖滚动事件）。
+        // 内层保持原缩进，未做整块重排，避免大 diff。
+        // （v1001047 曾把 Refresh 换成 Column 做焦点隔离实验，已证伪并恢复）
         Refresh({ refreshing: this.refreshing }) {
         List({ space: ThemeConstants.LIST_SPACE }) {
           ForEach(this.items, (item: MediaItem, index: number) => {
@@ -206,7 +303,10 @@ export struct MediaCollectionView {
                   this.onItemLongPress(item);
                 },
                 onFocused: () => {
-                  this.lastFocusedIndex = index;
+                  this.onCardFocused(index);
+                },
+                onBlurred: () => {
+                  this.onCardBlurred(index);
                 }
               })
             }
@@ -252,6 +352,7 @@ export struct MediaCollectionView {
         // 为什么不再套一层 Scroll（设备实测的缺陷）：Grid 约束成视口高度后真正在滚的是 Grid，
         // 外层 Scroll 没有溢出量，挂在 Scroll 上的 Refresh 收不到下拉 —— 表现为列表视图能下拉刷新、
         // 网格视图同一个手势完全无反应（不报错、不发请求）。
+        // 同上：Refresh 直接包住可滚动组件（v1001047 实验已证伪并恢复）
         Refresh({ refreshing: this.refreshing }) {
           Grid() {
             ForEach(this.items, (item: MediaItem, index: number) => {
@@ -272,7 +373,10 @@ export struct MediaCollectionView {
                     this.onQuickPlay(item);
                   },
                   onFocused: () => {
-                    this.lastFocusedIndex = index;
+                    this.onCardFocused(index);
+                  },
+                  onBlurred: () => {
+                    this.onCardBlurred(index);
                   }
                 })
               }.height(this.gridItemHeight())

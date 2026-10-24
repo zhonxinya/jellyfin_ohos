@@ -319,9 +319,54 @@ struct MainShell {
   }
 
   private closeDrawer(): void {
+    this.closeDrawerParkFocus();
     this.drawerOpen = false;
     // 抽屉关闭后原来的焦点节点已被销毁，不重新要焦点的话遥控器会彻底失灵
+    TvMode.setOverlayFocusLock(false);
     this.requestShellFocus();
+  }
+
+  /**
+   * 关抽屉前把焦点停到活节点上（官方语义：clearFocus 强制移至页面根容器）。
+   *
+   * 为什么必须先停焦点：抽屉行此刻正持有焦点，`drawerOpen = false` 会把它连着
+   * 焦点一起销毁 —— 引擎焦点悬挂在已删除节点上，压栈页面的显式申请会
+   * 「落上即被夺、之后静默失效」（v1001044 真机时间线：卡片 onFocus→onBlur
+   * 紧邻，随后 4 轮重申请全部无声无息且无错误码）。
+   */
+  private closeDrawerParkFocus(): void {
+    try {
+      this.getUIContext().getFocusController().clearFocus();
+    } catch (error) {
+      TvMode.logFocus(`clearFocus 失败：${TvMode.focusErrorMeaning(error)}`);
+    }
+  }
+
+  /**
+   * 打开抽屉：置状态后**立刻**申请首行焦点。
+   *
+   * 为什么不放在抽屉的 onAppear 里：抽屉是条件渲染的，`onAppear` 时机随节点创建，
+   * 数据/动画未稳时申请会落空；这里连续几轮"先 activate 再申请"兜底。
+   *
+   * 为什么 activate 是必须的：v1001035 真机复测确认，**方向键导航（引擎行为）只在
+   * 焦点系统激活后生效** —— 不激活时确定键（组件自处理）可用、方向键全死，
+   * 曾被误判为"`if` 分支节点不进焦点树"。申请是幂等的，多按几次没有副作用。
+   */
+  private openDrawer(): void {
+    // 先上弹层焦点锁：货架数据异步到位时的首卡自动聚焦不得把焦点从抽屉里夺走
+    TvMode.setOverlayFocusLock(true);
+    this.drawerOpen = true;
+    this.requestDrawerFocus(0);
+  }
+
+  private requestDrawerFocus(attempt: number): void {
+    if (!this.drawerOpen || attempt >= 5) {
+      return;
+    }
+    TvMode.requestFocus(this.getUIContext(), 'drawer-first');
+    setTimeout(() => {
+      this.requestDrawerFocus(attempt + 1);
+    }, 180);
   }
 
   /** 页签切换的唯一入口：底部页签与抽屉都走这里，避免两处逻辑漂移 */
@@ -461,18 +506,29 @@ struct MainShell {
    */
 
   private openSearch(): void {
-    this.drawerOpen = false;
+    this.closeDrawerKeepFocus();
     router.pushUrl({ url: 'pages/SearchPage' });
   }
 
   private openAdmin(): void {
-    this.drawerOpen = false;
+    this.closeDrawerKeepFocus();
     router.pushUrl({ url: 'pages/admin/AdminHubPage' });
   }
 
   private pushPage(url: string): void {
-    this.drawerOpen = false;
+    this.closeDrawerKeepFocus();
     router.pushUrl({ url: url });
+  }
+
+  /**
+   * 抽屉行点了"压栈跳转"类动作时的收尾：抽屉层收起 + 清焦点锁，但不申请外壳焦点
+   * （页面马上整体切换，申请了也没意义）。与 `closeDrawer` 的差别仅在于后者要
+   * 把焦点还给底部页签。
+   */
+  private closeDrawerKeepFocus(): void {
+    this.closeDrawerParkFocus();
+    this.drawerOpen = false;
+    TvMode.setOverlayFocusLock(false);
   }
 
   @Builder
@@ -608,13 +664,10 @@ struct MainShell {
     .height('100%')
     .backgroundColor(this.colors().cardBackground)
     .shadow({ radius: 18, color: this.colors().shadowColor, offsetX: 4, offsetY: 0 })
-    // 抽屉是条件渲染出来的：打开后主动把光标移到第一项，否则遥控器没有落点。
-    // 用带重试的申请：抽屉带滑入动画，onAppear 那一刻行节点可能还没登记进焦点树
-    .onAppear(() => {
-      TvMode.requestFocusRetry('drawer-first');
-    })
-    // 从左侧滑入/滑出（宽度固定 280；淡入淡出由外层 Row 的 transition 负责）
-    .transition(TransitionEffect.translate({ x: -TvMode.sz(280) }).animation({ duration: 220, curve: Curve.EaseOut }))
+    // 不做横向滑入过渡（v1001038）：translate 过渡在真机上**偶发渲染残缺** ——
+    // 抽屉打开后只有焦点环碎片上屏，行内容与遮罩全部不画（v1001029 首次实锤并去掉过渡，
+    // v1001035 恢复过渡后 v1001038 复测再次复现，且都发生在"从压栈页返回后开抽屉"的路上）。
+    // 出入场动画只有外层 Row 的整体淡入淡出兜着，观感略生硬但稳定优先。
   }
 
   build() {
@@ -637,7 +690,7 @@ struct MainShell {
               showBack: true,
               backIcon: $r('sys.symbol.list_bullet'),
               onBackTap: () => {
-                this.drawerOpen = true;
+                this.openDrawer();
               },
               action: () => {
                 this.TopBarActions();
@@ -766,6 +819,12 @@ struct MainShell {
         .height('100%')
         .backgroundColor(this.colors().pageBackground)
 
+        // 抽屉层条件渲染（`if`）。历史备注：曾改为常驻挂载 + `Visibility.None` 收起
+        // （v1001027~1001034），当时判断"`if` 分支的节点不进焦点树导致方向键不能在行间移动"；
+        // v1001035 真机复测推翻 —— 行间导航失败的真正原因是**焦点系统未激活**
+        // （`activate()` 后方向键导航才生效，见 openDrawer），且常驻挂载会让
+        // **压栈页面的显式焦点申请整体静默失效**（HUD 实测：focusControl 返回 true 但
+        // 焦点不动、focusController 不抛错也不生效），代价过大，故回退条件渲染。
         if (this.drawerOpen) {
           Row() {
             this.NavigationDrawer()

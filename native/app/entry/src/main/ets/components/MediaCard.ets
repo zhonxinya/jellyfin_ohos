@@ -43,6 +43,15 @@ export struct MediaCard {
   /** 卡片获得焦点时回调：列表用它记住最后落点，从详情页返回后可原样恢复 */
   onFocused: () => void = () => {};
   /**
+   * 卡片失去焦点时回调（电视端悬挂恢复用）。
+   *
+   * 为什么需要：官方文档明确 requestFocus「当帧生效、但会被下一帧组件树变化影响」——
+   * 异步图片等状态更新重建子树时，刚落上的焦点会被引擎抖掉（onFocus→onBlur 紧邻，
+   * 真机时间线实锤）。集合在 blur 后短暂观察：若没有其它卡片拿焦，说明焦点悬挂，
+   * 补一次申请（见 MediaCollectionView.onCardBlurred）。
+   */
+  onBlurred: () => void = () => {};
+  /**
    * 长按（弹出条目操作菜单：播放/收藏/标记已看/加入播放列表）。
    *
    * 为什么要有它：媒体库里管理观看状态原来必须"进详情页 → 操作 → 返回"，
@@ -146,12 +155,18 @@ export struct MediaCard {
         // 直接放按钮会被摆到右上角。
         //
         // 电视上的差异（见 quickPlay 上的说明）：
-        // - **仅焦点态显示**：78vp 的实心圆常驻会盖住小卡片近半封面，改为卡片聚焦时才浮现
-        //   （它叠在 Stack 上、不参与布局，出现/消失不抖动）；
+        // - **仅焦点态可见**：78vp 的实心圆常驻会盖住小卡片近半封面，改为卡片聚焦时才浮现；
         // - **不单独抢焦点**（`focusable(false)`）：圆钮可聚焦时，网格里的 DOWN 会被
         //   卡片中央的圆钮截走，纵向导航要多按一次才能到下一行；
         // - 确定键在电视上直接快捷播放（见 GridMode 根部 onKeyEvent），圆钮只是视觉提示。
-        if (this.quickPlay && (!TvMode.isTv() || this.focusedRing || this.quickFocused)) {
+        //
+        // 为什么用 opacity 切换而不是 `if` 条件创建（v1001038 实锤）：**焦点态瞬间创建
+        // 子树会扰动焦点** —— 焦点落到卡片 → onFocus 置 focusedRing → 新建圆钮子树 →
+        // 引擎把焦点从卡片上挤掉 → onBlur 收起子树并销毁 → 悬挂焦点，卡片环消失、
+        // 方向键与确定键全部失灵（继续观看页 1001035~1001038 每次必现）。
+        // 圆钮子树常驻挂载、只动透明度后，焦点态不再伴随任何节点增删。
+        // 电视无触摸，隐藏的圆钮不会拦截按键；触屏端永远 opacity 1（与旧行为一致）。
+        if (this.quickPlay) {
           Stack({ alignContent: Alignment.Center }) {
             Button({ type: ButtonType.Circle, stateEffect: true }) {
               SymbolGlyph($r('sys.symbol.play_fill'))
@@ -190,8 +205,9 @@ export struct MediaCard {
           }
           .width('100%')
           .height('100%')
-          // 焦点态浮现/退出带一个淡入淡出（电视上每次移动光标都是硬切，观感生硬）
-          .animation({ duration: 120, curve: Curve.EaseOut })
+          .opacity(TvMode.isTv() && !this.focusedRing && !this.quickFocused ? 0 : 1)
+          // 不加 .animation（v1001042 隔离实验）：聚焦触发的 opacity 动画疑似导致
+          // 引擎立刻夺走焦点（onFocus→onBlur 紧邻，1001040 时间线实锤）。先去动画验证。
         }
       }
       .width(this.cardWidth)
@@ -243,6 +259,8 @@ export struct MediaCard {
       color: this.colors().brandPrimary,
       radius: ThemeConstants.CARD_RADIUS
     })
+    // 焦点态放大（v1001048 曾摘除做隔离实验，已证伪并恢复：真正的夺焦源是
+    // JellyfinImage 图片到位时的分支重建，见 JellyfinImage.build 注释）
     .scale({
       x: this.focusedRing ? TvMode.cardFocusScale() : 1,
       y: this.focusedRing ? TvMode.cardFocusScale() : 1
@@ -262,6 +280,7 @@ export struct MediaCard {
     })
     .onBlur(() => {
       this.focusedRing = false;
+      this.onBlurred();
     })
     // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）。
     // 电视上的例外：「继续观看」类卡片（quickPlay=true）确定键直接快捷播放 ——
@@ -357,6 +376,7 @@ export struct MediaCard {
     })
     .onBlur(() => {
       this.focusedRing = false;
+      this.onBlurred();
     })
     // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
     .onKeyEvent((event: KeyEvent) => {

@@ -135,6 +135,24 @@ export class TvMode {
   }
 
   /**
+   * 弹层焦点锁（AppStorage 键）：外壳的抽屉等常驻焦点弹层打开时置 1、关闭时置 0。
+   *
+   * 为什么需要它：嵌入式页签（首页/音乐）的货架数据是异步加载的，数据到位时
+   * `MediaCollectionView.focusItem` 会自动把焦点申请到首卡上 —— 若这发生在抽屉打开后，
+   * 焦点会被从抽屉行里夺走（v1001029 真机实测）。弹层打开期间页面内容不得参与
+   * 初始焦点申请，以此锁为判据。
+   */
+  static readonly OVERLAY_FOCUS_LOCK_KEY: string = 'tvOverlayFocusLock';
+
+  static setOverlayFocusLock(locked: boolean): void {
+    AppStorage.setOrCreate(TvMode.OVERLAY_FOCUS_LOCK_KEY, locked ? 1 : 0);
+  }
+
+  static isOverlayFocusLocked(): boolean {
+    return (AppStorage.get<number>(TvMode.OVERLAY_FOCUS_LOCK_KEY) ?? 0) === 1;
+  }
+
+  /**
    * 输入框内的上下键导航。
    *
    * 为什么需要它：TextInput 获得焦点后会把方向键用于移动光标，遥控器到了输入框里
@@ -250,9 +268,52 @@ export class TvMode {
     try {
       uiContext.getFocusController().requestFocus(id);
     } catch (error) {
-      TvMode.logFocus(`requestFocus(${id}) 抛异常：${JSON.stringify(error)}`);
+      TvMode.logFocus(`requestFocus(${id}) 失败：${TvMode.focusErrorMeaning(error)}`);
     }
-    TvMode.probeFocus(id);
+    // v1001043：移除尾部的 probeFocus 二次申请。它曾是返回值判据的遗留，
+    // 现在返回值被丢弃、纯冗余；且「同一帧内对同一节点连续两次 requestFocus」
+    // 在卡片路径上疑似触发 onFocus→onBlur 连锁（1001040/1042 时间线），先摘掉验证。
+  }
+
+  /**
+   * 按 id 申请焦点，失败则短间隔重试（带 `activate()` 的 UIContext 通道）。
+   *
+   * 为什么不用 `requestFocusRetry`（全局 `focusControl` 通道）：v1001032 真机实测，
+   * 当引擎里存在**悬挂焦点**时（焦点停在已被隐藏的节点上，如常驻挂载的抽屉行、
+   * 或被数据刷新销毁重建的卡片），不带 `activate()` 的全局申请会被静默拒绝 ——
+   * 连续重试全部 false，页面进来后遥控器完全无响应。`UIContext.getFocusController()`
+   * 路径每次先 `activate(true)` 再申请就能命中（与 `requestFocus` 同一机制）。
+   *
+   * @param uiContext 组件的 `this.getUIContext()`（`setTimeout` 里捕获的实例仍有效，
+   *                  外壳 `requestShellFocus` 已按此用法验证）
+   * @param id 目标控件 id
+   */
+  static requestFocusActivateRetry(uiContext: UIContext, id: string, attempt: number = 0): void {
+    if (!TvMode.isTv() || id.length === 0) {
+      return;
+    }
+    try {
+      uiContext.getFocusController().activate(true);
+    } catch (error) {
+      TvMode.logFocus(`activate 失败：${JSON.stringify(error)}`);
+    }
+    let hit: boolean = false;
+    try {
+      uiContext.getFocusController().requestFocus(id);
+      hit = true;
+    } catch (error) {
+      TvMode.logFocus(`requestFocus(${id}) 失败：${TvMode.focusErrorMeaning(error)}`);
+    }
+    TvMode.logFocus(`activateRetry#${attempt} ${id} -> ${hit ? 'HIT' : 'MISS'}`);
+    if (hit || attempt >= 6) {
+      if (!hit) {
+        TvMode.logFocus(`焦点 ${id} 重试 ${attempt} 次仍失败`);
+      }
+      return;
+    }
+    setTimeout(() => {
+      TvMode.requestFocusActivateRetry(uiContext, id, attempt + 1);
+    }, 120);
   }
 
   /**
@@ -267,7 +328,10 @@ export class TvMode {
     if (!TvMode.isTv() || id.length === 0) {
       return;
     }
-    if (TvMode.probeFocus(id)) {
+    // 排障期日志（验证完移除）：probeFocus 返回 true 不代表焦点真落上了（HIT 假阳性），也要留痕
+    const probed: boolean = TvMode.probeFocus(id);
+    TvMode.logFocus(`probeRetry#${attempt} ${id} -> ${probed ? 'HIT' : 'MISS'}`);
+    if (probed) {
       return;
     }
     if (attempt >= 6) {
@@ -288,6 +352,43 @@ export class TvMode {
   static logFocus(message: string): void {
     hilog.warn(0x0000, 'TvFocus', '%{public}s', message);
     console.log(`[TvFocus] ${message}`);
+    // 排障期上屏通道：TCL 的 hilog/console 都进不了 logcat 时，把日志写进 AppStorage，
+    // 由页面用 @StorageProp 显示（见 ContinueWatchingPage 的调试 overlay）。验证完移除。
+    try {
+      const prev: string = (AppStorage.get<string>('tvFocusDebugLog') ?? '');
+      AppStorage.setOrCreate('tvFocusDebugLog', (prev + '\n' + message).slice(-700));
+    } catch (_) {
+      // 忽略：非 UI 环境下 AppStorage 可能不可用
+    }
+  }
+
+  /**
+   * 把 focusController 抛出的异常翻译成可读含义（排障期，验证完可简化）。
+   *
+   * 焦点错误码（官方《焦点错误码》文档）：
+   * - 150001 目标组件不可聚焦
+   * - 150002 目标组件存在不可聚焦的祖先
+   * - 150003 目标组件不在组件树上或不存在
+   * 用 JSON 串匹配而非读 error.code：ArkTS 的 catch 形参类型上没有 code 字段，
+   * 直接取值过不了类型检查，而 JSON.stringify 的输出稳定包含错误码。
+   */
+  static focusErrorMeaning(error: Error): string {
+    let raw: string = '';
+    try {
+      raw = JSON.stringify(error);
+    } catch (_) {
+      return '未知错误';
+    }
+    if (raw.includes('150001')) {
+      return '150001(组件不可聚焦)';
+    }
+    if (raw.includes('150002')) {
+      return '150002(存在不可聚焦祖先)';
+    }
+    if (raw.includes('150003')) {
+      return '150003(不在树上或不存在)';
+    }
+    return raw;
   }
 
   /**
@@ -300,7 +401,7 @@ export class TvMode {
     try {
       return focusControl.requestFocus(id);
     } catch (error) {
-      TvMode.logFocus(`requestFocus(${id}) 抛异常：${JSON.stringify(error)}`);
+      TvMode.logFocus(`requestFocus(${id}) 失败：${TvMode.focusErrorMeaning(error)}`);
       return false;
     }
   }

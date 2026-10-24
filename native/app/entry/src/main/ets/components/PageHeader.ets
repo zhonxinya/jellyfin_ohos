@@ -104,6 +104,10 @@ export struct PageHeader {
       if (this.autoFocusBack && this.showBack) {
         // 带重试：返回按钮在 onAppear 这一刻可能还没登记进焦点树，
         // 一次性申请会静默落空 —— 表现就是"进入设置类页面后遥控器完全没反应"
+        // v1001051：全局通道（focusControl，无 activate）。压栈页加载后的第一个焦点
+        // 操作不走 activate —— activate 的批量副作用在排查期间干扰过多个实验
+        // （真正的夺焦源是 JellyfinImage 分支重建，见该文件 build 注释），
+        // v1001025 时代全局通道在压栈页（DetailPage）上工作正常。
         TvMode.requestFocusRetry(this.backId);
       }
     })

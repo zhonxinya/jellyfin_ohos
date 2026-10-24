@@ -17,6 +17,11 @@ export struct TextButton {
   /** 供焦点控制器 requestFocus 使用的组件 id */
   @Prop controlId: string = '';
   onTap: () => void = () => {};
+  /**
+   * 焦点环显式状态位。为什么不用 `stateStyles.focused`：本平台它**只加不清**
+   * （实测 v1001027：遥控器移走后「重试」的框永久残留），与 MediaCard 同一修法。
+   */
+  @State private focusedRing: boolean = false;
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
@@ -28,21 +33,24 @@ export struct TextButton {
       .fontSize(ThemeConstants.META_MEDIUM)
       .fontWeight(FontWeight.Medium)
       .fontColor(this.tone === 'danger' ? this.colors().error : this.colors().brandPrimary)
-      .backgroundColor(Color.Transparent)
+      .backgroundColor(this.focusedRing ? this.colors().surfacePressed : Color.Transparent)
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.tone === 'danger' ? this.colors().error : this.colors().brandPrimary,
+        radius: 8
+      })
       .padding({ left: 8, right: 8 })
-      // 可聚焦：弹层里的「取消 / 重试 / 查看全部」也要能被遥控器选中
       .focusable(true)
       .stateStyles({
         pressed: {
           .backgroundColor(this.colors().surfacePressed)
-        },
-        focused: {
-          .border({
-            width: TvMode.focusRingWidth(),
-            color: this.tone === 'danger' ? this.colors().error : this.colors().brandPrimary,
-            radius: 8
-          })
         }
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
       })
       .onClick(() => {
         this.onTap();
