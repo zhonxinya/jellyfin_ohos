@@ -7,7 +7,8 @@ import { JellyfinImage } from './JellyfinImage';
 /**
  * 媒体库瓦片 —— 文案与描边对齐 mybooks_ohos 的封面瓦片规格。
  *
- * - 库封面保持 Jellyfin 的横版比例（120×110），但圆角用 `cover_radius`(8vp)、
+ * - 库封面用**横版 16:9**（电视 240×135vp，对齐 Jellyfin TV 首页"我的媒体"大瓦片；
+ *   原 120×110 近方形在 3 米观距下存在感不足），圆角用 `cover_radius`(8vp)、
  *   并加 0.5vp hairline 描边（参考项目"轻卡片"约定：浅色封面靠细描边站住）；
  * - 标题 13fp / Medium / `text_primary` / 行高 18 / 最多 2 行（原 12fp、1 行）。
  */
@@ -32,7 +33,7 @@ export struct LibraryTile {
     Column({ space: TvMode.sz(6) }) {
       Stack() {
         JellyfinImage({
-          url: this.item.imageUrl(240, 'Primary'),
+          url: this.item.imageUrl(400, 'Primary'),
           imgWidth: ThemeConstants.LIBRARY_TILE_WIDTH,
           imgHeight: ThemeConstants.LIBRARY_TILE_IMAGE_HEIGHT,
           cornerRadius: ThemeConstants.COVER_RADIUS,

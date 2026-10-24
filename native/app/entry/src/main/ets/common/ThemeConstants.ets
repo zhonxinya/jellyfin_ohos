@@ -258,8 +258,9 @@ export class ThemeConstants {
 
   /** 兼容旧代码：卡片宽度（电视 165：1280vp 宽下一屏 6 张 + 留白刚好铺满） */
   static get CARD_WIDTH(): number { return ThemeConstants.px(120, 165); }
-  static get LIBRARY_TILE_WIDTH(): number { return ThemeConstants.px(120, 150); }
-  static get LIBRARY_TILE_IMAGE_HEIGHT(): number { return ThemeConstants.px(110, 138); }
+  /** 媒体库目录瓦片：横版 16:9（对齐 Jellyfin TV 首页"我的媒体"大瓦片；电视 240×135vp） */
+  static get LIBRARY_TILE_WIDTH(): number { return ThemeConstants.px(120, 240); }
+  static get LIBRARY_TILE_IMAGE_HEIGHT(): number { return ThemeConstants.px(110, 135); }
   static get CARD_GAP(): number { return ThemeConstants.px(12, 18); }
   static get GRID_MAIN_SPACING(): number { return ThemeConstants.px(16, 24); }
   /**
@@ -267,8 +268,8 @@ export class ThemeConstants {
    * 电视：海报 235 + 标题 2×25 + 元信息 21 + 间隙 8 ≈ 314，取 330 留一点余量。
    */
   static get SHELF_MEDIA_HEIGHT(): number { return ThemeConstants.px(240, 330); }
-  /** 媒体库瓦片货架高度（图片 138 + 标题 2 行） */
-  static get SHELF_LIBRARY_HEIGHT(): number { return ThemeConstants.px(150, 205); }
+  /** 媒体库瓦片货架高度（图片 135 + 标题 2 行 + 间隙，留余量） */
+  static get SHELF_LIBRARY_HEIGHT(): number { return ThemeConstants.px(150, 215); }
   static get POSTER_RADIUS(): number { return ThemeConstants.px(12, 16); }
   static get LIST_THUMB_RADIUS(): number { return ThemeConstants.px(8, 12); }
   static readonly PAGE_SIZE: number = 40;
