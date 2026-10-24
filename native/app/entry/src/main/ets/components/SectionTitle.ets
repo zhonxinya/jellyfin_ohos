@@ -21,6 +21,8 @@ export struct SectionTitle {
   /** 是否显示右侧动作文字（承接旧 SectionHeader.showMore） */
   @Prop showAction: boolean = false;
   onAction: () => void = () => {};
+  /** 动作按钮是否持焦（显式状态驱动焦点环，stateStyles.focused 本平台只加不清） */
+  @State private actionFocused: boolean = false;
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
@@ -56,32 +58,44 @@ export struct SectionTitle {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
       if (this.hasAction()) {
-        Text(this.resolvedActionLabel())
-          .fontSize(ThemeConstants.META_MEDIUM)
-          .fontColor(this.colors().brandPrimary)
-          .padding({ left: TvMode.sz(8), right: TvMode.sz(8), top: TvMode.sz(6), bottom: TvMode.sz(6) })
-          // 可聚焦：首页「查看全部」这类跳转入口要能被遥控器选中
-          .focusable(true)
-          .stateStyles({
-            focused: {
-              .border({
-                width: TvMode.focusRingWidth(),
-                color: this.colors().brandPrimary,
-                radius: 6
-              })
-            }
-          })
-          .onClick(() => {
+        // ghost 按钮（Button 根 + 箭头 + 显式焦点环）：裸 Text 的 focusable(true) 在
+        // 本平台焦点行为不稳，且无箭头提示"可进入"
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          Row({ space: 2 }) {
+            Text(this.resolvedActionLabel())
+              .fontSize(ThemeConstants.META_MEDIUM)
+              .fontColor(this.colors().brandPrimary)
+            SymbolGlyph($r('sys.symbol.chevron_right'))
+              .fontSize(ThemeConstants.META_MEDIUM)
+              .fontColor([this.colors().brandPrimary])
+          }
+          .alignItems(VerticalAlign.Center)
+        }
+        .padding({ left: TvMode.sz(8), right: TvMode.sz(4), top: TvMode.sz(6), bottom: TvMode.sz(6) })
+        .backgroundColor(Color.Transparent)
+        .borderRadius(6)
+        .border({
+          width: this.actionFocused ? TvMode.focusRingWidth() : 0,
+          color: this.colors().brandPrimary,
+          radius: 6
+        })
+        .onFocus(() => {
+          this.actionFocused = true;
+        })
+        .onBlur(() => {
+          this.actionFocused = false;
+        })
+        .onClick(() => {
+          this.onAction();
+        })
+        // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleConfirmKey(event, () => {
             this.onAction();
-          })
-          // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
-          .onKeyEvent((event: KeyEvent) => {
-            if (TvMode.handleConfirmKey(event, () => {
-              this.onAction();
-            })) {
-              event.stopPropagation();
-            }
-          })
+          })) {
+            event.stopPropagation();
+          }
+        })
       }
     }
     .width('100%')

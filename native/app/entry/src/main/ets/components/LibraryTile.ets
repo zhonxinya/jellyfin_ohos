@@ -5,12 +5,13 @@ import { AppViewModel } from '../viewmodel/AppViewModel';
 import { JellyfinImage } from './JellyfinImage';
 
 /**
- * 媒体库瓦片 —— 文案与描边对齐 mybooks_ohos 的封面瓦片规格。
+ * 媒体库瓦片 —— 对齐 Jellyfin TV 首页「我的媒体」大瓦片规格。
  *
- * - 库封面用**横版 16:9**（电视 240×135vp，对齐 Jellyfin TV 首页"我的媒体"大瓦片；
- *   原 120×110 近方形在 3 米观距下存在感不足），圆角用 `cover_radius`(8vp)、
- *   并加 0.5vp hairline 描边（参考项目"轻卡片"约定：浅色封面靠细描边站住）；
- * - 标题 13fp / Medium / `text_primary` / 行高 18 / 最多 2 行（原 12fp、1 行）。
+ * - 横版 16:9（电视 240×135vp），**库名称叠在瓦片内部**（底部品牌 scrim 渐变 + 白字，
+ *   Jellyfin 官方电视端同款），不再在瓦片下方单占一行标题 —— 首屏更紧凑、瓦片更完整；
+ * - 无封面库的占位：JellyfinImage 的浅底 + 文件夹图标，叠上同款 scrim 与名称后
+ *   观感是"设计过的空态"而不是秃灰盒（国产剧这类无艺术图的库不再是页面短板）；
+ * - 圆角 `cover_radius`(8vp) + 0.5vp hairline 描边（参考项目"轻卡片"约定）。
  */
 @Component
 export struct LibraryTile {
@@ -30,8 +31,7 @@ export struct LibraryTile {
     // 根用 `Button`：ArkUI-X 的 Android 引擎只把真实控件登记为焦点目标，
     // 显式 `focusable(true)` 的容器（Row/Column）不登记，遥控器焦点进不来（见 MediaCard 同处注释）
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-    Column({ space: TvMode.sz(6) }) {
-      Stack() {
+      Stack({ alignContent: Alignment.BottomStart }) {
         JellyfinImage({
           url: this.item.imageUrl(400, 'Primary'),
           imgWidth: ThemeConstants.LIBRARY_TILE_WIDTH,
@@ -39,29 +39,38 @@ export struct LibraryTile {
           cornerRadius: ThemeConstants.COVER_RADIUS,
           placeholderIcon: 'library'
         })
+        // 底部压暗渐变：白字名称在亮图/浅占位上都读得清
+        Column()
+          .width('100%')
+          .height('100%')
+          .linearGradient({
+            angle: 180,
+            colors: [
+              ['#00000000', 0.5],
+              [this.colors().posterScrim, 1.0]
+            ]
+          })
+          .borderRadius(ThemeConstants.COVER_RADIUS)
+        // 名称叠在瓦片内部左下角（Jellyfin TV 风格）
+        Text(this.item.name)
+          .fontSize(TvMode.sz(15))
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.colors().onOverlay)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+          .padding({ left: TvMode.sz(10), right: TvMode.sz(10), bottom: TvMode.sz(8) })
       }
       .width(ThemeConstants.LIBRARY_TILE_WIDTH)
       .height(ThemeConstants.LIBRARY_TILE_IMAGE_HEIGHT)
       .borderRadius(ThemeConstants.COVER_RADIUS)
       .border({ width: 0.5, color: this.colors().divider })
-      Text(this.item.name)
-        .fontSize(ThemeConstants.META_MEDIUM)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.colors().textPrimary)
-        .lineHeight(TvMode.sz(18))
-        .maxLines(2)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .width(ThemeConstants.LIBRARY_TILE_WIDTH)
-        .textAlign(TextAlign.Start)
     }
     .width(ThemeConstants.LIBRARY_TILE_WIDTH)
-    }
-    .width(ThemeConstants.LIBRARY_TILE_WIDTH)
+    .height(ThemeConstants.LIBRARY_TILE_IMAGE_HEIGHT)
     .padding(0)
     .backgroundColor(Color.Transparent)
     .borderRadius(ThemeConstants.CARD_RADIUS)
-    // 可聚焦：遥控器光标要能停在媒体库瓦片上（TV 形态）
-    .focusable(true)
     .border({
       width: this.focusedRing ? TvMode.focusRingWidth() : 0,
       color: this.colors().brandPrimary,
@@ -71,6 +80,14 @@ export struct LibraryTile {
       x: this.focusedRing ? TvMode.cardFocusScale() : 1,
       y: this.focusedRing ? TvMode.cardFocusScale() : 1
     })
+    // 焦点投影：与 MediaCard 同一套"描边+放大+投影"焦点语言
+    .shadow({
+      radius: this.focusedRing ? TvMode.sz(16) : 0,
+      color: this.colors().shadowColor,
+      offsetX: 0,
+      offsetY: this.focusedRing ? TvMode.sz(6) : 0
+    })
+    .animation({ duration: 150, curve: Curve.EaseOut })
     // 按下变暗：与 MediaCard 保持同一套按压反馈
     .stateStyles({
       pressed: {

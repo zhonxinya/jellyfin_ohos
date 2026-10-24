@@ -268,8 +268,8 @@ export class ThemeConstants {
    * 电视：海报 235 + 标题 2×25 + 元信息 21 + 间隙 8 ≈ 314，取 330 留一点余量。
    */
   static get SHELF_MEDIA_HEIGHT(): number { return ThemeConstants.px(240, 330); }
-  /** 媒体库瓦片货架高度（图片 135 + 标题 2 行 + 间隙，留余量） */
-  static get SHELF_LIBRARY_HEIGHT(): number { return ThemeConstants.px(150, 215); }
+  /** 媒体库瓦片货架高度（瓦片 135 + 余量；名称已叠在瓦片内部，不再占下方一行） */
+  static get SHELF_LIBRARY_HEIGHT(): number { return ThemeConstants.px(150, 160); }
   static get POSTER_RADIUS(): number { return ThemeConstants.px(12, 16); }
   static get LIST_THUMB_RADIUS(): number { return ThemeConstants.px(8, 12); }
   static readonly PAGE_SIZE: number = 40;
