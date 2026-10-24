@@ -208,6 +208,8 @@ struct LoginPage {
 
 @Component
 struct LoginTextInput {
+
+  @State private focusedRing: boolean = false;
   @Prop placeholder: string = '';
   @Prop icon: Resource = $r('sys.symbol.person');
   /** 供焦点控制器 requestFocus 使用 */
@@ -242,14 +244,19 @@ struct LoginTextInput {
         .backgroundColor(Color.Transparent)
         .enterKeyType(EnterKeyType.Next)
         .stateStyles({
-          focused: {
-            .border({
-              width: TvMode.isTv() ? 2 : 1,
-              color: this.colors().brandPrimary,
-              radius: ThemeConstants.COVER_RADIUS
-            })
-          }
-        })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.isTv() ? 2 : 1 : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: ThemeConstants.COVER_RADIUS
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
         .onKeyEvent((event: KeyEvent) => {
           if (TvMode.handleInputVerticalNav(this.getUIContext(), event, '', this.nextId)) {
             event.stopPropagation();
@@ -278,6 +285,8 @@ struct LoginTextInput {
 /** 带显示/隐藏密码切换的输入框 */
 @Component
 struct SecurePasswordInput {
+
+  @State private focusedRing: boolean = false;
   @Prop obscure: boolean = true;
   onChange: (value: string) => void = (_value: string) => {};
   /** 回车/确定键的确认动作（由父组件注入，一般是"登录"） */
@@ -311,14 +320,19 @@ struct SecurePasswordInput {
         .placeholderColor(this.colors().textTertiary)
         .enterKeyType(EnterKeyType.Done)
         .stateStyles({
-          focused: {
-            .border({
-              width: TvMode.isTv() ? 2 : 1,
-              color: this.colors().brandPrimary,
-              radius: ThemeConstants.COVER_RADIUS
-            })
-          }
-        })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.isTv() ? 2 : 1 : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: ThemeConstants.COVER_RADIUS
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
         .onKeyEvent((event: KeyEvent) => {
           if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
             'login-username', 'login-submit')) {
@@ -348,14 +362,19 @@ struct SecurePasswordInput {
         .backgroundColor(Color.Transparent)
         .focusable(true)
         .stateStyles({
-          focused: {
-            .border({
-              width: TvMode.focusRingWidth(),
-              color: this.colors().brandPrimary,
-              radius: ThemeConstants.INPUT_HEIGHT / 2
-            })
-          }
-        })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: ThemeConstants.INPUT_HEIGHT / 2
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
         .onClick(() => {
           this.onToggleObscure();
         })

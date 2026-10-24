@@ -178,6 +178,7 @@ struct PersonPage {
         .padding({ bottom: 24 })
       } else {
         MediaCollectionView({
+            escapeUpTargetId: 'person-header-back',
           items: $works,
           viewMode: 'grid',
           hasMore: false,
@@ -202,6 +203,7 @@ struct PersonPage {
   build() {
     Column() {
       PageHeader({
+        backControlId: 'person-header-back',
         title: this.person.name.length > 0 ? this.person.name : $r('app.string.person_title'),
         onBack: () => {
           router.back();

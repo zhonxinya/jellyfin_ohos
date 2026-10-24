@@ -100,6 +100,7 @@ struct ContinueWatchingPage {
   build() {
     Column() {
       PageHeader({
+        backControlId: 'cw-header-back',
         title: '继续观看',
         onBack: () => { router.back(); }
       })
@@ -117,6 +118,7 @@ struct ContinueWatchingPage {
         }
       } else {
         MediaCollectionView({
+            escapeUpTargetId: 'cw-header-back',
           items: $items,
           viewMode: this.viewMode,
           loadingMore: this.loadingMore,

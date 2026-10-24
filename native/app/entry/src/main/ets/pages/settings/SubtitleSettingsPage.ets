@@ -115,6 +115,8 @@ function indexOfValue(entries: SelectEntry[], value: string): number {
 @Entry
 @Component
 export struct SubtitleSettingsPage {
+
+  @State private focusedRing: boolean = false;
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private saving: boolean = false;
@@ -253,14 +255,19 @@ export struct SubtitleSettingsPage {
     .alignItems(VerticalAlign.Center)
     .focusable(true)
     .stateStyles({
-      focused: {
-        .border({
-          width: TvMode.focusRingWidth(),
-          color: this.colors().brandPrimary,
-          radius: 8
-        })
-      }
-    })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
     .onKeyEvent((event: KeyEvent) => {
       if (TvMode.handleConfirmKey(event, () => {
         if (options.length > 0) {
@@ -298,14 +305,19 @@ export struct SubtitleSettingsPage {
     .padding({ left: 16, right: 16, top: 12, bottom: 12 })
     .focusable(true)
     .stateStyles({
-      focused: {
-        .border({
-          width: TvMode.focusRingWidth(),
-          color: this.colors().brandPrimary,
-          radius: 8
-        })
-      }
-    })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
     .onKeyEvent((event: KeyEvent) => {
       if (TvMode.handleConfirmKey(event, () => {
         onChange(!isOn);
@@ -475,14 +487,19 @@ export struct SubtitleSettingsPage {
                       .focusable(true)
                       // 选中态边框是 3vp 品牌色；再加一层焦点环会分不清，这里只把焦点环加在外侧
                       .stateStyles({
-                        focused: {
-                          .border({
-                            width: TvMode.focusRingWidth(),
-                            color: this.colors().textPrimary,
-                            radius: 16
-                          })
-                        }
-                      })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        radius: 16
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
                       .onClick(() => {
                         this.textColor = color;
                         this.saveLocal('subtitleTextColor', color);
@@ -543,14 +560,19 @@ export struct SubtitleSettingsPage {
                   .backgroundColor(this.colors().brandPrimary)
                   .fontColor(this.colors().onBrand)
                   .stateStyles({
-                    focused: {
-                      .border({
-                        width: TvMode.focusRingWidth(),
-                        color: this.colors().textPrimary,
-                        radius: 8
-                      })
-                    }
-                  })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
                   .onClick(() => {
                     this.saveLocal('subtitleVerticalPosition', this.verticalPosition);
                   })

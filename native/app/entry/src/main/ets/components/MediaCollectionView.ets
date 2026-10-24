@@ -64,6 +64,19 @@ export struct MediaCollectionView {
    */
   onRefresh: (() => Promise<void>) | null = null;
   /**
+   * UP 键边界逃逸（电视）：网格首行卡片按 UP 时调用（返回 true 表示已处理）。
+   *
+   * 为什么需要：媒体库页的分类页签/工具行在网格上方，但引擎方向键被
+   * Refresh{Grid} 边界挡住，首行卡片 UP 上不去（真机 1001062 实测）——
+   * 页面用回调把焦点显式送到选中 chip。传空则不拦截，行为与以前一致。
+   */
+  onEscapeUp: (() => boolean) | null = null;
+  /**
+   * 声明式 UP 逃逸目标：首行卡片 UP 时把焦点显式申请到该 id（带重试通道）。
+   * 与 `onEscapeUp` 二选一——回调优先；大多数页面只需给一个目标 id 即可。
+   */
+  @Prop escapeUpTargetId: string = '';
+  /**
    * 首批数据到位后把初始焦点放到第一张卡片（电视遥控器）。
    *
    * 列表页顶栏的返回/搜索按钮只在电视上可见，手机页面进入后没有"第一个可聚焦控件"，
@@ -307,6 +320,19 @@ export struct MediaCollectionView {
                 },
                 onBlurred: () => {
                   this.onCardBlurred(index);
+                },
+                onUpPressed: (): boolean => {
+                  // 列表视图每项都是首行；网格只有第一行才向上逃逸
+                  if (index === 0 || index < this.resolvedColumns()) {
+                    if (this.onEscapeUp !== null) {
+                      return this.onEscapeUp();
+                    }
+                    if (this.escapeUpTargetId.length > 0) {
+                      TvMode.requestFocusActivateRetry(this.getUIContext(), this.escapeUpTargetId);
+                      return true;
+                    }
+                  }
+                  return false;
                 }
               })
             }
@@ -338,7 +364,8 @@ export struct MediaCollectionView {
         }
         .layoutWeight(1)
         .width('100%')
-        .cachedCount(8)
+        // 预渲染窗口：电视上遥控器快速滚动时，更大的离屏窗口能避免白块；内存代价可接受
+        .cachedCount(TvMode.isTv() ? 12 : 8)
         .scrollBar(BarState.Auto)
         }
         .onRefreshing(() => {
@@ -377,6 +404,18 @@ export struct MediaCollectionView {
                   },
                   onBlurred: () => {
                     this.onCardBlurred(index);
+                  },
+                  onUpPressed: (): boolean => {
+                    if (index < this.resolvedColumns()) {
+                      if (this.onEscapeUp !== null) {
+                        return this.onEscapeUp();
+                      }
+                      if (this.escapeUpTargetId.length > 0) {
+                        TvMode.requestFocusActivateRetry(this.getUIContext(), this.escapeUpTargetId);
+                        return true;
+                      }
+                    }
+                    return false;
                   }
                 })
               }.height(this.gridItemHeight())
@@ -397,7 +436,8 @@ export struct MediaCollectionView {
           // 本来就没有可拉伸的对象；真正被垂直居中、上下各留 25px 的是 **GridItem 内部的
           // 卡片内容**。修法在 MediaCard.GridMode 里（卡片撑满格子高度 + 顶部对齐）。
           .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING, bottom: ThemeConstants.PAGE_PADDING })
-          .cachedCount(12)
+          // 预渲染窗口：电视上遥控器快速滚动时，更大的离屏窗口能避免白块
+          .cachedCount(TvMode.isTv() ? 18 : 12)
           // 网格占满 Refresh 给的空间。去掉外层 Scroll 后，"矮内容被 Scroll 垂直居中"的老问题
           // （搜索结果只有 3 项时被推到屏幕下半部）已不存在 —— Grid 不居中内容；这里设 100%
           // 只是让 Grid 不按内容高度收缩，否则触底与下拉的边界都算不准。

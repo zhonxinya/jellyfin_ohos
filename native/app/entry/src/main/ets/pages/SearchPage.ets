@@ -50,6 +50,8 @@ const DRAFT_KEYWORD: string = 'search.keyword';
 @Entry
 @Component
 struct SearchPage {
+
+  @State private focusedRing: boolean = false;
   @State private query: string = '';
   /**
    * 实时输入值（普通成员，不触发重建）。
@@ -367,15 +369,20 @@ struct SearchPage {
             .stateStyles({
               pressed: {
                 .backgroundColor(this.colors().chipBackgroundPressed)
-              },
-              focused: {
-                .border({
-                  width: TvMode.focusRingWidth(),
-                  color: this.colors().brandPrimary,
-                  radius: ThemeConstants.CHIP_RADIUS
-                })
               }
-            })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: ThemeConstants.CHIP_RADIUS
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
             .onClick(() => {
               this.query = term;
               this.hintItems = [];
@@ -480,6 +487,8 @@ struct SearchPage {
         .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING, bottom: 8 })
 
         MediaCollectionView({
+            // 首行卡片 UP 逃逸到搜索输入框（引擎方向键被 Refresh 边界挡住）
+            escapeUpTargetId: 'search-input',
           items: $items,
           viewMode: this.viewMode,
           loadingMore: this.loadingMore,
@@ -536,15 +545,20 @@ struct SearchPage {
           .stateStyles({
             pressed: {
               .backgroundColor(this.colors().surfacePressed)
-            },
-            focused: {
-              .border({
-                width: TvMode.focusRingWidth(),
-                color: this.colors().brandPrimary,
-                radius: 8
-              })
             }
-          })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
           .onClick(() => {
             // 直达条目：原实现把建议名当关键词再搜一次，用户得多点一步才能进详情
             this.rememberQuery(hint.name);

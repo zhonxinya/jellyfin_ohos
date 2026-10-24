@@ -45,6 +45,8 @@ function persistPreference(key: string, value: string): void {
 
 @Component
 export struct SettingsPage {
+
+  @State private focusedRing: boolean = false;
   @State private themeMode: string = 'dark';
   @State private accent: string = 'ocean';
   @State private message: string = '';
@@ -339,14 +341,19 @@ export struct SettingsPage {
             // 可聚焦：弹层打开后遥控器必须能选到「取消 / 确认」
             .focusable(true)
             .stateStyles({
-              focused: {
-                .border({
-                  width: TvMode.focusRingWidth(),
-                  color: this.colors().brandPrimary,
-                  radius: 8
-                })
-              }
-            })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
             .onClick(() => {
               onCancel();
             })
@@ -363,14 +370,19 @@ export struct SettingsPage {
             .fontColor(this.colors().onBrand)
             .focusable(true)
             .stateStyles({
-              focused: {
-                .border({
-                  width: TvMode.focusRingWidth(),
-                  color: this.colors().textPrimary,
-                  radius: 8
-                })
-              }
-            })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
             .onClick(() => {
               onConfirm();
             })
@@ -451,14 +463,19 @@ export struct SettingsPage {
           .id(`player-option-${player.value}`)
           .focusable(true)
           .stateStyles({
-            focused: {
-              .border({
-                width: TvMode.focusRingWidth(),
-                color: this.colors().brandPrimary,
-                radius: 8
-              })
-            }
-          })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
           .onClick(() => {
             this.selectDefaultPlayer(player.value);
           })
@@ -574,15 +591,20 @@ export struct SettingsPage {
     .stateStyles({
       pressed: {
         .backgroundColor(this.colors().surfacePressed)
-      },
-      focused: {
-        .border({
-          width: TvMode.focusRingWidth(),
-          color: this.colors().brandPrimary,
-          radius: 8
-        })
       }
-    })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
     .onClick(() => {
       onTap();
     })

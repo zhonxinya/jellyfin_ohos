@@ -35,6 +35,8 @@ const kTrackLimit: number = 500;
 @Entry
 @Component
 struct AlbumDetailPage {
+
+  @State private focusedRing: boolean = false;
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private albumId: string = '';
@@ -374,10 +376,18 @@ struct AlbumDetailPage {
           .backgroundColor(this.colors().brandPrimaryPressed)
         },
         // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
-        focused: {
-          .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary,
-            radius: ThemeConstants.BUTTON_RADIUS })
-        }
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        radius: ThemeConstants.BUTTON_RADIUS
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
       })
       .onAppear(() => {
         TvMode.requestFocus(this.getUIContext(), 'album-play-all');
@@ -406,10 +416,19 @@ struct AlbumDetailPage {
       .stateStyles({
         pressed: {
           .backgroundColor(this.colors().chipBackgroundPressed)
-        },
-        focused: {
-          .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary, radius: 24 })
         }
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        radius: 24
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
       })
       .onClick(() => {
         this.playRandom();
@@ -466,11 +485,19 @@ struct AlbumDetailPage {
       .stateStyles({
         pressed: {
           .backgroundColor(this.colors().surfacePressed)
-        },
-        focused: {
-          .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary,
-            radius: ThemeConstants.CHIP_RADIUS })
         }
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: ThemeConstants.CHIP_RADIUS
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
       })
       .onClick(() => {
         this.playTrack(index);

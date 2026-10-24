@@ -52,6 +52,8 @@ interface StreamEntry {
 @Entry
 @Component
 struct DetailPage {
+
+  @State private focusedRing: boolean = false;
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private itemId: string = '';
@@ -843,13 +845,18 @@ struct DetailPage {
       .id('sheet-play-transcode')
       .focusable(true)
       .stateStyles({
-        focused: {
-          .border({
-            width: TvMode.focusRingWidth(),
-            color: this.colors().brandPrimary,
-            radius: 8
-          })
-        }
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
       })
       .onKeyEvent((event: KeyEvent) => {
         if (TvMode.handleConfirmKey(event, () => {
@@ -974,14 +981,19 @@ struct DetailPage {
                 .padding({ top: 10, bottom: 10 })
                 .focusable(true)
                 .stateStyles({
-                  focused: {
-                    .border({
-                      width: TvMode.focusRingWidth(),
-                      color: this.colors().brandPrimary,
-                      radius: ThemeConstants.CHIP_RADIUS
-                    })
-                  }
-                })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: ThemeConstants.CHIP_RADIUS
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
                 .onClick(() => {
                   this.addToPlaylist(playlist.id);
                 })
@@ -1102,14 +1114,19 @@ struct DetailPage {
           // 可聚焦：多季剧集要能用遥控器切季
           .focusable(true)
           .stateStyles({
-            focused: {
-              .border({
-                width: TvMode.focusRingWidth(),
-                color: this.colors().brandPrimary,
-                radius: 8
-              })
-            }
-          })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
           .onClick(() => {
             this.selectSeason(index);
           })
@@ -1162,14 +1179,19 @@ struct DetailPage {
             // 可聚焦：演职人员入口要能被遥控器选中
             .focusable(true)
             .stateStyles({
-              focused: {
-                .border({
-                  width: TvMode.focusRingWidth(),
-                  color: this.colors().brandPrimary,
-                  radius: 8
-                })
-              }
-            })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
             .onClick(() => {
               this.openPerson(p);
             })
@@ -1321,15 +1343,20 @@ struct DetailPage {
                     .stateStyles({
                       pressed: {
                         .backgroundColor(this.colors().brandPrimaryPressed)
-                      },
-                      focused: {
-                        .border({
-                          width: TvMode.focusRingWidth(),
-                          color: this.colors().textPrimary,
-                          radius: ThemeConstants.BUTTON_RADIUS
-                        })
                       }
-                    })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        radius: ThemeConstants.BUTTON_RADIUS
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
                     .margin({ right: 4, bottom: 4 })
                     .onClick(() => {
                       // 走统一入口：剧集会先解析分集（系列条目本身无法直接播放）
@@ -1438,14 +1465,19 @@ struct DetailPage {
                   .layoutWeight(1)
                   .focusable(true)
                   .stateStyles({
-                    focused: {
-                      .border({
-                        width: TvMode.focusRingWidth(),
-                        color: this.colors().brandPrimary,
-                        radius: 4
-                      })
-                    }
-                  })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 4
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
                   .onKeyEvent((event: KeyEvent) => {
                     if (TvMode.handleConfirmKey(event, () => {
                       this.cycleAudioTrack();
@@ -1474,14 +1506,19 @@ struct DetailPage {
                   .layoutWeight(1)
                   .focusable(true)
                   .stateStyles({
-                    focused: {
-                      .border({
-                        width: TvMode.focusRingWidth(),
-                        color: this.colors().brandPrimary,
-                        radius: 4
-                      })
-                    }
-                  })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 4
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
                   .onKeyEvent((event: KeyEvent) => {
                     if (TvMode.handleConfirmKey(event, () => {
                       this.cycleSubtitleTrack();
@@ -1559,14 +1596,19 @@ struct DetailPage {
                   // 只有失败态可聚焦：电视上确定键才能重试
                   .focusable(this.episodesStatus === UiState.ERROR)
                   .stateStyles({
-                    focused: {
-                      .border({
-                        width: TvMode.focusRingWidth(),
-                        color: this.colors().brandPrimary,
-                        radius: 8
-                      })
-                    }
-                  })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
                   .onKeyEvent((event: KeyEvent) => {
                     if (TvMode.handleConfirmKey(event, () => {
                       if (this.episodesStatus === UiState.ERROR) {

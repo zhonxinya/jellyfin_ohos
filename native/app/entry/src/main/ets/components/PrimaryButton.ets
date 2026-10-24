@@ -20,6 +20,8 @@ export struct PrimaryButton {
   @Prop controlId: string = '';
   onTap: () => void = () => {};
 
+  @State private focusedRing: boolean = false;
+
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
   }
@@ -48,15 +50,20 @@ export struct PrimaryButton {
       .stateStyles({
         pressed: {
           .backgroundColor(this.colors().brandPrimaryPressed)
-        },
-        // 焦点环用 textPrimary（深色主题=白、浅色=黑），在品牌色底上才看得见
-        focused: {
-          .border({
-            width: TvMode.focusRingWidth(),
-            color: this.colors().textPrimary,
-            radius: ThemeConstants.BUTTON_RADIUS
-          })
         }
+      })
+      // 焦点环用 textPrimary（深色主题=白、浅色=黑），在品牌色底上才看得见。
+      // 不用 stateStyles.focused：本平台只加不清（见 MediaCard.focusedRing 注释）。
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.colors().textPrimary,
+        radius: ThemeConstants.BUTTON_RADIUS
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
       })
       .onClick(() => {
         if (this.buttonEnabled) {

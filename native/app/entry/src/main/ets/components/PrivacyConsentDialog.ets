@@ -14,6 +14,8 @@ import { AppViewModel } from '../viewmodel/AppViewModel';
  */
 @Component
 export struct PrivacyConsentDialog {
+
+  @State private focusedRing: boolean = false;
   /** 不同意时的处理（通常为退出应用） */
   onDecline: () => void = () => {};
   /** 同意时的处理（保存同意状态后继续启动流程） */
@@ -82,15 +84,20 @@ export struct PrivacyConsentDialog {
             .stateStyles({
               pressed: {
                 .backgroundColor(this.colors().surfacePressed)
-              },
-              focused: {
-                .border({
-                  width: TvMode.focusRingWidth(),
-                  color: this.colors().textPrimary,
-                  radius: ThemeConstants.BUTTON_RADIUS
-                })
               }
-            })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        radius: ThemeConstants.BUTTON_RADIUS
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
             .onClick(() => {
               this.onDecline();
             })
@@ -115,15 +122,20 @@ export struct PrivacyConsentDialog {
             .stateStyles({
               pressed: {
                 .backgroundColor(this.colors().brandPrimaryPressed)
-              },
-              focused: {
-                .border({
-                  width: TvMode.focusRingWidth(),
-                  color: this.colors().textPrimary,
-                  radius: ThemeConstants.BUTTON_RADIUS
-                })
               }
-            })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        radius: ThemeConstants.BUTTON_RADIUS
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
             // 弹窗是异步判断后才挂上来的，defaultFocus 那一套在这里不生效，只能主动要焦点
             .onAppear(() => {
               TvMode.requestFocus(this.getUIContext(), 'consent-agree');

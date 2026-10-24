@@ -17,6 +17,8 @@ export struct DangerButton {
   @Prop controlId: string = '';
   onTap: () => void = () => {};
 
+  @State private focusedRing: boolean = false;
+
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
   }
@@ -34,8 +36,8 @@ export struct DangerButton {
       .padding({ left: this.fullWidth ? 16 : 24, right: this.fullWidth ? 16 : 24 })
       .backgroundColor(this.colors().errorLight)
       .border({
-        width: 1,
-        color: ThemeConstants.withAlpha(this.colors().error, 0.2),
+        width: this.focusedRing && TvMode.isTv() ? TvMode.focusRingWidth() : 1,
+        color: this.focusedRing && TvMode.isTv() ? this.colors().error : ThemeConstants.withAlpha(this.colors().error, 0.2),
         radius: ThemeConstants.BUTTON_RADIUS
       })
       // 可聚焦：退出登录、删除等危险操作入口也要能被遥控器选中
@@ -43,15 +45,13 @@ export struct DangerButton {
       .stateStyles({
         pressed: {
           .backgroundColor(this.colors().errorLightPressed)
-        },
-        // 非电视时保持常态 1vp 描边（焦点环宽度为 0），避免点一下边框消失
-        focused: {
-          .border({
-            width: TvMode.isTv() ? TvMode.focusRingWidth() : 1,
-            color: this.colors().error,
-            radius: ThemeConstants.BUTTON_RADIUS
-          })
         }
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
       })
       .onClick(() => {
         if (this.buttonEnabled) {

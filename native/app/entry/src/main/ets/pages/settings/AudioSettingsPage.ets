@@ -31,6 +31,8 @@ import { EmptyState } from '../../components/EmptyState';
 @Entry
 @Component
 struct AudioSettingsPage {
+
+  @State private focusedRing: boolean = false;
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private actionMessage: string = '';
@@ -188,14 +190,19 @@ struct AudioSettingsPage {
           .id('audio-lang-any')
           .focusable(true)
           .stateStyles({
-            focused: {
-              .border({
-                width: TvMode.focusRingWidth(),
-                color: this.colors().brandPrimary,
-                radius: ThemeConstants.CHIP_RADIUS
-              })
-            }
-          })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: ThemeConstants.CHIP_RADIUS
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
           .onClick(() => {
             this.pickLanguage(null);
           })
@@ -231,14 +238,19 @@ struct AudioSettingsPage {
               .padding({ top: 10, bottom: 10 })
               .focusable(true)
               .stateStyles({
-                focused: {
-                  .border({
-                    width: TvMode.focusRingWidth(),
-                    color: this.colors().brandPrimary,
-                    radius: ThemeConstants.CHIP_RADIUS
-                  })
-                }
-              })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: ThemeConstants.CHIP_RADIUS
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
               .onClick(() => {
                 this.pickLanguage(choice);
               })
@@ -261,14 +273,19 @@ struct AudioSettingsPage {
         .backgroundColor(this.colors().surfacePressed)
         .fontColor(this.colors().textPrimary)
         .stateStyles({
-          focused: {
-            .border({
-              width: TvMode.focusRingWidth(),
-              color: this.colors().brandPrimary,
-              radius: 8
-            })
-          }
-        })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
         .onClick(() => {
           this.sheet = '';
           this.sheetFilter = '';

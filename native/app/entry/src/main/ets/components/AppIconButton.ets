@@ -28,6 +28,8 @@ export struct AppIconButton {
   /** 供焦点控制器 requestFocus 使用的组件 id（电视上把光标放到该按钮） */
   @Prop controlId: string = '';
   onTap: () => void = () => {};
+  /** 焦点环显式状态（stateStyles.focused 本平台只加不清，见 MediaCard.focusedRing） */
+  @State private focusedRing: boolean = false;
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
@@ -94,14 +96,19 @@ export struct AppIconButton {
     .stateStyles({
       pressed: {
         .backgroundColor(this.pressedBackground())
-      },
-      focused: {
-        .border({
-          width: TvMode.focusRingWidth(),
-          color: this.colors().brandPrimary,
-          radius: this.buttonSize / 2
-        })
       }
+    })
+    // 焦点环显式驱动（不用 stateStyles.focused：只加不清）
+    .border({
+      width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: this.buttonSize / 2
+    })
+    .onFocus(() => {
+      this.focusedRing = true;
+    })
+    .onBlur(() => {
+      this.focusedRing = false;
     })
     .onClick(() => {
       this.onTap();

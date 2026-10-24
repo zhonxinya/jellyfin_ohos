@@ -42,6 +42,13 @@ export struct PageHeader {
    * 会在数据到位后另行 requestFocus，后到的焦点覆盖这里的返回按钮。
    */
   @Prop autoFocusBack: boolean = true;
+  /**
+   * 稳定的返回按钮 id（可选）。
+   *
+   * 默认 backId 用模块级自增序号，页面外拿不到具体值；网格首行卡片 UP 逃逸
+   * （MediaCollectionView.escapeUpTargetId）需要一个**可预测的 id**，页面传本属性覆盖。
+   */
+  @Prop backControlId: string = '';
   private backId: string = nextHeaderId();
   onBack: () => void = () => {};
   @BuilderParam action: () => void = this.defaultAction;
@@ -69,7 +76,7 @@ export struct PageHeader {
             icon: $r('sys.symbol.chevron_left'),
             variant: 'ghost',
             iconSize: 18,
-            controlId: this.backId,
+            controlId: this.backControlId.length > 0 ? this.backControlId : this.backId,
             onTap: () => {
               this.onBack();
             }

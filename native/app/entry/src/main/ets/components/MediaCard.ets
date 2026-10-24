@@ -52,6 +52,14 @@ export struct MediaCard {
    */
   onBlurred: () => void = () => {};
   /**
+   * UP 键边界逃逸（返回 true 表示已处理）。
+   *
+   * 为什么需要：媒体库页的分类页签/工具行在网格上方，但引擎方向键被
+   * Refresh{Grid} 边界挡住，首行卡片 UP 上不去 —— 集合只在首行卡片上
+   * 传 true（见 MediaCollectionView.onEscapeUp），其余行返回 false 交回引擎。
+   */
+  onUpPressed: () => boolean = () => false;
+  /**
    * 长按（弹出条目操作菜单：播放/收藏/标记已看/加入播放列表）。
    *
    * 为什么要有它：媒体库里管理观看状态原来必须"进详情页 → 操作 → 返回"，
@@ -298,6 +306,11 @@ export struct MediaCard {
     // 续播是这个场景下用户的主操作（对齐主流电视端 Jellyfin/Netflix），
     // 详情页改由菜单键（=长按）里的「查看详情」进入。
     .onKeyEvent((event: KeyEvent) => {
+      if (event.type === KeyType.Down && event.keyCode === TvMode.KEY_DPAD_UP
+        && this.onUpPressed()) {
+        event.stopPropagation();
+        return;
+      }
       if (TvMode.handleConfirmKey(event, () => {
         if (TvMode.isTv() && this.quickPlay) {
           this.onQuickPlay();

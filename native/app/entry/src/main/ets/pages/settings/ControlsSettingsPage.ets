@@ -14,6 +14,8 @@ import { JsonUtil } from '../../common/JsonUtil';
 @Entry
 @Component
 export struct ControlsSettingsPage {
+
+  @State private focusedRing: boolean = false;
   @State private gamepad: boolean = false;
   @State private smoothScroll: boolean = true;
   @State private loading: boolean = true;
@@ -89,14 +91,19 @@ export struct ControlsSettingsPage {
     .alignItems(VerticalAlign.Center)
     .focusable(true)
     .stateStyles({
-      focused: {
-        .border({
-          width: TvMode.focusRingWidth(),
-          color: this.colors().brandPrimary,
-          radius: 8
-        })
-      }
-    })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
     .onKeyEvent((event: KeyEvent) => {
       if (TvMode.handleConfirmKey(event, () => {
         onChange(!isOn);
@@ -173,14 +180,19 @@ export struct ControlsSettingsPage {
               .enabled(!this.saving)
               .margin({ top: 12 })
               .stateStyles({
-                focused: {
-                  .border({
-                    width: TvMode.focusRingWidth(),
-                    color: this.colors().textPrimary,
-                    radius: 8
-                  })
-                }
-              })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
               .onClick(() => {
                 this.save();
               })

@@ -134,6 +134,7 @@ struct FilterBrowsePage {
   build() {
     Column() {
       PageHeader({
+        backControlId: 'filterbrowse-header-back',
         title: this.title,
         onBack: () => {
           router.back();
@@ -156,6 +157,7 @@ struct FilterBrowsePage {
         }
       } else {
         MediaCollectionView({
+            escapeUpTargetId: 'filterbrowse-header-back',
           items: $items,
           viewMode: 'grid',
           loadingMore: this.loadingMore,

@@ -620,6 +620,14 @@ export struct LibraryContentView {
           ChipButton({
             label: label,
             selected: this.libraryTabIndex === index,
+            // 供 UP 逃逸后回焦选中 chip（见 MediaCollectionView.onEscapeUp）
+            controlId: `library-chip-${index}`,
+            onUpPressed: (): boolean => {
+              // 分类页签 ↑ 去工具行（筛选按钮）：引擎方向键被 Scroll 边界挡住，显式逃逸；
+              // 同样用带重试通道（单发会静默失效，见下方 onEscapeUp 注释）
+              TvMode.requestFocusActivateRetry(this.getUIContext(), 'library-filter-open');
+              return true;
+            },
             onTap: () => {
               this.libraryTabIndex = index;
               this.reload();
@@ -686,6 +694,7 @@ export struct LibraryContentView {
           })
           TextButton({
             label: '排序',
+            controlId: 'library-sort',
             onTap: () => {
               this.openSortMenu();
             }
@@ -730,6 +739,13 @@ export struct LibraryContentView {
             focusFirst: true,
             // 从详情页返回时让卡片列表把焦点还回上次落点
             restoreTick: this.restoreTick,
+            // 首行卡片 UP 逃逸到分类页签（引擎方向键被 Refresh 边界挡住）
+            onEscapeUp: (): boolean => {
+              // 真机 1001064 实锤：chip 单发 requestFocus 静默失效（卡片初始申请曾抛
+              // 150002 后重试才成功）—— 逃逸也用确认式带重试的通道
+              TvMode.requestFocusActivateRetry(this.getUIContext(), `library-chip-${this.libraryTabIndex}`);
+              return true;
+            },
             // 下拉刷新：静默重载第一页，刷新期间保留现有内容
             onRefresh: (): Promise<void> => this.pullRefresh(),
             onItemTap: (item: MediaItem) => {

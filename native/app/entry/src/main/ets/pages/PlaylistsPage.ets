@@ -114,6 +114,7 @@ struct PlaylistsPage {
         .width('100%')
         .padding({ left: 16, right: 16, bottom: 8 })
         MediaCollectionView({
+            escapeUpTargetId: 'playlists-header-back',
           items: $items,
           viewMode: this.viewMode,
           loadingMore: false,

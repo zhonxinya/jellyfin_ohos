@@ -41,6 +41,8 @@ const SHEET_GROUPED = 'grouped';
 @Entry
 @Component
 struct HomeSettingsPage {
+
+  @State private focusedRing: boolean = false;
   private base: LibraryOptionSet = new LibraryOptionSet(null);
 
   @State private status: string = UiState.LOADING;
@@ -344,14 +346,19 @@ struct HomeSettingsPage {
         .padding(8)
         .focusable(true)
         .stateStyles({
-          focused: {
-            .border({
-              width: TvMode.focusRingWidth(),
-              color: this.colors().brandPrimary,
-              radius: 6
-            })
-          }
-        })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 6
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
         .onClick(() => {
           this.move(index, -1);
         })
@@ -370,14 +377,19 @@ struct HomeSettingsPage {
         .margin({ left: 4 })
         .focusable(true)
         .stateStyles({
-          focused: {
-            .border({
-              width: TvMode.focusRingWidth(),
-              color: this.colors().brandPrimary,
-              radius: 6
-            })
-          }
-        })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 6
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
         .onClick(() => {
           this.move(index, 1);
         })
@@ -433,14 +445,19 @@ struct HomeSettingsPage {
             .padding({ top: 8, bottom: 8 })
             .focusable(true)
             .stateStyles({
-              focused: {
-                .border({
-                  width: TvMode.focusRingWidth(),
-                  color: this.colors().brandPrimary,
-                  radius: 8
-                })
-              }
-            })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
             .onKeyEvent((event: KeyEvent) => {
               if (TvMode.handleConfirmKey(event, () => {
                 this.applySheetSelection(view.id, !this.contains(this.sheetSelected(), view.id));
@@ -461,14 +478,19 @@ struct HomeSettingsPage {
         .fontColor(this.colors().onBrand)
         .id('home-sheet-done')
         .stateStyles({
-          focused: {
-            .border({
-              width: TvMode.focusRingWidth(),
-              color: this.colors().textPrimary,
-              radius: 8
-            })
-          }
-        })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
         .onClick(() => {
           this.sheet = '';
         })
@@ -638,14 +660,19 @@ struct HomeSettingsPage {
               .fontColor(this.colors().onBrand)
               .enabled(!this.saving && this.isDirty())
               .stateStyles({
-                focused: {
-                  .border({
-                    width: TvMode.focusRingWidth(),
-                    color: this.colors().textPrimary,
-                    radius: 8
-                  })
-                }
-              })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
               .onClick(() => {
                 this.save();
               })

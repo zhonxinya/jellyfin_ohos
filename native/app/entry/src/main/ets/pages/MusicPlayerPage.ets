@@ -34,6 +34,8 @@ const kSyncMs: number = 500;
 @Entry
 @Component
 struct MusicPlayerPage {
+
+  @State private focusedRing: boolean = false;
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private note: string = '';
@@ -177,10 +179,18 @@ struct MusicPlayerPage {
       .focusable(true)
       .stateStyles({
         // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
-        focused: {
-          .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary,
-        radius: 26 })
-        }
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        radius: 26
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
       })
       .onClick(() => {
         this.service.playPrev();
@@ -205,10 +215,18 @@ struct MusicPlayerPage {
       .focusable(true)
       .stateStyles({
         // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
-        focused: {
-          .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary,
-        radius: 34 })
-        }
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        radius: 34
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
       })
       .onAppear(() => {
         TvMode.requestFocus(this.getUIContext(), 'music-play');
@@ -235,10 +253,18 @@ struct MusicPlayerPage {
       .focusable(true)
       .stateStyles({
         // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
-        focused: {
-          .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary,
-        radius: 26 })
-        }
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        radius: 26
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
       })
       .onClick(() => {
         this.service.playNext();

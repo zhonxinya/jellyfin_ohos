@@ -39,6 +39,19 @@ export struct ChipButton {
   /** 供焦点控制器 requestFocus 使用的组件 id（弹层打开时把光标放到第一个 chip） */
   @Prop controlId: string = '';
   onTap: () => void = () => {};
+  /**
+   * UP 键边界逃逸（返回 true 表示已处理）：chip 行上方还有工具行、且引擎方向键
+   * 被 Scroll/Refresh 边界挡住的场景（媒体库分类页签 ↑ 去筛选/排序那排）。
+   */
+  onUpPressed: () => boolean = () => false;
+  /**
+   * 焦点环显式状态。
+   *
+   * 为什么不用 `stateStyles.focused`：ArkUI-X 的 Android 适配层上它**只加不清** ——
+   * 实测媒体库分类页签/筛选面板里，焦点移走后旧 chip 的品牌色描边永久残留，
+   * 一排 chip 同时挂环（v1001062 修复）。改由 `onFocus`/`onBlur` 驱动。
+   */
+  @State private focusedRing: boolean = false;
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
@@ -84,10 +97,14 @@ export struct ChipButton {
     .padding({ left: 14, right: 14 })
     .backgroundColor(this.chipBackground())
     .border({
-      width: 1,
-      color: this.isDanger()
-        ? this.colors().errorLight
-        : (this.selected ? this.colors().brandPrimary : this.colors().divider),
+      // 焦点态：描边加粗并换成品牌色（仅电视；非电视保持 1vp 常态描边，
+      // 否则点一下 chip 边框会直接消失）
+      width: this.focusedRing && TvMode.isTv() ? TvMode.focusRingWidth() : 1,
+      color: this.focusedRing && TvMode.isTv()
+        ? this.colors().brandPrimary
+        : (this.isDanger()
+          ? this.colors().errorLight
+          : (this.selected ? this.colors().brandPrimary : this.colors().divider)),
       radius: ThemeConstants.CHIP_RADIUS
     })
     .shadow(this.selected && !this.isDanger()
@@ -102,27 +119,24 @@ export struct ChipButton {
           : (this.selected
             ? this.colors().brandPrimaryPressed
             : this.colors().chipBackgroundPressed))
-      },
-      // 焦点态（遥控器光标）：描边加粗并换成品牌色。
-      // 非电视设备的焦点环宽度是 0，必须回退成常态的 1vp 描边，
-      // 否则点一下 chip 边框会直接消失。
-      focused: {
-        .border({
-          width: TvMode.isTv() ? TvMode.focusRingWidth() : 1,
-          color: TvMode.isTv()
-            ? this.colors().brandPrimary
-            : (this.isDanger()
-              ? this.colors().errorLight
-              : (this.selected ? this.colors().brandPrimary : this.colors().divider)),
-          radius: ThemeConstants.CHIP_RADIUS
-        })
       }
+    })
+    .onFocus(() => {
+      this.focusedRing = true;
+    })
+    .onBlur(() => {
+      this.focusedRing = false;
     })
     .onClick(() => {
       this.onTap();
     })
     // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
     .onKeyEvent((event: KeyEvent) => {
+      if (event.type === KeyType.Down && event.keyCode === TvMode.KEY_DPAD_UP
+        && this.onUpPressed()) {
+        event.stopPropagation();
+        return;
+      }
       if (TvMode.handleConfirmKey(event, () => {
         this.onTap();
       })) {

@@ -14,6 +14,8 @@ import { PrivacyConsentDialog } from '../components/PrivacyConsentDialog';
 @Entry
 @Component
 struct SplashPage {
+
+  @State private focusedRing: boolean = false;
   @State private status: string = UiState.LOADING;
   @State private message: string = '正在恢复会话…';
   /** 未同意隐私政策时先展示同意弹窗，同意前不进行任何信息处理与网络请求 */
@@ -180,14 +182,19 @@ struct SplashPage {
           // 错误态是启动链路上唯一的可操作项：电视上必须能落焦并按确定键重试
           .focusable(true)
           .stateStyles({
-            focused: {
-              .border({
-                width: TvMode.focusRingWidth(),
-                color: this.colors().textPrimary,
-                radius: 8
-              })
-            }
-          })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
           .onAppear(() => {
             TvMode.requestFocus(this.getUIContext(), 'splash-retry');
           })

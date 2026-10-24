@@ -27,6 +27,8 @@ export class AdminConfigField {
  */
 @Component
 export struct AdminConfigEditor {
+
+  @State private focusedRing: boolean = false;
   @Prop draft: ESObject | null = null;
   @Prop fields: AdminConfigField[] = [];
   @Prop saving: boolean = false;
@@ -83,13 +85,18 @@ export struct AdminConfigEditor {
       .alignItems(VerticalAlign.Center)
       .focusable(field.type === 'toggle' && !this.saving)
       .stateStyles({
-        focused: {
-          .border({
-            width: TvMode.focusRingWidth(),
-            color: this.colors().brandPrimary,
-            radius: 8
-          })
-        }
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
       })
       .onKeyEvent((event: KeyEvent) => {
         if (field.type !== 'toggle') {
@@ -160,10 +167,19 @@ export struct AdminConfigEditor {
         .focusable(true)
         .stateStyles({
           // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
-          focused: {
-            .border({ width: TvMode.focusRingWidth(), color: this.colors().textPrimary, radius: 8 })
-          }
-        })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
         .onClick(() => {
           this.onSave();
         })

@@ -13,6 +13,8 @@ const DRAFT_URL: string = 'server.url';
 @Entry
 @Component
 struct ServerPage {
+
+  @State private focusedRing: boolean = false;
   // 注意：这里刻意**不用 @State**。TextInput 的 text 绑 @State + onChange 回写会让
   // 每敲一个字符都触发整页重建：重建会重新注册 onSubmit 回调并释放旧回调对象，
   // 而 ArkUI-X 引擎内部仍持有旧回调指针，按「完成/回车」时回调已悬空 —— 实测在
@@ -106,14 +108,19 @@ struct ServerPage {
           .border({ width: 1, color: this.colors().divider, radius: ThemeConstants.COVER_RADIUS })
           .enterKeyType(EnterKeyType.Done)
           .stateStyles({
-            focused: {
-              .border({
-                width: TvMode.isTv() ? 2 : 1,
-                color: this.colors().brandPrimary,
-                radius: ThemeConstants.COVER_RADIUS
-              })
-            }
-          })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.isTv() ? 2 : 1 : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: ThemeConstants.COVER_RADIUS
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
           // 输入框会吞掉方向键做光标移动，DOWN 要能走到「继续」
           .onKeyEvent((event: KeyEvent) => {
             if (TvMode.handleInputVerticalNav(this.getUIContext(), event, '', 'server-continue')) {

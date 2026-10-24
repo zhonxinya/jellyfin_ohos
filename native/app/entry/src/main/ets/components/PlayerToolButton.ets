@@ -32,6 +32,8 @@ export struct PlayerToolButton {
    * 给一个统一下限后，同一行内按钮宽度接近，换行也显得整齐。
    */
   @Prop minWidth: number = 0;
+  /** 焦点环显式状态（stateStyles.focused 本平台只加不清，见 MediaCard.focusedRing） */
+  @State private focusedRing: boolean = false;
   onTap: () => void = () => {};
 
   private colors(): ThemeColors {
@@ -89,8 +91,8 @@ export struct PlayerToolButton {
     .padding({ left: 14, right: 14 })
     .backgroundColor(this.resolvedBackground())
     .border({
-      width: this.transparent ? 0 : 0.5,
-      color: this.selected ? this.colors().brandPrimary : this.colors().divider,
+      width: this.focusedRing && TvMode.isTv() ? TvMode.focusRingWidth() : (this.transparent ? 0 : 0.5),
+      color: this.focusedRing || this.selected ? this.colors().brandPrimary : this.colors().divider,
       radius: ThemeConstants.CARD_RADIUS
     })
     .stateStyles({
@@ -98,14 +100,13 @@ export struct PlayerToolButton {
         .backgroundColor(this.selected
           ? this.colors().brandPrimaryPressed
           : this.colors().surfacePressed)
-      },
-      focused: {
-        .border({
-          width: TvMode.isTv() ? TvMode.focusRingWidth() : (this.transparent ? 0 : 0.5),
-          color: this.colors().brandPrimary,
-          radius: ThemeConstants.CARD_RADIUS
-        })
       }
+    })
+    .onFocus(() => {
+      this.focusedRing = true;
+    })
+    .onBlur(() => {
+      this.focusedRing = false;
     })
     // 可聚焦：播放页底部工具行要能用遥控器操作
     .focusable(true)

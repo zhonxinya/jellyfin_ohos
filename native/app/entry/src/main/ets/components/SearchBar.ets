@@ -32,6 +32,10 @@ export struct SearchBar {
     return AppViewModel.getInstance().colors();
   }
 
+  /** 输入框/清除按钮焦点态（stateStyles.focused 本平台只加不清，显式驱动） */
+  @State private inputFocused: boolean = false;
+  @State private clearFocused: boolean = false;
+
   build() {
     Row({ space: 8 }) {
       // 非受控：不传 text（理由见 ServerPage 的说明）
@@ -46,19 +50,16 @@ export struct SearchBar {
         .backgroundColor(this.colors().cardBackground)
         .caretColor(this.colors().brandPrimary)
         .border({
-          width: 1,
-          color: this.colors().divider,
+          width: this.inputFocused && TvMode.isTv() ? 2 : 1,
+          color: this.inputFocused && TvMode.isTv() ? this.colors().brandPrimary : this.colors().divider,
           radius: ThemeConstants.BUTTON_RADIUS
         })
         .padding({ left: 16, right: 16 })
-        .stateStyles({
-          focused: {
-            .border({
-              width: TvMode.isTv() ? 2 : 1,
-              color: this.colors().brandPrimary,
-              radius: ThemeConstants.BUTTON_RADIUS
-            })
-          }
+        .onFocus(() => {
+          this.inputFocused = true;
+        })
+        .onBlur(() => {
+          this.inputFocused = false;
         })
         .onChange((value: string) => {
           this.onChange(value);
@@ -98,14 +99,18 @@ export struct SearchBar {
           .stateStyles({
             pressed: {
               .backgroundColor(this.colors().surfacePressed)
-            },
-            focused: {
-              .border({
-                width: TvMode.focusRingWidth(),
-                color: this.colors().brandPrimary,
-                radius: 16
-              })
             }
+          })
+          .border({
+            width: this.clearFocused ? TvMode.focusRingWidth() : 0,
+            color: this.colors().brandPrimary,
+            radius: 16
+          })
+          .onFocus(() => {
+            this.clearFocused = true;
+          })
+          .onBlur(() => {
+            this.clearFocused = false;
           })
           .onClick(() => {
             this.onClear();

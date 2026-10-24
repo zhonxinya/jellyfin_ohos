@@ -127,6 +127,7 @@ struct BrowsePage {
   build() {
     Column() {
       PageHeader({
+        backControlId: 'browse-header-back',
         title: this.title,
         onBack: () => {
           router.back();
@@ -164,6 +165,7 @@ struct BrowsePage {
         }
       } else {
           MediaCollectionView({
+            escapeUpTargetId: 'browse-header-back',
             items: $items,
             viewMode: this.viewMode,
             loadingMore: this.loadingMore,

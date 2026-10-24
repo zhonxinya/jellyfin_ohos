@@ -18,6 +18,8 @@ export struct SecondaryButton {
   @Prop controlId: string = '';
   onTap: () => void = () => {};
 
+  @State private focusedRing: boolean = false;
+
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
   }
@@ -42,8 +44,8 @@ export struct SecondaryButton {
       .padding({ left: this.horizontalPadding(), right: this.horizontalPadding() })
       .backgroundColor(this.colors().brandPrimaryLight)
       .border({
-        width: 1,
-        color: ThemeConstants.withAlpha(this.colors().brandPrimary, 0.4),
+        width: this.focusedRing ? TvMode.focusRingWidth() : 1,
+        color: this.focusedRing ? this.colors().brandPrimary : ThemeConstants.withAlpha(this.colors().brandPrimary, 0.4),
         radius: ThemeConstants.BUTTON_RADIUS
       })
       // 可聚焦：遥控器要能把光标移到次级按钮上（更换服务器/取消这类操作）
@@ -51,14 +53,13 @@ export struct SecondaryButton {
       .stateStyles({
         pressed: {
           .backgroundColor(this.colors().brandPrimaryLightPressed)
-        },
-        focused: {
-          .border({
-            width: TvMode.focusRingWidth(),
-            color: this.colors().brandPrimary,
-            radius: ThemeConstants.BUTTON_RADIUS
-          })
         }
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
       })
       .onClick(() => {
         if (this.buttonEnabled) {

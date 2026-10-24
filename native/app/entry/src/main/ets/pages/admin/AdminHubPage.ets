@@ -23,6 +23,8 @@ interface AdminGroup {
 @Entry
 @Component
 struct AdminHubPage {
+
+  @State private focusedRing: boolean = false;
   private groups: AdminGroup[] = [
 
     {
@@ -200,15 +202,20 @@ struct AdminHubPage {
     .stateStyles({
       pressed: {
         .backgroundColor(this.colors().surfacePressed)
-      },
-      focused: {
-        .border({
-          width: TvMode.focusRingWidth(),
-          color: this.colors().brandPrimary,
-          radius: 8
-        })
       }
-    })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
     .onClick(() => {
       this.openLink(link);
     })
