@@ -54,6 +54,10 @@ export struct MediaCard {
    *
    * 只有"继续观看 / 接下来"这类带进度的列表才需要：用户的目标是**接着看**，
    * 而不是先进详情页再点一次播放。默认关闭，其它列表的观感不受影响。
+   *
+   * 电视上的完整语义（仅本参数为 true 的卡片生效）：
+   * - 圆钮只在卡片持有焦点时浮现（常驻的 78vp 实心圆会盖住小卡片近半封面）；
+   * - 圆钮本身不参与焦点，确定键在卡片上直接快捷播放，详情页走菜单键里的「查看详情」。
    */
   @Prop quickPlay: boolean = false;
   onQuickPlay: () => void = () => {};
@@ -66,6 +70,8 @@ export struct MediaCard {
    * 改成 `onFocus`/`onBlur` 驱动的显式状态后，边框与放大都跟着真实焦点走。
    */
   @State private focusedRing: boolean = false;
+  /** 快捷播放圆钮自身是否持有焦点（手机端触屏用不到；电视端圆钮不参与焦点） */
+  @State private quickFocused: boolean = false;
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
@@ -138,7 +144,14 @@ export struct MediaCard {
         // 快捷继续播放：叠在封面中央的圆形按钮（点它直接起播，点卡片其它区域仍进详情页）。
         // 外层 Stack 用 Center 对齐覆盖整张封面 —— 外层 Stack 的 alignContent 是 TopEnd（给徽标用），
         // 直接放按钮会被摆到右上角。
-        if (this.quickPlay) {
+        //
+        // 电视上的差异（见 quickPlay 上的说明）：
+        // - **仅焦点态显示**：78vp 的实心圆常驻会盖住小卡片近半封面，改为卡片聚焦时才浮现
+        //   （它叠在 Stack 上、不参与布局，出现/消失不抖动）；
+        // - **不单独抢焦点**（`focusable(false)`）：圆钮可聚焦时，网格里的 DOWN 会被
+        //   卡片中央的圆钮截走，纵向导航要多按一次才能到下一行；
+        // - 确定键在电视上直接快捷播放（见 GridMode 根部 onKeyEvent），圆钮只是视觉提示。
+        if (this.quickPlay && (!TvMode.isTv() || this.focusedRing || this.quickFocused)) {
           Stack({ alignContent: Alignment.Center }) {
             Button({ type: ButtonType.Circle, stateEffect: true }) {
               SymbolGlyph($r('sys.symbol.play_fill'))
@@ -149,21 +162,24 @@ export struct MediaCard {
             .height(quickPlaySize())
             .backgroundColor(this.colors().brandPrimary)
             .shadow({ radius: 10, color: this.colors().shadowColor, offsetX: 0, offsetY: 3 })
-            // 可聚焦：电视上「继续播放」是比进详情更常用的动作，要能单独选中
-            .focusable(true)
-            .stateStyles({
-              focused: {
-                .border({
-                  width: TvMode.focusRingWidth(),
-                  color: this.colors().textPrimary,
-                  radius: 28
-                })
-              }
+            // 手机上保留独立可聚焦（触屏设备焦点环不出现，无视觉影响）；
+            // 电视上不可聚焦，理由见上方注释
+            .focusable(!TvMode.isTv())
+            .border({
+              width: this.quickFocused ? TvMode.focusRingWidth() : 0,
+              color: this.colors().textPrimary,
+              radius: quickPlaySize() / 2
+            })
+            .onFocus(() => {
+              this.quickFocused = true;
+            })
+            .onBlur(() => {
+              this.quickFocused = false;
             })
             .onClick(() => {
               this.onQuickPlay();
             })
-            // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+            // 遥控器确定键：手机端不会收到（圆钮在电视上不可聚焦）
             .onKeyEvent((event: KeyEvent) => {
               if (TvMode.handleConfirmKey(event, () => {
                 this.onQuickPlay();
@@ -174,6 +190,8 @@ export struct MediaCard {
           }
           .width('100%')
           .height('100%')
+          // 焦点态浮现/退出带一个淡入淡出（电视上每次移动光标都是硬切，观感生硬）
+          .animation({ duration: 120, curve: Curve.EaseOut })
         }
       }
       .width(this.cardWidth)
@@ -245,10 +263,17 @@ export struct MediaCard {
     .onBlur(() => {
       this.focusedRing = false;
     })
-    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）。
+    // 电视上的例外：「继续观看」类卡片（quickPlay=true）确定键直接快捷播放 ——
+    // 续播是这个场景下用户的主操作（对齐主流电视端 Jellyfin/Netflix），
+    // 详情页改由菜单键（=长按）里的「查看详情」进入。
     .onKeyEvent((event: KeyEvent) => {
       if (TvMode.handleConfirmKey(event, () => {
-        this.onTap();
+        if (TvMode.isTv() && this.quickPlay) {
+          this.onQuickPlay();
+        } else {
+          this.onTap();
+        }
       })) {
         event.stopPropagation();
       } else if (TvMode.handleMenuKey(event, () => {

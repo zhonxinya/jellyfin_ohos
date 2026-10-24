@@ -8,6 +8,7 @@ import { AppViewModel } from '../viewmodel/AppViewModel';
 import { MusicPlayback, MusicPlaybackState } from '../common/MusicPlayback';
 import { AppIconButton } from '../components/AppIconButton';
 import { ShellTab } from '../components/ShellTab';
+import { ShellDrawerItem } from '../components/ShellDrawerItem';
 import { AppTopBar } from '../components/AppTopBar';
 import { JellyfinImage } from '../components/JellyfinImage';
 import { HomePage } from './HomePage';
@@ -100,6 +101,8 @@ struct MainShell {
   @State private miniArtist: string = '';
   @State private miniCover: string = '';
   @State private miniPlaying: boolean = false;
+  /** 迷你条信息区是否持有遥控器焦点（显式状态驱动焦点环，见类内说明） */
+  @State private miniInfoFocused: boolean = false;
   private miniTimer: number = -1;
 
   aboutToAppear(): void {
@@ -351,45 +354,56 @@ struct MainShell {
         .color(this.colors().divider)
         .strokeWidth(0.5)
       Row({ space: TvMode.sz(8) }) {
-        Row({ space: TvMode.sz(10) }) {
-          JellyfinImage({
-            url: this.miniCover,
-            imgWidth: TvMode.sz(40),
-            imgHeight: TvMode.sz(40),
-            cornerRadius: 6,
-            placeholderIcon: 'music'
-          })
-          Column({ space: 2 }) {
-            Text(this.miniTitle)
-              .fontSize(ThemeConstants.META_MEDIUM)
-              .fontColor(this.colors().textPrimary)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%')
-            if (this.miniArtist.length > 0) {
-              Text(this.miniArtist)
-                .fontSize(ThemeConstants.LABEL_SMALL)
-                .fontColor(this.colors().textSecondary)
+        // 信息区根用 `Button` 而不是 `Row`：可聚焦容器（Row/Column）不登记焦点
+        // （`focusControl.requestFocus` 对它返回 false，遥控器永远落不上去），
+        // 与 `ShellTab` / `ShellDrawerItem` 同一修法；焦点环也改显式状态驱动
+        // （`stateStyles.focused` 在本平台只加不清）。
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          Row({ space: TvMode.sz(10) }) {
+            JellyfinImage({
+              url: this.miniCover,
+              imgWidth: TvMode.sz(40),
+              imgHeight: TvMode.sz(40),
+              cornerRadius: 6,
+              placeholderIcon: 'music'
+            })
+            Column({ space: 2 }) {
+              Text(this.miniTitle)
+                .fontSize(ThemeConstants.META_MEDIUM)
+                .fontColor(this.colors().textPrimary)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
+              if (this.miniArtist.length > 0) {
+                Text(this.miniArtist)
+                  .fontSize(ThemeConstants.LABEL_SMALL)
+                  .fontColor(this.colors().textSecondary)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+              }
             }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
           }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
+          .width('100%')
+          .height('100%')
+          .padding({ left: 4, right: 4 })
         }
         .layoutWeight(1)
         .height('100%')
-        // 可聚焦：迷你条的「回到播放页」也要能被遥控器选中
-        .focusable(true)
-        .stateStyles({
-          focused: {
-            .border({
-              width: TvMode.focusRingWidth(),
-              color: this.colors().brandPrimary,
-              radius: 8
-            })
-          }
+        .padding(0)
+        .backgroundColor(this.miniInfoFocused ? this.colors().surfacePressed : Color.Transparent)
+        .border({
+          width: this.miniInfoFocused ? TvMode.focusRingWidth() : 0,
+          color: this.colors().brandPrimary,
+          radius: TvMode.sz(8)
+        })
+        .onFocus(() => {
+          this.miniInfoFocused = true;
+        })
+        .onBlur(() => {
+          this.miniInfoFocused = false;
         })
         .onClick(() => {
           this.openMusicPlayer();
@@ -438,13 +452,13 @@ struct MainShell {
   }
 
   /**
-   * 标签项已抽成独立组件 `components/ShellTab`。
+   * 标签项与抽屉行都已抽成独立组件 `components/ShellTab` / `components/ShellDrawerItem`。
    *
    * 为什么不能留在这里当 `@Builder`：ArkUI-X 的 Android 引擎上 `@Builder` 生成的节点
    * **不会登记进焦点树**（同一个 id 用 `focusControl.requestFocus` 查，build() 根节点返回 true、
-   * `@Builder` 里的页签返回 false），遥控器因此永远没有落点。
+   * `@Builder` 里的页签/抽屉行返回 false），遥控器因此永远没有落点。
+   * 此外可聚焦容器（Row/Column）同样不登记焦点，两者必须都以 `Button` 为根。
    */
-
 
   private openSearch(): void {
     this.drawerOpen = false;
@@ -459,51 +473,6 @@ struct MainShell {
   private pushPage(url: string): void {
     this.drawerOpen = false;
     router.pushUrl({ url: url });
-  }
-
-  /** 抽屉行：52vp / 图标 20fp / 标题 16fp，按下态 surface_pressed（对齐参考项目设置行） */
-  @Builder
-  DrawerItem(label: string, icon: Resource, onTap: () => void, controlId: string) {
-    Row({ space: TvMode.sz(14) }) {
-      SymbolGlyph(icon)
-        .fontSize(ThemeConstants.ICON_LARGE)
-        .fontColor([this.colors().textSecondary])
-        .width(TvMode.sz(28))
-      Text(label)
-        .fontSize(ThemeConstants.TITLE_MEDIUM)
-        .fontColor(this.colors().textPrimary)
-        .layoutWeight(1)
-    }
-    .id(controlId)
-    .width('100%')
-    // 抽屉行高随形态放大：手机上 52vp，电视上 73vp（遥控器落点要够大）
-    .height(TvMode.sz(52))
-    .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING })
-    .backgroundColor(Color.Transparent)
-    // 可聚焦：抽屉打开后必须能立刻用方向键选条目（否则焦点还停在已滑出的遮罩上）
-    .focusable(true)
-    .stateStyles({
-      pressed: {
-        .backgroundColor(this.colors().surfacePressed)
-      },
-      focused: {
-        .backgroundColor(this.colors().surfacePressed)
-        .border({
-          width: TvMode.focusRingWidth(),
-          color: this.colors().brandPrimary,
-          radius: 8
-        })
-      }
-    })
-    .onClick(onTap)
-    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
-    .onKeyEvent((event: KeyEvent) => {
-      if (TvMode.handleConfirmKey(event, () => {
-        onTap();
-      })) {
-        event.stopPropagation();
-      }
-    })
   }
 
   @Builder
@@ -540,36 +509,90 @@ struct MainShell {
       .alignItems(VerticalAlign.Center)
 
       this.DrawerDivider()
-      this.DrawerItem('首页', $r('sys.symbol.square_grid_2x2'), () => {
-        this.selectTab(0);
-        this.closeDrawer();
-      }, 'drawer-first')
-      this.DrawerItem('媒体库', $r('sys.symbol.rectangle_stack'), () => {
-        this.selectTab(0);
-        this.closeDrawer();
-      }, '')
+      ShellDrawerItem({
+        controlId: 'drawer-first',
+        icon: $r('sys.symbol.square_grid_2x2'),
+        label: '首页',
+        themeTick: this.themeTick,
+        onTap: () => {
+          this.selectTab(0);
+          this.closeDrawer();
+        }
+      })
+      ShellDrawerItem({
+        icon: $r('sys.symbol.rectangle_stack'),
+        label: '媒体库',
+        themeTick: this.themeTick,
+        onTap: () => {
+          this.selectTab(0);
+          this.closeDrawer();
+        }
+      })
       this.DrawerDivider()
-      this.DrawerItem('搜索', $r('sys.symbol.magnifyingglass'), () => { this.openSearch(); }, '')
+      ShellDrawerItem({
+        icon: $r('sys.symbol.magnifyingglass'),
+        label: '搜索',
+        themeTick: this.themeTick,
+        onTap: () => {
+          this.openSearch();
+        }
+      })
       // 「视频」（短视频模式）与底部页签同一入口：抽屉里也放一个，长列表里更容易发现
-      this.DrawerItem('视频', $r('sys.symbol.play_circle'), () => {
-        this.selectTab(kVideoTabIndex);
-        this.closeDrawer();
-      }, '')
+      ShellDrawerItem({
+        icon: $r('sys.symbol.play_circle'),
+        label: '视频',
+        themeTick: this.themeTick,
+        onTap: () => {
+          this.selectTab(kVideoTabIndex);
+          this.closeDrawer();
+        }
+      })
       // 「音乐」同上（与底部页签同一入口）
-      this.DrawerItem('音乐', $r('sys.symbol.music'), () => {
-        this.selectTab(kMusicTabIndex);
-        this.closeDrawer();
-      }, '')
-      this.DrawerItem('继续观看', $r('sys.symbol.play_circle'), () => { this.pushPage('pages/ContinueWatchingPage'); }, '')
-      this.DrawerItem('播放列表', $r('sys.symbol.list_bullet'), () => { this.pushPage('pages/PlaylistsPage'); }, '')
+      ShellDrawerItem({
+        icon: $r('sys.symbol.music'),
+        label: '音乐',
+        themeTick: this.themeTick,
+        onTap: () => {
+          this.selectTab(kMusicTabIndex);
+          this.closeDrawer();
+        }
+      })
+      ShellDrawerItem({
+        icon: $r('sys.symbol.play_circle'),
+        label: '继续观看',
+        themeTick: this.themeTick,
+        onTap: () => {
+          this.pushPage('pages/ContinueWatchingPage');
+        }
+      })
+      ShellDrawerItem({
+        icon: $r('sys.symbol.list_bullet'),
+        label: '播放列表',
+        themeTick: this.themeTick,
+        onTap: () => {
+          this.pushPage('pages/PlaylistsPage');
+        }
+      })
       this.DrawerDivider()
       if (AppViewModel.getInstance().isAdmin) {
-        this.DrawerItem('控制台', $r('sys.symbol.gearshape'), () => { this.openAdmin(); }, '')
+        ShellDrawerItem({
+          icon: $r('sys.symbol.gearshape'),
+          label: '控制台',
+          themeTick: this.themeTick,
+          onTap: () => {
+            this.openAdmin();
+          }
+        })
       }
-      this.DrawerItem('设置', $r('sys.symbol.gearshape'), () => {
-        this.selectTab(kSettingsTabIndex);
-        this.closeDrawer();
-      }, '')
+      ShellDrawerItem({
+        icon: $r('sys.symbol.gearshape'),
+        label: '设置',
+        themeTick: this.themeTick,
+        onTap: () => {
+          this.selectTab(kSettingsTabIndex);
+          this.closeDrawer();
+        }
+      })
 
       Blank()
       Divider()
@@ -585,9 +608,10 @@ struct MainShell {
     .height('100%')
     .backgroundColor(this.colors().cardBackground)
     .shadow({ radius: 18, color: this.colors().shadowColor, offsetX: 4, offsetY: 0 })
-    // 抽屉是条件渲染出来的：打开后主动把光标移到第一项，否则遥控器没有落点
+    // 抽屉是条件渲染出来的：打开后主动把光标移到第一项，否则遥控器没有落点。
+    // 用带重试的申请：抽屉带滑入动画，onAppear 那一刻行节点可能还没登记进焦点树
     .onAppear(() => {
-      TvMode.requestFocus(this.getUIContext(), 'drawer-first');
+      TvMode.requestFocusRetry('drawer-first');
     })
     // 从左侧滑入/滑出（宽度固定 280；淡入淡出由外层 Row 的 transition 负责）
     .transition(TransitionEffect.translate({ x: -TvMode.sz(280) }).animation({ duration: 220, curve: Curve.EaseOut }))

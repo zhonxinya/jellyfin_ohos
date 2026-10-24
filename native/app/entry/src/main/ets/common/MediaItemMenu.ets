@@ -26,7 +26,10 @@ export class MediaItemMenu {
         { text: '播放', color: accent },
         { text: favLabel, color: accent },
         { text: playedLabel, color: accent },
-        { text: '加入播放列表', color: accent }
+        { text: '加入播放列表', color: accent },
+        // 电视上「继续观看」类卡片的确定键是直接播放（遥控器主操作），
+        // 详情页入口收进本菜单（见 MediaCard GridMode 的确定键处理）
+        { text: '查看详情', color: accent }
       ]
     }).then((result) => {
       if (result.index === 0) {
@@ -37,6 +40,8 @@ export class MediaItemMenu {
         MediaItemMenu.togglePlayed(ctx, item, onChanged);
       } else if (result.index === 3) {
         MediaItemMenu.pickPlaylist(ctx, item, onChanged);
+      } else if (result.index === 4) {
+        MediaItemMenu.openDetail(item);
       }
     }).catch(() => {
       // 用户取消菜单
@@ -51,6 +56,17 @@ export class MediaItemMenu {
       url: 'pages/PlayerPage',
       // itemType 让播放页决定"硬解失败后是否先让服务器转码"（电影/剧集优先，见 PlayerPage）
       params: { itemId: item.id, itemType: item.type, title: item.displayTitle() }
+    });
+  }
+
+  /** 进入条目详情页（与 HeroBanner.openDetail 同参） */
+  static openDetail(item: MediaItem): void {
+    if (item.id.length === 0) {
+      return;
+    }
+    router.pushUrl({
+      url: 'pages/DetailPage',
+      params: { itemId: item.id }
     });
   }
 

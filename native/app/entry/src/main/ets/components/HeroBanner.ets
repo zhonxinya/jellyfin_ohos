@@ -41,6 +41,16 @@ export struct HeroBanner {
   @Prop errorMsg: string = '';
   /** 当前显示第几条（分页圆点与"点开的是哪一条"都按它走） */
   @State private currentIndex: number = 0;
+  /**
+   * 横幅是否持有遥控器焦点（显式状态驱动焦点环）。
+   *
+   * 为什么不用 `stateStyles.focused`：本平台它**只加不清**（多张卡同时亮框）。
+   * 同时所有轮播页共用这一个状态位：同一时刻至多一个滑动页持有焦点，够用。
+   */
+  @State private bannerFocused: boolean = false;
+  /** 程序化切换轮播页：电视上聚焦后用遥控器左右键换推荐位（见 BannerSlide 的 onKeyEvent）。
+   *  注意控制器要传给 Swiper 构造参数（本 SDK 的 SwiperAttribute 没有 .controller() 方法） */
+  private swiperController: SwiperController = new SwiperController();
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
@@ -108,7 +118,7 @@ export struct HeroBanner {
 
   @Builder
   BannerContent() {
-    Swiper() {
+    Swiper(this.swiperController) {
       ForEach(this.items, (item: MediaItem) => {
         this.BannerSlide(item)
       }, (item: MediaItem) => item.id)
@@ -137,10 +147,15 @@ export struct HeroBanner {
    * 单条推荐：背景图 + 渐变遮罩 + 标题/元信息。
    *
    * **没有播放按钮**（见文件头说明）：整块区域可点，进入该条详情页。
+   *
+   * 电视上的行为：根用 `Button`（可聚焦容器/`@Builder` 里的 Stack 都不登记焦点，
+   * 与 `ShellTab`/`MediaCard` 同一修法），聚焦后画焦点环，左右键切换推荐位、
+   * 确定键进详情 —— 横幅从"只能碰"升级为遥控器可导航的内容位。
    */
   @Builder
   BannerSlide(item: MediaItem) {
-    Stack({ alignContent: Alignment.BottomStart }) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Stack({ alignContent: Alignment.BottomStart }) {
       // 经 JellyfinImage 取图（本工程 HTTP + 磁盘缓存），不要用 Image(远程URL)：
       // 前者会触发 ArkUI 自带的图片并发下载（大图库下 fd 逼近上限而 abort），
       // 且会把请求 URL（含鉴权信息）交给不受本工程控制的网络栈。
@@ -184,21 +199,39 @@ export struct HeroBanner {
       // 右侧让出分页圆点的位置（圆点在右下角，标题不该压上去）
       .padding({ left: ThemeConstants.PAGE_PADDING, right: TvMode.sz(64), bottom: TvMode.sz(20) })
       .width('100%')
+      }
     }
     .width('100%')
     .height(this.bannerHeight())
-    .focusable(true)
-    .stateStyles({
-      // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
-      focused: {
-        .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary, radius: 8 })
-      }
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .border({
+      width: this.bannerFocused ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: TvMode.sz(8)
+    })
+    .onFocus(() => {
+      this.bannerFocused = true;
+    })
+    .onBlur(() => {
+      this.bannerFocused = false;
     })
     .onClick(() => {
       this.openDetail(item);
     })
     .onKeyEvent((event: KeyEvent) => {
+      if (event.type !== KeyType.Down) {
+        return;
+      }
       if (TvMode.handleConfirmKey(event, () => { this.openDetail(item); })) {
+        event.stopPropagation();
+      } else if (event.keyCode === TvMode.KEY_DPAD_LEFT && this.currentIndex > 0) {
+        // 聚焦在横幅上时左右键=换推荐位（与滑动同义），不再让焦点跳到页面外
+        this.swiperController.showPrevious();
+        event.stopPropagation();
+      } else if (event.keyCode === TvMode.KEY_DPAD_RIGHT
+        && this.currentIndex < this.items.length - 1) {
+        this.swiperController.showNext();
         event.stopPropagation();
       }
     })

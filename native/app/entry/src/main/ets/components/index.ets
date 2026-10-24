@@ -25,6 +25,7 @@ export { SectionCard } from './SectionCard';
 export { SearchBar } from './SearchBar';
 export { SettingCell } from './SettingCell';
 export { ShellTab } from './ShellTab';
+export { ShellDrawerItem } from './ShellDrawerItem';
 
 // 迁移期保留的既有组件（后续按参考项目风格逐个替换）
 export { PageHeader } from './PageHeader';
