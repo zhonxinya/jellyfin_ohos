@@ -147,7 +147,9 @@ bounds 变成 `[0,0][0,0]`）。
 
 **结论**：D-pad 几何导航本身可用（不需要自建焦点路由），缺的只是「确定」键的激活意图 ——
 所以修法就是在可点击组件上补一次 `onKeyEvent` 响应（`TvMode.handleConfirmKey`）。
-唯一的死角是输入框：焦点进去后方向键被 `TextInput` 吃掉，只能靠软键盘「完成」离开。
+输入框仍是特殊区域：焦点进去后方向键被 `TextInput` 吃掉，只能在 `onKeyEvent` 里用
+`handleInputVerticalNav` 把 DOWN 改写成"聚焦下方控件"。登录页、服务器页、搜索页已接
+（搜索框 DOWN → 类型筛选第一个 chip）；管理端表单里的输入框仍只有软键盘「完成」一条出路。
 
 ### 弹层关闭后焦点失效
 
@@ -157,9 +159,12 @@ bounds 变成 `[0,0][0,0]`）。
 
 - **进**：每个弹层根节点 `onAppear` 主动 `TvMode.requestFocus` 到自己的首控件
   （`DetailPage` 的 `sheet-play-transcode` / `sheet-mark-confirm` / `sheet-playlist-create` /
-  `sheet-info-close`；`AudioSettingsPage` 的 `audio-lang-any`；`HomeSettingsPage` 的 `home-sheet-done`）。
+  `sheet-info-close`；`AudioSettingsPage` 的 `audio-lang-any`；`HomeSettingsPage` 的 `home-sheet-done`；
+  媒体库自绘筛选面板 `library-filter-first`）。
 - **出**：记录打开弹层的入口控件 id（`sheetFocusReturn`），
   `bindSheet` 的 `onDisappear` 或浮层 `Column` 的 `.onDisAppear` 里显式回焦。
+  媒体库筛选面板的「完成」与遥控器返回键都走 `closeFilterPanel()`，统一回焦「筛选」按钮
+  （返回键用 `KEY_BACK`/`KEY_ESCAPE` 在遮罩层 `onKeyEvent` 里接管，先收面板而不是退出页面）。
 
 弹层内的 Toggle / Checkbox / Select 本身设为 `.focusable(false)`，焦点交给整行，
 由整行的 `onKeyEvent` 响应确定键完成切换；`TextInput` 用 `handleInputVerticalNav` 把
@@ -210,6 +215,9 @@ DOWN 键交给下面的列表/按钮，否则遥控器会卡在输入框里。
 - 管理端表单里仍有大量 `TextInput`，电视上进入后方向键被输入法吃掉，只能靠软键盘「完成」离开；
 - **从压栈页返回后的焦点恢复**：已改为 `restoreTick` 机制（见上文「从压栈页返回后的焦点恢复」），
   **尚未上机确认**；若设备上 `onPageShow` 早于焦点节点可用，可能需要延后一帧再 `requestFocus`；
+- **自绘筛选面板不限制焦点越界**：面板打开时焦点已能进入，但从底部 chip 按 DOWN 仍可能落到
+  遮罩后的卡片上（ArkUI 的几何导航不理会 z 序）。彻底隔离需要 `focusScopeId`（API 12+，
+  ArkUI-X Android 上未验证），当前先按"不引入未验证焦点作用域"处理；
 - `MediaItemMenu`（系统 ActionMenu）弹出后的 D-pad 行为未上机验证 —— 系统菜单与 ArkUI 焦点是两套体系。
 
 ## 5. 验证手段与设备限制
@@ -217,9 +225,44 @@ DOWN 键交给下面的列表/按钮，否则遥控器会卡在输入框里。
 - 目标机型 TCL m7642（`armeabi-v7a`、API 28、1920×1080、`android.hardware.type.television`）。
 - **TCL 改了 framework**：`adb install` / `pm install` 被 `persist.tcl.debug.installapk` 拦住
   （shell 无权 setprop、无 root）。可用通道是把 APK push 到 `/sdcard/Download/` 后触发
-  系统自带的 PackageInstallerRenew 静默安装；**该通道在本机会话中途失效过一次**
-  （服务收到指令但完全不做事、logcat 无痕迹），失效时只能改在电视端手动确认安装。
-- 该电视 `screencap` 返回 0 字节，**截图不可用**；logcat 也会被截断。
-  所以验证走 `uiautomator dump`（看文本与 `focused` 属性）+ 临时在 UI 上显示探针文本，
-  验证完再撤掉探针代码。
+  系统自带的 PackageInstallerRenew 静默安装：
+  ```
+  adb push app-release.apk /sdcard/Download/x.apk
+  adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/x.apk
+  adb shell am startservice -n com.tcl.packageinstaller.service.renew/.PackageInstallerService \
+    -a com.tcl.packageinstaller.service.renew.PackageInstallerService \
+    --es currentPackageName com.zhonxinya.jellyfin_hmos_flutter \
+    --es version_code <AppScope/app.json5 的 versionCode> --es install_flag 0 \
+    --es uri file:///sdcard/Download/x.apk
+  ```
+  **踩坑（2026-10-24 反汇编 PackageInstallerRenew 确认）**：`uri` 必须传 **file:// 路径**。
+  服务的 `InstallAppProgressAPI28.initView` 会校验 `Uri.getPath()`：路径里没有 '/'、或没有
+  带扩展名的 '.'（`lastIndexOf('.') <= 0`）就直接走 `DLG_URI_PATH_ERROR` 静默失败——
+  `content://media/external/file/<id>` 的 path 是 `/external/file/<id>`（无扩展名），必然中招。
+  表现为"服务启动了但什么都没发生、版本号不变"，且**失败意图不会移出队列**，
+  之后每次调用都因 `mIntentList.size != 1` 走 "is installing" 分支被跳过——
+  所以重试前要先等上一次超时（4 分钟）或换一个没被污染的调用序列。
+  另外 `version_code` 必须比已安装的高，否则 PackageInstaller 静默跳过。
+- 该电视 **screencap 可用**（写到 `/data/local/tmp/x.png` 再 `adb pull`；写 `/sdcard` 会得到
+  0 字节）。logcat 只剩 avc 审计行，但 PackageInstallerRenew 的日志走 `MyLog`（tag `qinliang`），
+  清一下缓冲区（`logcat -c`）后能抓到。
+- 排障主力是 `uiautomator dump`（看文本与 bounds）+ 截图对比；`adb input text` 中文会被
+  搜狗 TV 输入法整段丢弃（ASCII 正常），中文检索只能靠滚动列表。
 - 装完记得提醒：**关掉电视的 ADB 开关**（5555 常开有风险）。
+
+## 6. Android 播放链路（JfVideoLayer）实测结论
+
+- 通路：`playerOpen`（C++ 协商 PlaybackInfo 出带 api_key 的地址）→ `androidVideoOpen`
+  → JNI（应用 ClassLoader loadClass）→ `JfVideoLayer` 在 decorView 上叠 SurfaceView
+  （`setZOrderMediaOverlay(true)`，视频在 ArkUI 窗口**下面**，控制条浮在视频上）
+  → 系统 MediaPlayer 播放。HLS（m3u8）与渐进转码（stream.ts）两条都已在真机验证通过。
+- 进度/状态轮询：`refreshState()` 每秒调 `androidVideoState()`。
+  **坑**：起播后 1s 内的首次轮询会赶上 Java 侧"尚未 prepared"（`playing=false`），
+  若用它回写 `isPlaying` 会被 `setInterval` 的 `if (this.isPlaying)` 门禁永久 latch 住——
+  表现为进度条停在 0:00、控件不自动隐藏、中心键停在"播放"图标。修法：轮询门禁改用
+  `androidPlaying || softPlaying || isPlaying`，且 `prepared` 之前不据 `playing` 翻转 `isPlaying`。
+- **seek 限制**：渐进转码流（`accept-ranges: none`）缓冲区之外不可 seek，MediaPlayer
+  静默失败/触发 onError；HLS 流可原生 seek。因此断点续播只对 m3u8 生效
+  （`openAndroidPlayer` 里按 URL 判断），stream.ts 只能从 0 起播。
+- 退出播放页：`flushStop` → `androidVideoControl('close')` 释放 MediaPlayer 与 SurfaceView，
+  并上报 `Sessions/Playing/Stopped`，已实测连接断开、无残留视频层。
