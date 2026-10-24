@@ -96,3 +96,18 @@ AGENTS.md
 
 # Android 构建的机器相关路径（ArkUI-X/SDK/JDK），不入库
 scripts/android-env.sh
+
+# 本地测试基建与设备实测证据，不入库
+/.tmp/
+# 测试代理（proxy_jellyfin.py）等临时脚本
+/.workbuddy/
+# Agent 工作区记忆/计划
+/.Trash-*/
+# 误删回收目录
+/androguard.db
+# 反汇编 PackageInstallerRenew 生成的缓存
+/productConfig.json
+# hvigor 本地工程配置
+tv-*.png
+# TCL 电视截图（screencap / uiautomator 证据）
+.tv-*.png
