@@ -256,6 +256,17 @@ struct PlayerPage {
   /** FFmpeg 软解回放状态：逐帧拉取并用 PixelMap 渲染（硬解不支持的编码走这条路） */
   @State private softPlaying: boolean = false;
   /**
+   * Android 原生播放层（Java MediaPlayer）是否在用。
+   *
+   * 为什么需要单独一条路径：ArkUI-X 在 Android 上没有可用的原生渲染通路
+   * （XComponent 的 OHNativeWindow 不是标准 ANativeWindow，eglCreateWindowSurface
+   * 直接失败 0x12241），因此 Android 走 Java 侧 MediaPlayer + 独立 SurfaceView，
+   * 见 android-overlay 的 JfVideoLayer.java 与 native 的 androidVideo* 接口。
+   */
+  @State private androidPlaying: boolean = false;
+  /** 原生播放层当前地址（用于判断"是否已经为同一地址起过播放"） */
+  private androidVideoUrl: string = '';
+  /**
    * 软解暂停：软解会话没有 pause API，暂停即"停掉拉帧定时器"，
    * 恢复时重新启动定时器继续从当前 pts 拉帧（画面停在最后一帧，符合暂停语义）。
    */
@@ -632,7 +643,12 @@ struct PlayerPage {
     this.applyVideoSizeFromStreams();
     this.openPlayer();
     this.timerId = setInterval(() => {
-      if (this.isPlaying) {
+      // 门禁不能用 isPlaying：Android 原生层与软解的 isPlaying 本身就来自轮询结果。
+      // 起播后 1s 内的首次轮询会赶上 Java 侧"尚未 prepared"（state.playing=false），
+      // 若用它做门禁就会把轮询永久 latch 住——实测表现为进度条停在 0:00、
+      // 控件不再自动隐藏、中心键图标停留在"播放"（视频其实一直在放）。
+      // 只要会话还活着就继续轮询，暂停态由轮询结果自己反映。
+      if (this.androidPlaying || this.softPlaying || this.isPlaying) {
         this.refreshState();
       }
     }, 1000);
@@ -2891,6 +2907,12 @@ struct PlayerPage {
     if (this.durationMs > 0) {
       target = Math.min(target, this.durationMs);
     }
+    if (this.androidPlaying) {
+      JellyfinNative.androidVideoControl('seek', target);
+      this.positionMs = target;
+      this.syncDrawnSubtitle();
+      return;
+    }
     if (this.softPlaying) {
       // 软解的 seek 是**排队**的：原生侧只记录目标，真正的 av_seek_frame 由下一次拉帧
       // 在解码线程执行（UI 线程不做同步 HTTP；也避免与解码线程抢 AVFormatContext）。
@@ -3090,8 +3112,93 @@ struct PlayerPage {
     }
   }
 
+  /**
+   * Android 播放：Java MediaPlayer 原生播放层。
+   *
+   * 与鸿蒙路径的分工：播放地址解析仍由 C++ 完成（`playerOpen` → PlaybackInfo → playUrl，
+   * 带 api_key 与 DeviceProfile 协商），Android 只负责"把地址交给系统播放器 + 摆好视频层位置"。
+   */
+  private async openAndroidPlayer(): Promise<void> {
+    const raw: string = await JellyfinNative.playerOpen(this.itemId, this.playbackOptions);
+    const result: NativeResult = JellyfinNative.parseResult(raw);
+    if (!result.ok) {
+      this.status = UiState.ERROR;
+      this.errorMsg = result.message.length > 0 ? result.message : '打开播放器失败';
+      return;
+    }
+    const resolvedUrl: string = JsonUtil.getString(result.data, 'playUrl', '');
+    if (resolvedUrl.length === 0) {
+      this.status = UiState.ERROR;
+      this.errorMsg = '无法获取播放地址';
+      return;
+    }
+    this.playUrl = resolvedUrl;
+    this.mediaSourceId = JsonUtil.getString(result.data, 'mediaSourceId', '');
+    this.playMethod = JsonUtil.getString(result.data, 'playMethod', '');
+    this.applyMediaStreamsFromPlaybackInfo(result.data);
+    this.applyVideoBitDepth(result.data);
+
+    const rect: number[] = this.videoSurfaceRectPx();
+    const opened: string = await JellyfinNative.androidVideoOpen(resolvedUrl, rect[0], rect[1],
+      rect[2], rect[3]);
+    const openedResult: NativeResult = JellyfinNative.parseResult(opened);
+    if (!openedResult.ok) {
+      this.status = UiState.ERROR;
+      this.errorMsg = openedResult.message.length > 0 ? openedResult.message : '原生播放器打开失败';
+      return;
+    }
+    this.androidVideoUrl = resolvedUrl;
+    this.androidPlaying = true;
+    this.isPlaying = true;
+    this.status = UiState.SUCCESS;
+    // 断点续播：只有 HLS（m3u8）能交给 MediaPlayer 原生 seek；渐进转码流
+    // （stream.ts，accept-ranges: none）缓冲区之外 seek 会触发 onError，
+    // 只能从 0 起播（服务端转码 URL 不带起始偏移）。
+    if (this.startPositionMs > 1000 && resolvedUrl.indexOf('.m3u8') >= 0) {
+      JellyfinNative.androidVideoControl('seek', this.startPositionMs);
+      this.positionMs = this.startPositionMs;
+    }
+    if (this.itemId.length > 0) {
+      JellyfinNative.reportPlaybackProgress(this.itemId, this.positionMs * 10000, false);
+    }
+    this.scheduleHideControls();
+  }
+
+  /** 视频面（XComponent）在窗口内的像素矩形：[x, y, w, h]，用于摆放原生视频层 */
+  private videoSurfaceRectPx(): number[] {
+    let x: number = 0;
+    let y: number = 0;
+    let w: number = this.surfaceWidthPx;
+    let h: number = this.surfaceHeightPx;
+    try {
+      const info = this.getUIContext().getComponentUtils().getRectangleById('jellyfin_player');
+      if (info !== undefined && info !== null) {
+        x = Number(info.windowOffset.x);
+        y = Number(info.windowOffset.y);
+        w = Number(info.size.width);
+        h = Number(info.size.height);
+      }
+    } catch (error) {
+      hilog.warn(0x0000, 'PlayerPage', 'videoSurfaceRectPx fallback: %{public}s',
+        JSON.stringify(error));
+    }
+    if (!(w > 0) || !(h > 0)) {
+      const density: number = display.getDefaultDisplaySync().densityPixels;
+      w = Math.round(1920);
+      h = Math.round(1080 * 9 / 16);
+      x = 0;
+      y = Math.round((1080 - h) / 2);
+    }
+    return [Math.round(x), Math.round(y), Math.round(w), Math.round(h)];
+  }
+
   private async openPlayer(): Promise<void> {
     this.status = UiState.LOADING;
+    // Android：走 Java MediaPlayer 原生播放层（见 androidPlaying 字段说明）
+    if (JellyfinNative.isAndroid()) {
+      await this.openAndroidPlayer();
+      return;
+    }
     // 用 **itemId** 作为 `playerOpen` 的目标，而不是"已拿到的 playUrl"。
     //
     // 为什么（设备实测的真实缺陷）：原来这里写的是
@@ -3457,6 +3564,34 @@ struct PlayerPage {
     if (this.gestureAxis === 'seek') {
       return;
     }
+    if (this.androidPlaying) {
+      // Android 原生播放层：进度/状态都来自 Java MediaPlayer（异步拉取，不阻塞 UI 线程）
+      JellyfinNative.androidVideoState().then((raw: string) => {
+        const state: NativeResult = JellyfinNative.parseResult(raw);
+        if (!state.ok) {
+          return;
+        }
+        this.positionMs = JsonUtil.getNumber(state.data, 'positionMs', this.positionMs);
+        const duration: number = JsonUtil.getNumber(state.data, 'durationMs', 0);
+        if (duration > 0) {
+          this.durationMs = duration;
+        }
+        // prepared 之前不要据 playing 翻转 isPlaying：起播后首次轮询常赶上
+        // "尚未 prepared"，此时视频仍在起播中，把 isPlaying 打成 false 会让
+        // 中心键图标闪一下"播放"、控件不自动隐藏（见上方轮询门禁的说明）。
+        const prepared: boolean = JsonUtil.getBoolean(state.data, 'prepared', true);
+        if (prepared) {
+          this.isPlaying = JsonUtil.getBoolean(state.data, 'playing', this.isPlaying);
+        }
+        const err: string = JsonUtil.getString(state.data, 'error', '');
+        if (err.length > 0 && this.status !== UiState.ERROR) {
+          this.status = UiState.ERROR;
+          this.errorMsg = err;
+        }
+        this.syncDrawnSubtitle();
+      });
+      return;
+    }
     if (this.softPlaying) {
       // 软解路径的进度来自解码帧的时间戳（见 pullSoftFrame），
       // 此前这里只读 avPlayer（软解时它已停掉），于是**软解播放时进度条一直不走**。
@@ -3497,6 +3632,24 @@ struct PlayerPage {
    * 暂停/恢复都补报一次播放进度，保证服务端的"继续观看"与多端同步不掉队。
    */
   private onPlayPause(): void {
+    if (this.androidPlaying) {
+      if (this.isPlaying) {
+        JellyfinNative.androidVideoControl('pause');
+        this.isPlaying = false;
+        if (this.itemId.length > 0) {
+          JellyfinNative.reportPlaybackProgress(this.itemId, this.positionMs * 10000, true);
+        }
+        this.showControls = true;
+      } else {
+        JellyfinNative.androidVideoControl('play');
+        this.isPlaying = true;
+        if (this.itemId.length > 0) {
+          JellyfinNative.reportPlaybackProgress(this.itemId, this.positionMs * 10000, false);
+        }
+        this.scheduleHideControls();
+      }
+      return;
+    }
     if (this.softPlaying) {
       if (this.softPaused) {
         this.softPaused = false;
@@ -3567,6 +3720,12 @@ struct PlayerPage {
     const hasProgress: boolean = this.positionMs > 1000 || this.isPlaying || this.isCompleted();
     if (this.itemId.length > 0 && hasProgress) {
       JellyfinNative.reportPlaybackStopped(this.itemId, this.positionMs * 10000);
+    }
+    if (this.androidPlaying) {
+      // 释放 Java 侧 MediaPlayer 与 SurfaceView（否则退出播放页后视频层还挂在 decorView 上）
+      this.androidPlaying = false;
+      this.androidVideoUrl = '';
+      JellyfinNative.androidVideoControl('close');
     }
     if (this.avPlayer !== null) {
       this.avPlayer.stop();

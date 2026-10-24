@@ -27,7 +27,16 @@ public class EntryEntryAbilityActivity extends StageActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         setInstanceName("com.zhonxinya.jellyfin_hmos_flutter:entry:EntryAbility:");
+        ActivityRegistry.register(this);
         super.onCreate(savedInstanceState);
+    }
+
+    @Override
+    protected void onDestroy() {
+        // 播放层持有 decorView 上的 SurfaceView，Activity 销毁前必须释放，否则 Surface 悬空
+        JfVideoLayer.close();
+        ActivityRegistry.unregister(this);
+        super.onDestroy();
     }
 
     @Override

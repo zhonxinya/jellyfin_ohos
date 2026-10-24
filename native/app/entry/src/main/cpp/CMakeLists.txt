@@ -26,11 +26,15 @@ file(GLOB_RECURSE PLAYER_SOURCES CONFIGURE_DEPENDS
   "${PLAYER_ROOT}/*.cpp"
 )
 
-# Android（ArkUI-X）：暂不编 feature/player —— 它依赖 XComponent 的 OH_NativeXComponent 回调、
-# OH_NativeImage（TEXTURE 路径）与 FFmpeg 的 OHOS 产物，这三样在 Android 侧都还没有对应实现。
-# 播放相关 NAPI 由 jellyfin_napi.cpp 的 __ANDROID__ 分支注册成"暂不支持"的桩，其余能力不受影响。
+# Android（ArkUI-X）：播放能力从 2026-10 起启用。
+# 依赖已就位：libarkui_android.so 导出 OH_NativeXComponent_* 与
+# OH_NativeWindow_CreateNativeWindowFromSurfaceId（surfaceId → OHNativeWindow），
+# FFmpeg 由 scripts/build_ffmpeg_android.sh 交叉编译到 entry/libs/<abi>/。
+# 仍不支持的只有 OHOS 专有的 OH_NativeImage（TEXTURE 路径）与 NativeWindowHandleOpt，
+# 见 egl_renderer.cpp 内的 __ANDROID__ 条件编译。
 if(CMAKE_SYSTEM_NAME STREQUAL "Android")
-  set(PLAYER_SOURCES "")
+  # 统一用 OHOS_ARCH 表达 ABI，使 FFmpeg 目录解析等既有逻辑两端共用
+  set(OHOS_ARCH "${ANDROID_ABI}")
 endif()
 
 set(MBEDTLS_DIR "${THIRD_PARTY_ROOT}/mbedtls")
@@ -145,7 +149,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Android")
   include_directories(${_arkuix_lib_dir}/include)
   add_library(arkui_android SHARED IMPORTED GLOBAL)
   set_target_properties(arkui_android PROPERTIES IMPORTED_LOCATION ${ARKUIX_ANDROID_ENGINE_LIB})
-  target_link_libraries(jellyfin_native PUBLIC arkui_android log)
+  # EGL/GLESv3 由 Android 系统 NDK 提供（软解渲染把解码帧画进 XComponent 的 surface）；
+  # OH_NativeWindow_* 与 OH_NativeXComponent_* 由 libarkui_android.so 导出。
+  # dl：native 侧要从 libnativehelper.so 动态取 JNI_GetCreatedJavaVMs（ArkUI-X 不走 System.loadLibrary，
+  # JNI_OnLoad 不会被调用，见 jellyfin_napi.cpp 的 ResolveJavaVm）
+  target_link_libraries(jellyfin_native PUBLIC arkui_android log EGL GLESv3 dl)
 else()
   target_link_libraries(jellyfin_native PUBLIC
     libace_napi.z.so
@@ -205,9 +213,14 @@ endfunction()
 
 jellyfin_resolve_ffmpeg(FFMPEG_LINK_DIR)
 
-if(NOT FFMPEG_LINK_DIR AND JELLYFIN_FFMPEG_AUTOBUILD AND NOT CMAKE_SYSTEM_NAME STREQUAL "Android")
+if(NOT FFMPEG_LINK_DIR AND JELLYFIN_FFMPEG_AUTOBUILD)
   set(FFMPEG_SOURCE_DIR "${THIRD_PARTY_ROOT}/ffmpeg/source")
-  set(FFMPEG_BUILD_SCRIPT "${NATIVEROOT}/../scripts/build_ffmpeg_ohos.sh")
+  # 两端各用各的交叉编译脚本：鸿蒙用 OHOS LLVM 工具链，Android 用 NDK
+  if(CMAKE_SYSTEM_NAME STREQUAL "Android")
+    set(FFMPEG_BUILD_SCRIPT "${NATIVEROOT}/../scripts/build_ffmpeg_android.sh")
+  else()
+    set(FFMPEG_BUILD_SCRIPT "${NATIVEROOT}/../scripts/build_ffmpeg_ohos.sh")
+  endif()
   if(EXISTS "${FFMPEG_SOURCE_DIR}/configure" AND EXISTS "${FFMPEG_BUILD_SCRIPT}")
     message(STATUS "FFmpeg：尚未编译，正从内置源码编译（ABI=${OHOS_ARCH}，首次较慢）...")
     execute_process(
@@ -219,7 +232,7 @@ if(NOT FFMPEG_LINK_DIR AND JELLYFIN_FFMPEG_AUTOBUILD AND NOT CMAKE_SYSTEM_NAME S
     )
     if(NOT FFMPEG_AUTOBUILD_RESULT EQUAL 0)
       message(WARNING "FFmpeg 自动编译失败（退出码 ${FFMPEG_AUTOBUILD_RESULT}）：\n${FFMPEG_AUTOBUILD_LOG}")
-      message(WARNING "可手工执行：bash scripts/build_ffmpeg_ohos.sh ${OHOS_ARCH}")
+      message(WARNING "可手工执行：bash ${FFMPEG_BUILD_SCRIPT} ${OHOS_ARCH}")
     endif()
     jellyfin_resolve_ffmpeg(FFMPEG_LINK_DIR)
   else()
@@ -258,9 +271,15 @@ if(FFMPEG_LINK_DIR)
     target_link_libraries(jellyfin_native PUBLIC dav1d)
     message(STATUS "AV1 软解：已链接 libdav1d（${FFMPEG_LINK_DIR}）")
   else()
-    message(WARNING "AV1 软解：未找到 ${FFMPEG_LINK_DIR}/libdav1d.so —— 本构建的 AV1 只能走"
-                    "FFmpeg 自带 av1 解码器（无硬件加速时恒解不出帧）。"
-                    "请运行 scripts/build_dav1d_ohos.sh ${OHOS_ARCH}")
+    # Android 端不提供 libdav1d（armv7 无预编译产物），AV1 内容走 FFmpeg 内置 av1 软解，
+    # 这是已知能力差异，不算配置错误，因此只提示不告警。
+    if(CMAKE_SYSTEM_NAME STREQUAL "Android")
+      message(STATUS "AV1 软解：Android 构建不含 libdav1d（AV1 走 FFmpeg 内置解码器）")
+    else()
+      message(WARNING "AV1 软解：未找到 ${FFMPEG_LINK_DIR}/libdav1d.so —— 本构建的 AV1 只能走"
+                      "FFmpeg 自带 av1 解码器（无硬件加速时恒解不出帧）。"
+                      "请运行 scripts/build_dav1d_ohos.sh ${OHOS_ARCH}")
+    endif()
   endif()
   message(STATUS "FFmpeg 软解码：已链接（${FFMPEG_LINK_DIR}，ABI=${OHOS_ARCH}）")
 else()

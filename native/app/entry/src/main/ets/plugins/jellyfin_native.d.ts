@@ -13,6 +13,10 @@ declare module 'libjellyfin_native.so' {
 
   interface JellyfinNativeModule {
     getVersion(): string;
+    platformName(): string;
+    androidVideoOpen(url: string, x: number, y: number, w: number, h: number): string;
+    androidVideoControl(action: string, arg?: number, arg2?: number, arg3?: number): string;
+    androidVideoState(): string;
     configureServer(serverUrl: string): string;
     setDeviceId(deviceId: string): string;
     login(username: string, password: string): string;

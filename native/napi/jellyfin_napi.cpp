@@ -28,11 +28,10 @@
 
 // Player version header shares the name version.h; include via relative path.
 //
-// Android（ArkUI-X）暂不接 feature/player：它依赖 XComponent 的 OH_NativeXComponent 回调与
-// OH_NativeImage（TEXTURE 路径），前者在 Android 引擎里没有对应实现，后者是 OHOS 专有 API；
-// FFmpeg 也还没有 Android 产物。故整块播放能力在 Android 构建里裁掉（见下方同名守卫），
-// 播放相关 NAPI 改为返回"暂不支持"的桩，浏览/登录等其余能力不受影响。
-#ifndef __ANDROID__
+// feature/player 在两端都编译进 native 库（Android 侧依赖：
+// libarkui_android 导出的 OH_NativeXComponent_* 与 OH_NativeWindow_CreateNativeWindowFromSurfaceId，
+// 以及 scripts/build_ffmpeg_android.sh 交叉编译的 armv7 FFmpeg；OHOS 专有的 OH_NativeImage
+// TEXTURE 路径在 egl_renderer.cpp 里按平台裁掉）。
 #include "../feature/player/version.h"
 // ── feature/player（可移植的播放能力）──────────────────────────────────
 // 取流由本工程注入：CDN/鉴权/https 都走 core 的 HttpClient
@@ -46,7 +45,6 @@
 #include "../feature/player/egl_renderer.h"
 // 官方 XComponent 原生渲染桥（OH_NativeXComponent 回调提供 window）
 #include "../feature/player/xcomponent_bridge.h"
-#endif // !__ANDROID__
 
 #include <atomic>
 #include <cctype>
@@ -113,7 +111,6 @@ namespace {
 constexpr const char *kNativeVersion = JELLYFIN_APP_VERSION "-native";
 
 
-#ifndef __ANDROID__
 /** 软解诊断日志（定义在本文件后部；取流计时等早于此处的代码需要前置声明） */
 void SoftLog(const std::string &message);
 
@@ -165,7 +162,6 @@ void EnsureRangeFetcher()
         });
     });
 }
-#endif // !__ANDROID__（取流注入仅供 feature/player 使用）
 
 jellyfin::JellyfinApiClient &Api()
 {
@@ -568,15 +564,475 @@ bool ReadBoolArg(napi_env env, napi_callback_info info, size_t index, bool &out)
 
 napi_value GetVersion(napi_env env, napi_callback_info /*info*/)
 {
-#ifdef __ANDROID__
-    // Android 构建不含 feature/player，没有 player 版本号可报
-    const std::string version = std::string(kNativeVersion) + ";" + jellyfin_core_version() +
-                                ";player-unavailable";
-#else
     const std::string version = std::string(kNativeVersion) + ";" + jellyfin_core_version() + ";" +
                                 jellyfin_player_version();
-#endif
     return ToNapiString(env, version);
+}
+
+#if defined(__ANDROID__)
+// Android 原生播放层桥（Java MediaPlayer）需要 JNI
+#include <jni.h>
+
+#include <dlfcn.h>
+// ArkUI-X 在 Android 上不提供可用的 XComponent 原生渲染（OHNativeWindow 不是标准
+// ANativeWindow，eglCreateWindowSurface 直接失败 0x12241），所以 Android 走 Java 侧
+// MediaPlayer + 独立 SurfaceView（见 android-overlay 的 JfVideoLayer.java）。
+/**
+ * JVM 句柄（文件级）。JNI_OnLoad 在库被 System.loadLibrary 加载时由 ART 调用，这里缓存 JavaVM*；
+ * 退路 JNI_GetCreatedJavaVMs 由 libnativehelper 提供（NDK 默认链接）。
+ * 放在匿名 namespace 之外，因为 JNI_OnLoad 必须是全局 C 符号（ART 按名字查找）。
+ */
+static JavaVM *g_javaVm = nullptr;
+
+namespace {
+
+JavaVM *ResolveJavaVm()
+{
+    if (g_javaVm != nullptr) {
+        return g_javaVm;
+    }
+    // ArkUI-X 用 dlopen 加载本模块，ART 的 JNI_OnLoad 不会被调用（实测 g_javaVm 恒为 null）。
+    // 因此从运行库动态取 JNI_GetCreatedJavaVMs：Android 9 上 libnativehelper.so 仍公开导出它。
+    const char *candidates[] = {"libnativehelper.so", "libart.so"};
+    for (const char *name : candidates) {
+        void *handle = dlopen(name, RTLD_NOW);
+        if (handle == nullptr) {
+            continue;
+        }
+        typedef jint (*GetCreatedJavaVMsFn)(JavaVM **, jsize, jsize *);
+        GetCreatedJavaVMsFn fn =
+            reinterpret_cast<GetCreatedJavaVMsFn>(dlsym(handle, "JNI_GetCreatedJavaVMs"));
+        if (fn != nullptr) {
+            JavaVM *vm = nullptr;
+            jsize count = 0;
+            if (fn(&vm, 1, &count) == JNI_OK && count > 0 && vm != nullptr) {
+                g_javaVm = vm;
+                return vm;
+            }
+        }
+        dlclose(handle);
+    }
+    return nullptr;
+}
+
+/** 取 JVM 并 attach 当前线程；返回的 env 在 detach 前有效 */
+class ScopedJniEnv {
+public:
+    ScopedJniEnv()
+    {
+        JavaVM *vm = ResolveJavaVm();
+        if (vm == nullptr) {
+            return;
+        }
+        JNIEnv *env = nullptr;
+        if (vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK) {
+            if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
+                env_ = nullptr;
+                return;
+            }
+            attached_ = true;
+        }
+        env_ = env;
+    }
+
+    ~ScopedJniEnv()
+    {
+        if (attached_) {
+            JavaVM *vm = ResolveJavaVm();
+            if (vm != nullptr) {
+                vm->DetachCurrentThread();
+            }
+        }
+    }
+
+    JNIEnv *get() const { return env_; }
+    bool ok() const { return env_ != nullptr; }
+
+private:
+    JNIEnv *env_ = nullptr;
+    bool attached_ = false;
+};
+
+constexpr const char *kVideoLayerClass = "com/zhonxinya/jellyfin_hmos_flutter/JfVideoLayer";
+constexpr const char *kVideoLayerClassDotted = "com.zhonxinya.jellyfin_hmos_flutter.JfVideoLayer";
+
+/**
+ * 用**应用 ClassLoader** 加载类。
+ *
+ * 为什么不能直接 FindClass：JNI 从 native 线程 AttachCurrentThread 进来后，
+ * FindClass 只能用 boot classloader（系统类），看不到应用 dex 里的类 ——
+ * 表现为 "JfVideoLayer class not found"，但类其实就在 APK 内（classes.dex 可验证）。
+ * 正解是拿 Application 的 ClassLoader 再 loadClass：
+ *   ActivityThread.currentApplication() -> getClassLoader() -> loadClass(name)
+ */
+jclass LoadClassWithAppLoader(JNIEnv *env, const char *dottedName, std::string *diag)
+{
+    // 1) ActivityThread.currentApplication()
+    jclass atCls = env->FindClass("android/app/ActivityThread");
+    if (atCls == nullptr) {
+        env->ExceptionClear();
+        if (diag != nullptr) {
+            *diag = "ActivityThread class unavailable";
+        }
+        return nullptr;
+    }
+    jmethodID mCurrentApp =
+        env->GetStaticMethodID(atCls, "currentApplication", "()Landroid/app/Application;");
+    if (mCurrentApp == nullptr) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(atCls);
+        if (diag != nullptr) {
+            *diag = "ActivityThread.currentApplication missing";
+        }
+        return nullptr;
+    }
+    jobject app = env->CallStaticObjectMethod(atCls, mCurrentApp);
+    env->DeleteLocalRef(atCls);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        if (diag != nullptr) {
+            *diag = "currentApplication threw";
+        }
+        return nullptr;
+    }
+    if (app == nullptr) {
+        if (diag != nullptr) {
+            *diag = "currentApplication returned null";
+        }
+        return nullptr;
+    }
+
+    // 2) Context.getClassLoader()
+    jclass ctxCls = env->FindClass("android/content/Context");
+    if (ctxCls == nullptr) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(app);
+        if (diag != nullptr) {
+            *diag = "Context class unavailable";
+        }
+        return nullptr;
+    }
+    jmethodID mGetLoader = env->GetMethodID(ctxCls, "getClassLoader", "()Ljava/lang/ClassLoader;");
+    if (mGetLoader == nullptr) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(ctxCls);
+        env->DeleteLocalRef(app);
+        if (diag != nullptr) {
+            *diag = "Context.getClassLoader missing";
+        }
+        return nullptr;
+    }
+    jobject loader = env->CallObjectMethod(app, mGetLoader);
+    env->DeleteLocalRef(ctxCls);
+    env->DeleteLocalRef(app);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        if (diag != nullptr) {
+            *diag = "getClassLoader threw";
+        }
+        return nullptr;
+    }
+    if (loader == nullptr) {
+        if (diag != nullptr) {
+            *diag = "getClassLoader returned null";
+        }
+        return nullptr;
+    }
+
+    // 3) ClassLoader.loadClass(name)
+    jclass clCls = env->FindClass("java/lang/ClassLoader");
+    if (clCls == nullptr) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(loader);
+        if (diag != nullptr) {
+            *diag = "ClassLoader class unavailable";
+        }
+        return nullptr;
+    }
+    jmethodID mLoadClass =
+        env->GetMethodID(clCls, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+    if (mLoadClass == nullptr) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(clCls);
+        env->DeleteLocalRef(loader);
+        if (diag != nullptr) {
+            *diag = "ClassLoader.loadClass missing";
+        }
+        return nullptr;
+    }
+    jstring jname = env->NewStringUTF(dottedName);
+    jobject clsObj = env->CallObjectMethod(loader, mLoadClass, jname);
+    env->DeleteLocalRef(jname);
+    env->DeleteLocalRef(clCls);
+    env->DeleteLocalRef(loader);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        if (diag != nullptr) {
+            *diag = "loadClass threw (class not in app classpath?)";
+        }
+        return nullptr;
+    }
+    if (clsObj == nullptr) {
+        if (diag != nullptr) {
+            *diag = "loadClass returned null";
+        }
+        return nullptr;
+    }
+    return static_cast<jclass>(clsObj);
+}
+
+jclass FindVideoLayerClass(JNIEnv *env, std::string *diag = nullptr)
+{
+    // 先试直接查找（万一未来跑在能看见应用类的线程上）
+    jclass cls = env->FindClass(kVideoLayerClass);
+    if (cls != nullptr) {
+        return cls;
+    }
+    env->ExceptionClear();
+    return LoadClassWithAppLoader(env, kVideoLayerClassDotted, diag);
+}
+
+/** 调 JfVideoLayer 的无参静态 void 方法 */
+bool CallVoidNoArg(const char *method, std::string *diag = nullptr)
+{
+    ScopedJniEnv jni;
+    if (!jni.ok()) {
+        if (diag != nullptr) {
+            *diag = "JNI env unavailable";
+        }
+        return false;
+    }
+    JNIEnv *env = jni.get();
+    std::string localDiag;
+    jclass cls = FindVideoLayerClass(env, &localDiag);
+    if (cls == nullptr) {
+        if (diag != nullptr) {
+            *diag = "class not found: " + localDiag;
+        }
+        return false;
+    }
+    jmethodID mid = env->GetStaticMethodID(cls, method, "()V");
+    if (mid == nullptr) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(cls);
+        if (diag != nullptr) {
+            *diag = std::string("method ") + method + " not found";
+        }
+        return false;
+    }
+    env->CallStaticVoidMethod(cls, mid);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(cls);
+        if (diag != nullptr) {
+            *diag = std::string("method ") + method + " threw";
+        }
+        return false;
+    }
+    env->DeleteLocalRef(cls);
+    return true;
+}
+
+} // namespace
+
+napi_value AndroidVideoOpen(napi_env env, napi_callback_info info)
+{
+    std::string url;
+    double x = 0;
+    double y = 0;
+    double w = 0;
+    double h = 0;
+    size_t argc = 5;
+    napi_value argv[5] = {nullptr};
+    if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 1) {
+        return ToNapiJson(env, MakeResult(false, 0, "url required"));
+    }
+    ReadStringArg(env, info, 0, url);
+    napi_get_value_double(env, argv[1], &x);
+    napi_get_value_double(env, argv[2], &y);
+    napi_get_value_double(env, argv[3], &w);
+    napi_get_value_double(env, argv[4], &h);
+
+    ScopedJniEnv jni;
+    if (!jni.ok()) {
+        return ToNapiJson(env, MakeResult(false, 0, "JNI env unavailable"));
+    }
+    JNIEnv *jenv = jni.get();
+    std::string diag;
+    jclass cls = FindVideoLayerClass(jenv, &diag);
+    if (cls == nullptr) {
+        return ToNapiJson(env, MakeResult(false, 0, "JfVideoLayer class not found: " + diag));
+    }
+    jmethodID mid = jenv->GetStaticMethodID(cls, "open", "(Ljava/lang/String;IIII)Ljava/lang/String;");
+    if (mid == nullptr) {
+        jenv->ExceptionClear();
+        jenv->DeleteLocalRef(cls);
+        return ToNapiJson(env, MakeResult(false, 0, "JfVideoLayer.open signature mismatch"));
+    }
+    jstring jurl = jenv->NewStringUTF(url.c_str());
+    jstring jresult = static_cast<jstring>(jenv->CallStaticObjectMethod(
+        cls, mid, jurl, static_cast<jint>(x), static_cast<jint>(y), static_cast<jint>(w),
+        static_cast<jint>(h)));
+    std::string message;
+    if (jenv->ExceptionCheck()) {
+        jenv->ExceptionClear();
+        message = "JfVideoLayer.open threw";
+    } else if (jresult != nullptr) {
+        const char *utf = jenv->GetStringUTFChars(jresult, nullptr);
+        if (utf != nullptr) {
+            message = utf;
+            jenv->ReleaseStringUTFChars(jresult, utf);
+        }
+        jenv->DeleteLocalRef(jresult);
+    }
+    jenv->DeleteLocalRef(jurl);
+    jenv->DeleteLocalRef(cls);
+    if (!message.empty()) {
+        return ToNapiJson(env, MakeResult(false, 0, "android player: " + message));
+    }
+    nlohmann::json out;
+    out["backend"] = "android-mediaplayer";
+    return ToNapiJson(env, MakeResult(true, 200, "ok", out));
+}
+
+napi_value AndroidVideoControl(napi_env env, napi_callback_info info)
+{
+    std::string action;
+    if (!ReadStringArg(env, info, 0, action) || action.empty()) {
+        return ToNapiJson(env, MakeResult(false, 0, "action required"));
+    }
+    bool ok = false;
+    std::string diag;
+    if (action == "play") {
+        ok = CallVoidNoArg("play", &diag);
+    } else if (action == "pause") {
+        ok = CallVoidNoArg("pause", &diag);
+    } else if (action == "close") {
+        ok = CallVoidNoArg("close", &diag);
+    } else if (action == "seek") {
+        double positionMs = 0;
+        size_t argc = 2;
+        napi_value argv[2] = {nullptr};
+        napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+        if (argc >= 2) {
+            napi_get_value_double(env, argv[1], &positionMs);
+        }
+        ScopedJniEnv jni;
+        if (!jni.ok()) {
+            return ToNapiJson(env, MakeResult(false, 0, "JNI env unavailable"));
+        }
+        JNIEnv *jenv = jni.get();
+        jclass cls = FindVideoLayerClass(jenv, &diag);
+        if (cls != nullptr) {
+            jmethodID mid = jenv->GetStaticMethodID(cls, "seekTo", "(I)V");
+            if (mid != nullptr) {
+                jenv->CallStaticVoidMethod(cls, mid, static_cast<jint>(positionMs));
+                ok = !jenv->ExceptionCheck();
+                if (!ok) {
+                    jenv->ExceptionClear();
+                    diag = "seekTo threw";
+                }
+            } else {
+                jenv->ExceptionClear();
+                diag = "seekTo not found";
+            }
+            jenv->DeleteLocalRef(cls);
+        } else {
+            diag = "class not found";
+        }
+    } else if (action == "rect") {
+        size_t argc = 5;
+        napi_value argv[5] = {nullptr};
+        napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+        double x = 0, y = 0, w = 0, h = 0;
+        if (argc >= 5) {
+            napi_get_value_double(env, argv[1], &x);
+            napi_get_value_double(env, argv[2], &y);
+            napi_get_value_double(env, argv[3], &w);
+            napi_get_value_double(env, argv[4], &h);
+        }
+        ScopedJniEnv jni;
+        if (!jni.ok()) {
+            return ToNapiJson(env, MakeResult(false, 0, "JNI env unavailable"));
+        }
+        JNIEnv *jenv = jni.get();
+        jclass cls = FindVideoLayerClass(jenv, &diag);
+        if (cls != nullptr) {
+            jmethodID mid = jenv->GetStaticMethodID(cls, "setRect", "(IIII)V");
+            if (mid != nullptr) {
+                jenv->CallStaticVoidMethod(cls, mid, static_cast<jint>(x), static_cast<jint>(y),
+                                           static_cast<jint>(w), static_cast<jint>(h));
+                ok = !jenv->ExceptionCheck();
+                if (!ok) {
+                    jenv->ExceptionClear();
+                    diag = "setRect threw";
+                }
+            } else {
+                jenv->ExceptionClear();
+                diag = "setRect not found";
+            }
+            jenv->DeleteLocalRef(cls);
+        } else {
+            diag = "class not found";
+        }
+    } else {
+        return ToNapiJson(env, MakeResult(false, 0, "unknown action: " + action));
+    }
+    return ToNapiJson(env, MakeResult(ok, ok ? 200 : 0,
+                                      ok ? "ok" : "android player call failed: " + diag));
+}
+
+napi_value AndroidVideoState(napi_env env, napi_callback_info /*info*/)
+{
+    ScopedJniEnv jni;
+    if (!jni.ok()) {
+        return ToNapiJson(env, MakeResult(false, 0, "JNI env unavailable"));
+    }
+    JNIEnv *jenv = jni.get();
+    std::string diag;
+    jclass cls = FindVideoLayerClass(jenv, &diag);
+    if (cls == nullptr) {
+        return ToNapiJson(env, MakeResult(false, 0, "JfVideoLayer class not found: " + diag));
+    }
+    jmethodID mid = jenv->GetStaticMethodID(cls, "state", "()Ljava/lang/String;");
+    if (mid == nullptr) {
+        jenv->ExceptionClear();
+        jenv->DeleteLocalRef(cls);
+        return ToNapiJson(env, MakeResult(false, 0, "JfVideoLayer.state signature mismatch"));
+    }
+    jstring jstate = static_cast<jstring>(jenv->CallStaticObjectMethod(cls, mid));
+    std::string jsonText = "{}";
+    if (!jenv->ExceptionCheck() && jstate != nullptr) {
+        const char *utf = jenv->GetStringUTFChars(jstate, nullptr);
+        if (utf != nullptr) {
+            jsonText = utf;
+            jenv->ReleaseStringUTFChars(jstate, utf);
+        }
+        jenv->DeleteLocalRef(jstate);
+    } else if (jenv->ExceptionCheck()) {
+        jenv->ExceptionClear();
+    }
+    jenv->DeleteLocalRef(cls);
+    nlohmann::json parsed = nlohmann::json::parse(jsonText, nullptr, false);
+    if (parsed.is_discarded()) {
+        parsed = nlohmann::json::object();
+    }
+    return ToNapiJson(env, MakeResult(true, 200, "ok", parsed));
+}
+extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void * /*reserved*/)
+{
+    g_javaVm = vm;
+    return JNI_VERSION_1_6;
+}
+#endif // __ANDROID__
+
+napi_value PlatformName(napi_env env, napi_callback_info /*info*/)
+{
+#if defined(__ANDROID__)
+    return ToNapiString(env, "android");
+#else
+    return ToNapiString(env, "ohos");
+#endif
 }
 
 napi_value SetDeviceId(napi_env env, napi_callback_info info)
@@ -690,10 +1146,8 @@ napi_value Logout(napi_env env, napi_callback_info /*info*/)
         CurrentPlayMethod.clear();
     }
     jellyfin::SessionManager::instance().clearAuth();
-#ifndef __ANDROID__
     std::string err;
     jellyfin::player::PlayerEngine::instance().stop(err);
-#endif
     return ToNapiJson(env, MakeResult(true, 200, "ok", nlohmann::json::object()));
 }
 
@@ -1424,7 +1878,6 @@ napi_value ReportPlaybackStopped(napi_env env, napi_callback_info info)
     });
 }
 
-#ifndef __ANDROID__
 /**
  * 软解播放会话（流式）：open / nextFrame / close / status。
  *
@@ -2663,18 +3116,6 @@ napi_value PlayerGetState(napi_env env, napi_callback_info /*info*/)
     return ToNapiJson(env, MakeResult(true, 200, "ok",
                                       jellyfin::player::PlayerEngine::instance().toJson()));
 }
-#else  // __ANDROID__
-/**
- * Android 没有原生播放器（feature/player 未编译）。
- *
- * 所有播放相关导出一律注册成这个桩：ArkTS 侧调用不会撞上"函数不存在"而抛异常，
- * 而是拿到结构一致的失败结果，UI 可以按普通错误展示。播放能力见 docs 的待办。
- */
-napi_value AndroidUnsupported(napi_env env, napi_callback_info /*info*/)
-{
-    return ToNapiJson(env, MakeResult(false, 501, "Android 端暂不支持原生播放（无 FFmpeg/原生渲染）"));
-}
-#endif // !__ANDROID__
 
 nlohmann::json RequireAdmin()
 {
@@ -3741,10 +4182,20 @@ napi_value jellyfin_napi_init(napi_env env, napi_value exports)
 
     napi_property_descriptor desc[] = {
         {"getVersion", nullptr, GetVersion, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"platformName", nullptr, PlatformName, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+#if defined(__ANDROID__)
+        // Android 原生播放层（Java MediaPlayer）：ArkUI-X 的 XComponent 无法用于系统 EGL
+        {"androidVideoOpen", nullptr, AndroidVideoOpen, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+        {"androidVideoControl", nullptr, AndroidVideoControl, nullptr, nullptr, nullptr,
+         napi_default, nullptr},
+        {"androidVideoState", nullptr, AndroidVideoState, nullptr, nullptr, nullptr, napi_default,
+         nullptr},
+#endif
         {"configureServer", nullptr, ConfigureServer, nullptr, nullptr, nullptr, napi_default,
          nullptr},
         {"setDeviceId", nullptr, SetDeviceId, nullptr, nullptr, nullptr, napi_default, nullptr},
-#ifndef __ANDROID__
         {"playerSoftDecodeProbe", nullptr, PlayerSoftDecodeProbe, nullptr, nullptr, nullptr,
          napi_default, nullptr},
         {"softPlayOpen", nullptr, SoftPlayOpen, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -3768,36 +4219,6 @@ napi_value jellyfin_napi_init(napi_env env, napi_value exports)
          nullptr},
         {"getXComponentTouchEvent", nullptr, GetXComponentTouchEvent, nullptr, nullptr, nullptr,
          napi_default, nullptr},
-#else
-        // Android：feature/player 未编译，这些名字全部指向同一个"暂不支持"桩，
-        // 保证 ArkTS 调用拿到的仍是 {ok:false,message} 结构而不是 TypeError。
-        {"playerSoftDecodeProbe", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr,
-         napi_default, nullptr},
-        {"softPlayOpen", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
-         nullptr},
-        {"softPlayInitRenderer", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr,
-         napi_default, nullptr},
-        {"softPlayNextFrame", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
-         nullptr},
-        {"softPlayRenderLast", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
-         nullptr},
-        {"softPlayStatus", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
-         nullptr},
-        {"softPlayClose", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
-         nullptr},
-        {"softPlaySeek", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
-         nullptr},
-        {"softPlaySetScale", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
-         nullptr},
-        {"softPlayDumpFrame", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
-         nullptr},
-        {"softPlaySelfTest", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
-         nullptr},
-        {"renderTargetProbe", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
-         nullptr},
-        {"getXComponentTouchEvent", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr,
-         napi_default, nullptr},
-#endif // !__ANDROID__
         {"login", nullptr, Login, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"logout", nullptr, Logout, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"restoreSession", nullptr, RestoreSession, nullptr, nullptr, nullptr, napi_default,
@@ -3846,7 +4267,6 @@ napi_value jellyfin_napi_init(napi_env env, napi_value exports)
          napi_default, nullptr},
         {"reportPlaybackStopped", nullptr, ReportPlaybackStopped, nullptr, nullptr, nullptr,
          napi_default, nullptr},
-#ifndef __ANDROID__
         {"playerOpen", nullptr, PlayerOpen, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"playerPlay", nullptr, PlayerPlay, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"playerPause", nullptr, PlayerPause, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -3854,20 +4274,6 @@ napi_value jellyfin_napi_init(napi_env env, napi_value exports)
         {"playerStop", nullptr, PlayerStop, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"playerGetState", nullptr, PlayerGetState, nullptr, nullptr, nullptr, napi_default,
          nullptr},
-#else
-        {"playerOpen", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
-         nullptr},
-        {"playerPlay", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
-         nullptr},
-        {"playerPause", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
-         nullptr},
-        {"playerSeek", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
-         nullptr},
-        {"playerStop", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
-         nullptr},
-        {"playerGetState", nullptr, AndroidUnsupported, nullptr, nullptr, nullptr, napi_default,
-         nullptr},
-#endif // !__ANDROID__
         {"adminListUsers", nullptr, AdminListUsers, nullptr, nullptr, nullptr, napi_default,
          nullptr},
         {"adminListDevices", nullptr, AdminListDevices, nullptr, nullptr, nullptr, napi_default,
@@ -3959,10 +4365,9 @@ napi_value jellyfin_napi_init(napi_env env, napi_value exports)
          nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
-#ifndef __ANDROID__
     // 官方 XComponent 原生渲染入口：ArkUI 会把 XComponent 的 OH_NativeXComponent 注入到本模块 exports
-    // （前提：ArkTS 侧 XComponent 指定 libraryname 指向本模块）
+    // （前提：ArkTS 侧 XComponent 指定 libraryname 指向本模块）。
+    // Android（ArkUI-X）同样支持该入口：libarkui_android.so 导出了全套 OH_NativeXComponent_*。
     jellyfin::player::XComponentBridge::Register(env, exports);
-#endif
     return exports;
 }

@@ -74,6 +74,47 @@ export class JellyfinNative {
     }
   }
 
+  /** 运行平台："android"（ArkUI-X Android）或 "ohos" */
+  static platformName(): string {
+    try {
+      return jellyfinNative.platformName();
+    } catch (error) {
+      return 'ohos';
+    }
+  }
+
+  static isAndroid(): boolean {
+    return JellyfinNative.platformName() === 'android';
+  }
+
+  /** Android 原生播放层：打开（url 必须已含鉴权参数；坐标为像素） */
+  static async androidVideoOpen(url: string, x: number, y: number, w: number, h: number): Promise<string> {
+    try {
+      return await jellyfinNative.androidVideoOpen(url, x, y, w, h);
+    } catch (error) {
+      return JellyfinNative.fail('androidVideoOpen', error);
+    }
+  }
+
+  /** Android 原生播放层控制：play / pause / close / seek(positionMs) / rect(x,y,w,h) */
+  static async androidVideoControl(action: string, arg1: number = 0, arg2: number = 0,
+    arg3: number = 0): Promise<string> {
+    try {
+      return await jellyfinNative.androidVideoControl(action, arg1, arg2, arg3);
+    } catch (error) {
+      return JellyfinNative.fail('androidVideoControl', error);
+    }
+  }
+
+  /** Android 原生播放层状态：{opened,prepared,playing,positionMs,durationMs,error} */
+  static async androidVideoState(): Promise<string> {
+    try {
+      return await jellyfinNative.androidVideoState();
+    } catch (error) {
+      return JellyfinNative.fail('androidVideoState', error);
+    }
+  }
+
   static async configureServer(serverUrl: string): Promise<string> {
     try {
       return await jellyfinNative.configureServer(serverUrl);
