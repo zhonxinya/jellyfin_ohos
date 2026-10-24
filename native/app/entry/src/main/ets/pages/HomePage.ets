@@ -384,41 +384,6 @@ export struct HomePage {
   }
 
   @Builder
-  HomeTabItem(label: ResourceStr, index: number) {
-    Column() {
-      Text(label)
-        .fontSize(ThemeConstants.BODY_MEDIUM)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.homeTabIndex === index ? this.colors().brandPrimary : this.colors().textSecondary)
-      Row()
-        .width(index === 0 ? TvMode.sz(28) : TvMode.sz(56))
-        .height(3)
-        .backgroundColor(this.homeTabIndex === index ? this.colors().brandPrimary : Color.Transparent)
-        .borderRadius(2)
-        .margin({ top: 8 })
-    }
-    .layoutWeight(1)
-    .height(TvMode.sz(46))
-    .justifyContent(FlexAlign.Center)
-    .alignItems(HorizontalAlign.Center)
-    .focusable(true)
-    .stateStyles({
-      // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
-      focused: {
-        .border({ width: TvMode.focusRingWidth(), color: this.colors().brandPrimary, radius: 8 })
-      }
-    })
-    .onClick(() => {
-      this.selectHomeTab(index);
-    })
-    .onKeyEvent((event: KeyEvent) => {
-      if (TvMode.handleConfirmKey(event, () => { this.selectHomeTab(index); })) {
-        event.stopPropagation();
-      }
-    })
-  }
-
-  @Builder
   FavoritesTabContent() {
     Column() {
       if (this.favoritesStatus === UiState.LOADING) {
@@ -488,10 +453,28 @@ export struct HomePage {
 
   build() {
     Column() {
-      // Jellyfin Web 风格的首页内容标签栏；全局应用栏由 MainShell 提供
+      // Jellyfin Web 风格的首页内容标签栏；全局应用栏由 MainShell 提供。
+      // 页签项必须是独立组件：@Builder 里的原生节点不登记焦点树 +
+      // 可聚焦容器（Column）也不登记，遥控器焦点进不来（与 ShellTab 同坑）。
       Row({ space: 0 }) {
-        this.HomeTabItem($r('app.string.tab_home'), 0)
-        this.HomeTabItem($r('app.string.tab_favorites'), 1)
+        HomeTabItem({
+          label: $r('app.string.tab_home'),
+          index: 0,
+          active: this.homeTabIndex === 0,
+          themeTick: this.themeTick,
+          onSelect: () => {
+            this.selectHomeTab(0);
+          }
+        })
+        HomeTabItem({
+          label: $r('app.string.tab_favorites'),
+          index: 1,
+          active: this.homeTabIndex === 1,
+          themeTick: this.themeTick,
+          onSelect: () => {
+            this.selectHomeTab(1);
+          }
+        })
       }
       .width('100%')
       .height(TvMode.sz(46))
@@ -507,5 +490,82 @@ export struct HomePage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.colors().pageBackground)
+  }
+}
+
+/**
+ * 首页内容页签项（首页 / 我的最爱）—— **独立 @Component**。
+ *
+ * 为什么不能是父级的 `@Builder`：`@Builder` 里的原生节点不登记焦点树，且
+ * 显式 `focusable(true)` 的容器（Column）也不登记（双重命中，与 ShellTab 同坑）
+ * —— 此前电视上遥控器焦点进不来、页签无法切换正因如此。
+ *
+ * 焦点环不走 `stateStyles.focused`：该样式在本平台**只加不清**（多控件同时亮框），
+ * 改由 `onFocus`/`onBlur` 驱动显式状态位。
+ */
+@Component
+struct HomeTabItem {
+  @Prop label: ResourceStr = '';
+  @Prop index: number = 0;
+  /** 是否为当前选中页签（决定文字与下划线颜色） */
+  @Prop active: boolean = false;
+  /** 主题变更信号：外壳改主题/强调色时自增，迫使本组件重取令牌 */
+  @Prop themeTick: number = 0;
+  onSelect: () => void = () => {};
+  @State private focused: boolean = false;
+
+  private colors(): ThemeColors {
+    this.themeTick;
+    return AppViewModel.getInstance().colors();
+  }
+
+  build() {
+    // 根用 `Button`：ArkUI-X 的 Android 引擎只把真实控件登记为焦点目标（见 ShellTab 同处注释）
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Column() {
+        Text(this.label)
+          .fontSize(ThemeConstants.BODY_MEDIUM)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.active ? this.colors().brandPrimary : this.colors().textSecondary)
+        // 选中下划线：宽度随文字长度（首页 2 字 / 我的最爱 4 字），保持原观感
+        Row()
+          .width(this.index === 0 ? TvMode.sz(28) : TvMode.sz(56))
+          .height(3)
+          .backgroundColor(this.active ? this.colors().brandPrimary : Color.Transparent)
+          .borderRadius(2)
+          .margin({ top: 8 })
+      }
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      .width('100%')
+      .height('100%')
+    }
+    .layoutWeight(1)
+    .height(TvMode.sz(46))
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .borderRadius(8)
+    .border({
+      width: this.focused ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: 8
+    })
+    .onFocus(() => {
+      this.focused = true;
+    })
+    .onBlur(() => {
+      this.focused = false;
+    })
+    .onClick(() => {
+      this.onSelect();
+    })
+    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => {
+        this.onSelect();
+      })) {
+        event.stopPropagation();
+      }
+    })
   }
 }
