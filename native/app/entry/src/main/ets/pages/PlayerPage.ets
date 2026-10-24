@@ -942,9 +942,31 @@ struct PlayerPage {
         if (this.controlsLocked) {
           // 锁定态：唤出锁提示，焦点由解锁按钮的 onAppear 接走
           this.showLockBadge();
-        } else {
-          this.revealControls();
+          event.stopPropagation();
+          return;
         }
+        // 控制条隐藏时的遥控器直键（Netflix / YouTube TV 惯例）：
+        // 左右 = ±10s 快进快退（带涟漪反馈，不唤出控制条）；
+        // 确定 = 播放/暂停；其余（含上下）= 唤出控制条。
+        // 控制条显示后本节点随 `if (showControls)` 卸载，左右键自然交还给按钮导航。
+        if (event.keyCode === TvMode.KEY_DPAD_LEFT) {
+          this.showSeekRipple(false);
+          this.skipBy(-kSkipStepMs);
+          event.stopPropagation();
+          return;
+        }
+        if (event.keyCode === TvMode.KEY_DPAD_RIGHT) {
+          this.showSeekRipple(true);
+          this.skipBy(kSkipStepMs);
+          event.stopPropagation();
+          return;
+        }
+        if (event.keyCode === TvMode.KEY_DPAD_CENTER) {
+          this.onPlayPause();
+          event.stopPropagation();
+          return;
+        }
+        this.revealControls();
         event.stopPropagation();
       })
   }

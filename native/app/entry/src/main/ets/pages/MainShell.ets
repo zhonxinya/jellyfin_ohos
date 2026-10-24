@@ -1,5 +1,6 @@
 import router from '@ohos.router';
 import window from '@ohos.window';
+import promptAction from '@ohos.promptAction';
 import common from '@ohos.app.ability.common';
 import { WindowFullscreen, FullscreenResult } from '../common/WindowFullscreen';
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
@@ -149,6 +150,31 @@ struct MainShell {
     WindowFullscreen.styleNavigationBarWith(this.windowRef, this.colors().cardBackground);
     // 从压栈页面返回时焦点节点已随原页面销毁：重新给外壳一个焦点锚点
     this.requestShellFocus();
+  }
+
+  /** 上一次按返回键的时刻（0=没按过）；双击返回退出用 */
+  private lastBackAt: number = 0;
+
+  /**
+   * 外壳根页面的返回键语义（电视）：
+   * 1. 抽屉开着 → 先收抽屉（此前 BACK 会**直接退出应用**，误按一次就退到桌面）；
+   * 2. 否则 2 秒内再按一次才退出，第一次给 toast 提示 —— 电视遥控器误触返回键很常见，
+   *    直接退应用对用户是"应用崩了"的体感。
+   * 返回 true = 本次消费掉，不交给系统退出。
+   */
+  onBackPress(): boolean {
+    if (this.drawerOpen) {
+      this.closeDrawer();
+      return true;
+    }
+    const now: number = Date.now();
+    if (now - this.lastBackAt < 2000) {
+      // 放行：系统执行退出
+      return false;
+    }
+    this.lastBackAt = now;
+    promptAction.showToast({ message: '再按一次返回键退出', duration: 1500 });
+    return true;
   }
 
   /**
