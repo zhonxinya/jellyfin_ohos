@@ -5,7 +5,9 @@
     "description": "$string:module_desc",
     "mainElement": "EntryAbility",
     "deviceTypes": [
-      "phone"
+      "phone",
+      // 电视（大屏）验证用：TV 模拟器/电视设备安装时要求声明该类型
+      "tv"
     ],
     "deliveryWithInstall": true,
     "installationFree": false,

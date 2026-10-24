@@ -44,10 +44,20 @@ const kTypeValues: string[] = ['', 'Movie', 'Series', 'Episode',
  * 另外两处修正：点搜索建议**直达该条目**（原来是把建议名当关键词再搜一遍）；
  * `aboutToDisappear` 里清掉防抖定时器（原来离开页面后仍可能触发一次搜索）。
  */
+/** 草稿 key（存 AppViewModel 单例，见其注释） */
+const DRAFT_KEYWORD: string = 'search.keyword';
+
 @Entry
 @Component
 struct SearchPage {
   @State private query: string = '';
+  /**
+   * 实时输入值（普通成员，不触发重建）。
+   * 与 `query` 的分工：`keyword` 跟着键盘走，`query` 只在提交搜索/清空时更新。
+   * 输入过程若写 @State 会重建 TextInput，IME 会话中重建会让引擎侧 onSubmit
+   * 回调悬空 → 按回车必崩（dropbox tombstone，见 LoginPage 同类注释）。
+   */
+  /** 草稿 key：搜索关键词（存 AppViewModel 单例，见其注释） */
   @State private status: string = UiState.INITIAL;
   @State private errorMsg: string = '';
   @State private items: MediaItem[] = [];
@@ -149,7 +159,9 @@ struct SearchPage {
   }
 
   private scheduleSearch(value: string): void {
-    this.query = value;
+    // 只更新普通成员：输入过程不写 @State，避免重建 TextInput
+    // （IME 会话中重建会让引擎侧 onSubmit 回调悬空，回车必崩，见 LoginPage 注释）
+    AppViewModel.getInstance().setDraft(DRAFT_KEYWORD, value);
     if (this.debounceId >= 0) {
       clearTimeout(this.debounceId);
       this.debounceId = -1;
@@ -166,6 +178,7 @@ struct SearchPage {
   }
 
   private clearQuery(): void {
+    AppViewModel.getInstance().setDraft(DRAFT_KEYWORD, '');
     this.query = '';
     this.hintItems = [];
     this.items = [];
@@ -175,7 +188,8 @@ struct SearchPage {
 
   private async loadHints(): Promise<void> {
     // 建议也跟随搜索范围/类型筛选：否则会出现"库里搜不到、建议里却有"的不一致
-    const raw: string = await JellyfinNative.searchHints(this.query.trim(), 6, this.parentId,
+    const raw: string = await JellyfinNative.searchHints(
+      AppViewModel.getInstance().getDraft(DRAFT_KEYWORD).trim(), 6, this.parentId,
       this.currentTypes());
     const result: NativeResult = JellyfinNative.parseResult(raw);
     if (!result.ok || result.data === null) {
@@ -296,6 +310,8 @@ struct SearchPage {
             ChipButton({
               label: label,
               selected: this.typeIndex === index,
+              // 电视输入框的 DOWN 落点（见 SearchBar.downId）
+              controlId: index === 0 ? 'search-first-chip' : '',
               onTap: () => {
                 this.onTypeTap(index);
               }
@@ -396,10 +412,14 @@ struct SearchPage {
         submitId: 'search-submit',
         // 电视上软键盘「完成」后把光标交回搜索按钮（输入框会吞方向键）
         nextId: 'search-submit',
+        // 输入框里按 DOWN 走到类型筛选第一个 chip（否则遥控器进了输入框就出不去）
+        downId: 'search-first-chip',
         onChange: (value: string) => {
           this.scheduleSearch(value);
         },
         onSearch: () => {
+          // 提交时才同步 query（此时 IME 会话已结束，重建安全）
+          this.query = AppViewModel.getInstance().getDraft(DRAFT_KEYWORD);
           this.hintItems = [];
           this.runSearch(false);
         },

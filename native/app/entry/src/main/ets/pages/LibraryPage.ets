@@ -7,6 +7,7 @@ import { AppViewModel } from '../viewmodel/AppViewModel';
 import { MediaItem } from '../models/MediaItem';
 import { ItemsQueryOptions } from '../common/ItemsQueryOptions';
 import { MediaItemMenu } from '../common/MediaItemMenu';
+import { TvMode } from '../common/TvMode';
 import { PageHeader } from '../components/PageHeader';
 import { GridSkeleton } from '../components/Skeleton';
 import { WindowLayout } from '../common/WindowLayout';
@@ -496,14 +497,25 @@ export struct LibraryContentView {
    * 统一沿用"参数化事件再分发"的写法，避免同类坑。
    */
   @Builder
-  FilterChip(label: string, selected: boolean, kind: string, value: string) {
+  FilterChip(label: string, selected: boolean, kind: string, value: string, controlId: string = '') {
     ChipButton({
       label: label,
       selected: selected,
+      controlId: controlId,
       onTap: () => {
         this.onFilterTap(kind, value);
       }
     })
+  }
+
+  /**
+   * 收起筛选面板，并把焦点还给打开它的「筛选」按钮。
+   *
+   * 电视上必须显式回焦：面板里的焦点节点会随面板一起卸载，不还回去遥控器就没有落点。
+   */
+  private closeFilterPanel(): void {
+    this.showFilterPanel = false;
+    TvMode.requestFocus(this.getUIContext(), 'library-filter-open');
   }
 
   /**
@@ -550,7 +562,8 @@ export struct LibraryContentView {
 
       this.FilterSectionTitle('观看状态')
       Row({ space: 8 }) {
-        this.FilterChip('全部', this.playStateFilter.length === 0, 'state', '')
+        // 第一个 chip 带 id：面板打开时电视光标落在这里（见 closeFilterPanel 所在面板的 onAppear）
+        this.FilterChip('全部', this.playStateFilter.length === 0, 'state', '', 'library-filter-first')
         this.FilterChip('未观看', this.playStateFilter === 'IsUnplayed', 'state', 'IsUnplayed')
         this.FilterChip('已观看', this.playStateFilter === 'IsPlayed', 'state', 'IsPlayed')
         this.FilterChip('播放中', this.playStateFilter === 'IsResumable', 'state', 'IsResumable')
@@ -576,9 +589,10 @@ export struct LibraryContentView {
         Blank()
         TextButton({
           label: '完成',
+          controlId: 'library-filter-done',
           onTap: () => {
             // 筛选在点选时已生效，这里只负责收起面板
-            this.showFilterPanel = false;
+            this.closeFilterPanel();
           }
         })
       }
@@ -665,6 +679,7 @@ export struct LibraryContentView {
           // 筛选入口：带上生效条件个数，用户一眼能看出"列表为什么这么短"
           TextButton({
             label: this.activeFilterCount() > 0 ? `筛选 · ${this.activeFilterCount()}` : '筛选',
+            controlId: 'library-filter-open',
             onTap: () => {
               this.showFilterPanel = !this.showFilterPanel;
             }
@@ -754,12 +769,25 @@ export struct LibraryContentView {
             .combine(TransitionEffect.scale({ x: 0.96, y: 0.96 }))
             .animation({ duration: 200, curve: Curve.EaseOut }))
           .id('filterPanel')
+          // 面板出现时把电视光标送进第一个筛选项：否则焦点还留在被遮住的「筛选」按钮上，
+          // 遥控器既看不见光标，也操作不了面板
+          .onAppear(() => {
+            TvMode.requestFocus(this.getUIContext(), 'library-filter-first');
+          })
         }
         .width('100%')
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
         .backgroundColor(this.colors().overlayControlStrong)
+        // 遥控器返回键：面板打开时先收面板（回焦「筛选」），而不是直接退出整个页面
+        .onKeyEvent((event: KeyEvent) => {
+          if (event.type === KeyType.Down
+            && (event.keyCode === TvMode.KEY_BACK || event.keyCode === TvMode.KEY_ESCAPE)) {
+            this.closeFilterPanel();
+            event.stopPropagation();
+          }
+        })
         // 遮罩淡入淡出
         .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
         // 刻意不给遮罩层挂 onClick：面板里的 chip 自身有点击处理，

@@ -36,6 +36,8 @@ export struct ChipButton {
    * 颜色散在调用方就会各自漂移 —— 改之前那几个胶囊就是各写底色的裸 Text。
    */
   @Prop tone: string = 'neutral';
+  /** 供焦点控制器 requestFocus 使用的组件 id（弹层打开时把光标放到第一个 chip） */
+  @Prop controlId: string = '';
   onTap: () => void = () => {};
 
   private colors(): ThemeColors {
@@ -77,6 +79,7 @@ export struct ChipButton {
       }
       .alignItems(VerticalAlign.Center)
     }
+    .id(this.controlId)
     .height(this.heightOverride > 0 ? this.heightOverride : ThemeConstants.CHIP_HEIGHT)
     .padding({ left: 14, right: 14 })
     .backgroundColor(this.chipBackground())

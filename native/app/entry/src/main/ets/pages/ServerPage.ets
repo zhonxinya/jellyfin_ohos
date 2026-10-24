@@ -7,10 +7,21 @@ import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
 import { TvMode } from '../common/TvMode';
 import { PrimaryButton } from '../components/PrimaryButton';
 
+/** 草稿 key（存 AppViewModel 单例，见其注释） */
+const DRAFT_URL: string = 'server.url';
+
 @Entry
 @Component
 struct ServerPage {
-  @State private serverUrl: string = '';
+  // 注意：这里刻意**不用 @State**。TextInput 的 text 绑 @State + onChange 回写会让
+  // 每敲一个字符都触发整页重建：重建会重新注册 onSubmit 回调并释放旧回调对象，
+  // 而 ArkUI-X 引擎内部仍持有旧回调指针，按「完成/回车」时回调已悬空 —— 实测在
+  // TCL 电视（Android 9 + 搜狗输入法）必现 SIGSEGV（dropbox tombstone 定位到
+  // JSTextField::CreateJsTextFieldCommonEvent 的 lambda，r0 指向已回收内存）。
+  // 用普通成员保存输入值即可：输入过程不需要重绘，重建时 text 也能带出最新值。
+  /** 草稿 key：服务器地址（存 AppViewModel 单例，避免组件重建丢失，见其注释） */
+  /** 上次成功连接的地址（仅作占位提示，TextInput 非受控） */
+  private savedUrlHint: string = '';
   @State private status: string = UiState.INITIAL;
   @State private errorMsg: string = '';
 
@@ -20,7 +31,10 @@ struct ServerPage {
     TvMode.applyKeyboardAvoidMode(this.getUIContext());
     const vm: AppViewModel = AppViewModel.getInstance();
     if (vm.serverUrl.length > 0) {
-      this.serverUrl = vm.serverUrl;
+      // ArkUI-X 的 TextInputController 不支持设置文本（无 insertText/setText），
+      // 而 TextInput 一旦绑了 text 就会变成受控组件、失焦时被回灌清空（见下方说明），
+      // 所以"上次用的地址"只能作为占位提示，用户照着输入一次即可。
+      this.savedUrlHint = '上次：' + vm.serverUrl;
     }
   }
 
@@ -29,11 +43,16 @@ struct ServerPage {
   }
 
   private async onConnect(): Promise<void> {
-    const url: string = this.serverUrl.trim();
+    // 规范化：去掉所有空白（IME 误输入可能夹带空格），缺 scheme 时补 http://。
+    // 只 trim 不够——中间空格会导致登录阶段 "Invalid URL: empty host"。
+    let url: string = AppViewModel.getInstance().getDraft(DRAFT_URL).replace(/\s+/g, '');
     if (url.length === 0) {
       this.status = UiState.ERROR;
       this.errorMsg = '请输入服务器地址';
       return;
+    }
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      url = 'http://' + url;
     }
     this.status = UiState.LOADING;
     this.errorMsg = '';
@@ -67,11 +86,19 @@ struct ServerPage {
           .fontColor(this.colors().textSecondary)
           .width('100%')
 
-        TextInput({ text: this.serverUrl, placeholder: 'https://jellyfin.example.com' })
+        // 刻意**不传 text**（非受控）。ArkUI-X 的 TextInput 一旦绑了 text：
+        //   - text 落后于内部值时，失焦/重建会把它回灌进组件，把用户输入清空；
+        //   - text 实时跟随（绑 @State 或其它会被 onChange 改写的来源）时，回灌
+        //     会在输入过程中把内容截断（实测 native 收到的是没有 scheme 的残串）。
+        // 两种都坏。非受控下组件自己保存文本，onChange 把值送进单例草稿即可。
+        TextInput({ placeholder: this.savedUrlHint.length > 0 ? this.savedUrlHint : 'https://jellyfin.example.com' })
           .id('server-url')
           .width('100%')
           .height(ThemeConstants.INPUT_HEIGHT)
           .fontSize(ThemeConstants.BODY_MEDIUM)
+          // 关掉输入法预览文本：只是输入过程中的内联预显，关掉不影响功能，
+          // 顺带绕开 ArkUI-X 适配层的预览文本回调路径（见类顶部注释）。
+          .enablePreviewText(false)
           .backgroundColor(this.colors().cardBackground)
           .fontColor(this.colors().textPrimary)
           .placeholderColor(this.colors().textTertiary)
@@ -91,14 +118,20 @@ struct ServerPage {
           .onKeyEvent((event: KeyEvent) => {
             if (TvMode.handleInputVerticalNav(this.getUIContext(), event, '', 'server-continue')) {
               event.stopPropagation();
+              return;
+            }
+            // 回车/遥控器确定键 = 收起输入状态并把光标交回「继续」。
+            // 这里刻意**不用 onSubmit**：onSubmit 的回调在页面重建后会悬空，
+            // 引擎再次触发时必崩（见类顶部注释与 TvMode.handleInputEnterKey）。
+            if (TvMode.handleInputEnterKey(event, () => {
+              TvMode.requestFocus(this.getUIContext(), 'server-continue');
+            })) {
+              event.stopPropagation();
             }
           })
-          // 电视上软键盘的「完成」是离开输入框的确定动作：收起光标并回到主按钮
-          .onSubmit(() => {
-            TvMode.requestFocus(this.getUIContext(), 'server-continue');
-          })
           .onChange((value: string) => {
-            this.serverUrl = value;
+            // 存单例：写在页面成员里会在渲染/重建中丢失（实测拿到空串）
+            AppViewModel.getInstance().setDraft(DRAFT_URL, value);
           })
 
         if (this.status === UiState.ERROR && this.errorMsg.length > 0) {

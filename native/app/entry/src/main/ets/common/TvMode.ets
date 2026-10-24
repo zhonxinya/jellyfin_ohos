@@ -39,6 +39,9 @@ export class TvMode {
   static readonly KEY_ENTER: number = 2054;
   static readonly KEY_NUMPAD_ENTER: number = 2055;
   static readonly KEY_ESCAPE: number = 2070;
+  /** 遥控器「返回」键（OHOS MMI `KEYCODE_BACK`）。ArkUI-X 的 Android 层通常直接用它做路由返回，
+   *  但自绘遮罩层（如媒体库筛选面板）需要先接管它来"取消弹层"而不是退出页面。 */
+  static readonly KEY_BACK: number = 2;
   /** 遥控器「菜单」键（OHOS MMI `KEYCODE_MENU`）。电视上没有长按手势，
    *  条目操作菜单（收藏/标记已看/加入播放列表）只能靠它唤出。 */
   static readonly KEY_MENU: number = 2067;
@@ -166,6 +169,30 @@ export class TvMode {
    */
   static handleConfirmKey(event: KeyEvent, action: () => void): boolean {
     if (event.type !== KeyType.Down || event.keyCode !== TvMode.KEY_DPAD_CENTER) {
+      return false;
+    }
+    action();
+    return true;
+  }
+
+  /**
+   * 文本框里的「回车 / 确定」处理 —— **替代 TextInput.onSubmit**。
+   *
+   * 为什么不能用 onSubmit：ArkUI-X 的 onSubmit 回调对象在页面重建（改状态、重建 TextInput）
+   * 后会被释放，而引擎侧仍持有旧指针；下一次触发该回调就是 use-after-free，
+   * 实测在 TCL 电视（Android 9 + 搜狗输入法）必现 SIGSEGV
+   * （dropbox tombstone：JSTextField::CreateJsTextFieldCommonEvent 的 lambda，
+   *  r0 指向已回收内存）。所以文本框一律不注册 onSubmit，改用 onKeyEvent 捕获按键。
+   *
+   * 认三种键：ENTER / NUMPAD_ENTER（键盘回车）、DPAD_CENTER（遥控器确定键 ——
+   * ArkUI 的焦点系统不把 DPAD_CENTER 当激活意图，文本框里按它引擎不会有任何反应）。
+   */
+  static handleInputEnterKey(event: KeyEvent, action: () => void): boolean {
+    if (event.type !== KeyType.Down) {
+      return false;
+    }
+    if (event.keyCode !== TvMode.KEY_ENTER && event.keyCode !== TvMode.KEY_NUMPAD_ENTER
+      && event.keyCode !== TvMode.KEY_DPAD_CENTER) {
       return false;
     }
     action();

@@ -22,6 +22,8 @@ export struct SearchBar {
   @Prop submitId: string = '';
   /** 软键盘「完成」/搜索后要聚焦的控件 id（通常传搜索按钮） */
   @Prop nextId: string = '';
+  /** 方向键 DOWN 要去的控件 id（电视上把光标从输入框交给下方筛选/结果） */
+  @Prop downId: string = '';
   onChange: (value: string) => void = () => {};
   onSearch: () => void = () => {};
   onClear: () => void = () => {};
@@ -32,7 +34,8 @@ export struct SearchBar {
 
   build() {
     Row({ space: 8 }) {
-      TextInput({ placeholder: this.placeholder, text: this.keyword })
+      // 非受控：不传 text（理由见 ServerPage 的说明）
+      TextInput({ placeholder: this.placeholder })
         .id(this.inputId)
         .layoutWeight(1)
         .height(ThemeConstants.BUTTON_HEIGHT_COMPACT)
@@ -60,13 +63,26 @@ export struct SearchBar {
         .onChange((value: string) => {
           this.onChange(value);
         })
-        .onSubmit(() => {
-          this.onSearch();
-          // 电视上软键盘「完成」是离开输入框的确定动作：把光标交回搜索按钮，
-          // 否则 TextInput 会继续吞掉方向键，用户走不到下面的结果（见 TvMode）
-          TvMode.requestFocus(this.getUIContext(), this.nextId);
+        // 遥控器 DOWN：TextInput 把方向键用于移动光标，焦点进了输入框就出不去，
+        // 下方的类型筛选与结果全都够不到。这里把 DOWN 改成"聚焦下方控件"（见 TvMode）。
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(this.getUIContext(), event, '', this.downId)) {
+            event.stopPropagation();
+            return;
+          }
+          // 回车/确定键 = 执行搜索并把光标交回搜索按钮。
+          // 这里刻意**不用 onSubmit**：onSubmit 的回调在页面重建后会悬空，
+          // 引擎再次触发时必崩（见 TvMode.handleInputEnterKey 的说明）。
+          if (TvMode.handleInputEnterKey(event, () => {
+            this.onSearch();
+            TvMode.requestFocus(this.getUIContext(), this.nextId);
+          })) {
+            event.stopPropagation();
+          }
         })
-      if (this.showClear && this.keyword.length > 0) {
+      if (this.showClear) {
+        // 清除按钮常驻：keyword 只在提交搜索后才会更新，若按"有内容才显示"，
+        // 输入过程中按钮不出现，电视上位置会跳变、焦点也会跟着乱跳。
         // 清除按钮：原来用 '✕' 文本字符当图标，改用系统符号
         Button({ type: ButtonType.Circle, stateEffect: false }) {
           SymbolGlyph($r('sys.symbol.xmark_circle_fill'))

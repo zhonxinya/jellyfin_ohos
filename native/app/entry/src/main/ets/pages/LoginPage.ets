@@ -11,11 +11,23 @@ import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
 import { TvMode } from '../common/TvMode';
 import { PageHeader } from '../components/PageHeader';
 
+/** 草稿 key（存 AppViewModel 单例，见其注释） */
+const DRAFT_USER: string = 'login.username';
+
+/** 草稿 key（存 AppViewModel 单例，见其注释） */
+const DRAFT_PASS: string = 'login.password';
+
 @Entry
 @Component
 struct LoginPage {
-  @State private username: string = '';
-  @State private password: string = '';
+  // 用户名/密码刻意**不用 @State**：TextInput 的 text 绑 @State + onChange 回写，
+  // 每敲一个字符都会重建 TextInput；重建发生在 IME 会话进行中时，ArkUI-X 引擎侧
+  // 仍持有已释放的 onSubmit 回调指针，按「完成/回车」必现 SIGSEGV
+  // （dropbox tombstone：JSTextField::CreateJsTextFieldCommonEvent 的 lambda，
+  //  r0 指向已回收内存）。用普通成员保存输入值，输入过程不触发重建。
+  /** 草稿 key：用户名/密码（存 AppViewModel 单例，见其注释） */
+  /** 上次登录的用户名（仅作占位提示，TextInput 非受控） */
+  private usernameHint: string = '';
   @State private obscurePassword: boolean = true;
   @State private status: string = UiState.INITIAL;
   @State private errorMsg: string = '';
@@ -29,7 +41,7 @@ struct LoginPage {
     // 预填上次登录用户名
     const lastUser: string = SessionUtil.getLastUsername();
     if (lastUser.length > 0) {
-      this.username = lastUser;
+      this.usernameHint = '上次：' + lastUser;
     }
   }
 
@@ -38,15 +50,17 @@ struct LoginPage {
   }
 
   private async onLogin(): Promise<void> {
-    const uname: string = this.username.trim();
-    if (uname.length === 0 || this.password.length === 0) {
+    const vm: AppViewModel = AppViewModel.getInstance();
+    const uname: string = vm.getDraft(DRAFT_USER).trim();
+    const pwd: string = vm.getDraft(DRAFT_PASS);
+    if (uname.length === 0 || pwd.length === 0) {
       this.status = UiState.ERROR;
       this.errorMsg = '请输入用户名和密码';
       return;
     }
     this.status = UiState.LOADING;
     this.errorMsg = '';
-    const raw: string = await JellyfinNative.login(uname, this.password);
+    const raw: string = await JellyfinNative.login(uname, pwd);
     const result: NativeResult = JellyfinNative.parseResult(raw);
     if (!result.ok) {
       const msg: string = result.message;
@@ -80,8 +94,9 @@ struct LoginPage {
     }
     const saved: boolean = await SessionStore.saveSession(payload);
     if (!saved) {
+      const detail: string = SessionStore.lastWriteError;
       this.status = UiState.ERROR;
-      this.errorMsg = '无法保存登录状态，请重试';
+      this.errorMsg = detail.length > 0 ? `无法保存登录状态（${detail}）` : '无法保存登录状态，请重试';
       return;
     }
     const userName: string = JsonUtil.getString(session.data, 'userName',
@@ -117,29 +132,25 @@ struct LoginPage {
               .fontColor(this.colors().textPrimary)
               .width('100%')
               .textAlign(TextAlign.Center)
-
-            Text(this.serverLabel.length > 0 ? AppViewModel.getInstance().serverUrl : '')
-              .fontSize(ThemeConstants.META_SMALL)
-              .fontColor(this.colors().textTertiary)
-              .width('100%')
-              .textAlign(TextAlign.Center)
               .margin({ bottom: 28 })
 
             LoginTextInput({
-              text: this.username,
-              placeholder: '用户名',
+              placeholder: this.usernameHint.length > 0 ? this.usernameHint : '用户名',
               icon: $r('sys.symbol.person'),
               controlId: 'login-username',
               nextId: 'login-password',
-              onChange: (value: string) => { this.username = value; }
+              onChange: (value: string) => {
+                AppViewModel.getInstance().setDraft(DRAFT_USER, value);
+              }
             })
               .width('100%')
 
             SecurePasswordInput({
-              text: this.password,
               obscure: this.obscurePassword,
-              onChange: (v: string) => { this.password = v; },
-              onSubmit: () => { this.onLogin(); },
+              onChange: (v: string) => {
+                AppViewModel.getInstance().setDraft(DRAFT_PASS, v);
+              },
+              onConfirm: () => { this.onLogin(); },
               onToggleObscure: () => { this.obscurePassword = !this.obscurePassword; }
             })
               .margin({ top: 16 })
@@ -197,7 +208,6 @@ struct LoginPage {
 
 @Component
 struct LoginTextInput {
-  @Prop text: string = '';
   @Prop placeholder: string = '';
   @Prop icon: Resource = $r('sys.symbol.person');
   /** 供焦点控制器 requestFocus 使用 */
@@ -221,7 +231,8 @@ struct LoginTextInput {
         .height(ThemeConstants.INPUT_HEIGHT)
         .justifyContent(FlexAlign.Center)
         .alignItems(VerticalAlign.Center)
-      TextInput({ text: this.text, placeholder: this.placeholder })
+      // 非受控：不传 text（理由见 ServerPage 的说明）
+      TextInput({ placeholder: this.placeholder })
         .id(this.controlId)
         .layoutWeight(1)
         .height(ThemeConstants.INPUT_HEIGHT)
@@ -242,10 +253,15 @@ struct LoginTextInput {
         .onKeyEvent((event: KeyEvent) => {
           if (TvMode.handleInputVerticalNav(this.getUIContext(), event, '', this.nextId)) {
             event.stopPropagation();
+            return;
           }
-        })
-        .onSubmit(() => {
-          TvMode.requestFocus(this.getUIContext(), this.nextId);
+          // 回车 = 跳到下一项（密码框）。不用 onSubmit：它在页面重建后会悬空，
+          // 引擎再触发时必崩（见 TvMode.handleInputEnterKey 的说明）。
+          if (TvMode.handleInputEnterKey(event, () => {
+            TvMode.requestFocus(this.getUIContext(), this.nextId);
+          })) {
+            event.stopPropagation();
+          }
         })
         .onChange((value: string) => {
           this.onChange(value);
@@ -262,10 +278,10 @@ struct LoginTextInput {
 /** 带显示/隐藏密码切换的输入框 */
 @Component
 struct SecurePasswordInput {
-  @Prop text: string = '';
   @Prop obscure: boolean = true;
   onChange: (value: string) => void = (_value: string) => {};
-  onSubmit: () => void = () => {};
+  /** 回车/确定键的确认动作（由父组件注入，一般是"登录"） */
+  onConfirm: () => void = () => {};
   onToggleObscure: () => void = () => {};
 
   private colors(): ThemeColors {
@@ -283,7 +299,8 @@ struct SecurePasswordInput {
         .height(ThemeConstants.INPUT_HEIGHT)
         .justifyContent(FlexAlign.Center)
         .alignItems(VerticalAlign.Center)
-      TextInput({ text: this.text, placeholder: '密码' })
+      // 非受控：不传 text（理由见 ServerPage 的说明）
+      TextInput({ placeholder: '密码' })
         .id('login-password')
         .layoutWeight(1)
         .height(ThemeConstants.INPUT_HEIGHT)
@@ -306,13 +323,18 @@ struct SecurePasswordInput {
           if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
             'login-username', 'login-submit')) {
             event.stopPropagation();
+            return;
+          }
+          // 回车 = 登录。不用 TextInput.onSubmit：它在页面重建后会悬空，
+          // 引擎再触发时必崩（见 TvMode.handleInputEnterKey 的说明）。
+          if (TvMode.handleInputEnterKey(event, () => {
+            this.onConfirm();
+          })) {
+            event.stopPropagation();
           }
         })
         .onChange((value: string) => {
           this.onChange(value);
-        })
-        .onSubmit(() => {
-          this.onSubmit();
         })
       Button() {
         SymbolGlyph(this.obscure ? $r('sys.symbol.eye') : $r('sys.symbol.eye_slash'))
