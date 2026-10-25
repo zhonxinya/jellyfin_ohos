@@ -80,6 +80,8 @@ struct DetailPage {
    * 也不必为十来个控件各加一个状态位。
    */
   @State private focusKey: string = '';
+  /** 「强制转码」行的实测高度（vp）：焦点层照抄，避免 `height('100%')` 反向撑高容器 */
+  @State private sheetRowHeight: number = 0;
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private itemId: string = '';
@@ -846,55 +848,88 @@ struct DetailPage {
       Text('\u64ad\u653e\u9009\u9879')
         .fontSize(ThemeConstants.TITLE_MEDIUM)
         .fontColor(this.colors().textPrimary)
-      Row() {
-        Column({ space: 2 }) {
-          Text('\u5f3a\u5236\u8f6c\u7801\u64ad\u653e')
-            .fontSize(ThemeConstants.TITLE_MEDIUM)
-            .fontColor(this.colors().textPrimary)
-          Text('\u4e0d\u8d70\u76f4\u63a5\u64ad\u653e\uff0c\u7531\u670d\u52a1\u5668\u8f6c\u7801\u540e\u64ad\u653e')
-            .fontSize(ThemeConstants.META_SMALL)
-            .fontColor(this.colors().textSecondary)
+      /*
+       * 强制转码行 = 「视觉层 + 透明焦点层」叠层（与 SettingsTile 同一套做法）。
+       *
+       * 原来这一行是 `Row().focusable(true)`，方向键根本进不来 —— 本平台只把
+       * **文字标签 Button** 登记为焦点目标，可聚焦容器一律不登记。v1001085 TCL 实测：
+       * 弹层打开后按方向键，焦点既不进入这一行、也不落在下方两个按钮上，而是飘到
+       * 右上角一个看不见的节点（bindSheet 自带的关闭按钮，见 `showClose: false` 的注释），
+       * 屏幕上只剩一个孤立蓝圈，按确定键毫无反应 —— 用户以为"弹层坏了"。
+       */
+      Stack({ alignContent: Alignment.Center }) {
+        // ① 视觉层：标题 + 说明 + 开关（不参与焦点）
+        Row() {
+          Column({ space: 2 }) {
+            Text('\u5f3a\u5236\u8f6c\u7801\u64ad\u653e')
+              .fontSize(ThemeConstants.TITLE_MEDIUM)
+              .fontColor(this.colors().textPrimary)
+            Text('\u4e0d\u8d70\u76f4\u63a5\u64ad\u653e\uff0c\u7531\u670d\u52a1\u5668\u8f6c\u7801\u540e\u64ad\u653e')
+              .fontSize(ThemeConstants.META_SMALL)
+              .fontColor(this.colors().textSecondary)
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.forceTranscode })
+            .selectedColor(this.colors().brandPrimary)
+            // 开关本身不参与焦点：它处理不了遥控器确定键（DPAD_CENTER），
+            // 能聚焦会让光标停在上面却按不动（见 TvMode.handleConfirmKey）
+            .focusable(false)
+            .onChange((on: boolean) => {
+              this.forceTranscode = on;
+            })
         }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-        Toggle({ type: ToggleType.Switch, isOn: this.forceTranscode })
-          .selectedColor(this.colors().brandPrimary)
-          // 焦点由外层 Row 承担：Toggle 自己不能处理 DX 的确定键（DPAD_CENTER），
-          // 若能聚焦会让光标停在它上面却按不动（见 TvMode.handleConfirmKey）
-          .focusable(false)
-          .onChange((on: boolean) => {
-            this.forceTranscode = on;
+        .width('100%')
+        .padding({ top: 8, bottom: 8, left: 12, right: 12 })
+        /*
+         * 量出内容真实高度交给焦点层。
+         * 焦点层若写 `height('100%')`，在本平台会**反向撑高父容器**：v1001086 实测
+         * 整张弹层卡片被拉成满屏、标题和下面两个按钮全被挤出可视区。
+         * 与 `SettingCell` 同一套解法：内容 onAreaChange 量高 → 焦点层照抄。
+         */
+        .onAreaChange((_old: Area, now: Area) => {
+          const h: number = Number(now.height);
+          if (h > 0 && Math.abs(h - this.sheetRowHeight) > 1) {
+            this.sheetRowHeight = h;
+          }
+        })
+
+        // ② 焦点层：透明的"文字标签 Button"
+        Button(' ')
+          .id('sheet-play-transcode')
+          .position({ x: 0, y: 0 })
+          .width('100%')
+          // 首帧还没量到高度时给个兜底值，避免出现 0 高焦点节点（拿到焦点却看不见环）
+          .height(this.sheetRowHeight > 0 ? this.sheetRowHeight : TvMode.sz(56))
+          .backgroundColor(this.focusKey === 'sheet-transcode'
+            ? ThemeConstants.withAlpha(this.colors().brandPrimary, 0.12)
+            : Color.Transparent)
+          .border({
+            width: this.focusKey === 'sheet-transcode' ? TvMode.focusRingWidth() : 0,
+            color: this.colors().brandPrimary,
+            radius: 8
+          })
+          .focusable(true)
+          .onFocus(() => {
+            this.focusKey = 'sheet-transcode';
+          })
+          .onBlur(() => {
+            if (this.focusKey === 'sheet-transcode') {
+              this.focusKey = '';
+            }
+          })
+          .onClick(() => {
+            this.forceTranscode = !this.forceTranscode;
+          })
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => {
+              this.forceTranscode = !this.forceTranscode;
+            })) {
+              event.stopPropagation();
+            }
           })
       }
       .width('100%')
-      .padding({ top: 4, bottom: 4 })
-      .id('sheet-play-transcode')
-      .focusable(true)
-      .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
-      .border({
-        width: this.focusKey === 'sheet-transcode' ? TvMode.focusRingWidth() : 0,
-        color: this.focusKey === 'sheet-transcode'
-          ? this.colors().brandPrimary
-          : Color.Transparent,
-        radius: 8
-      })
-      .onFocus(() => {
-        this.focusKey = 'sheet-transcode';
-      })
-      .onBlur(() => {
-        if (this.focusKey === 'sheet-transcode') {
-          this.focusKey = '';
-        }
-      })
-      .onKeyEvent((event: KeyEvent) => {
-        if (TvMode.handleConfirmKey(event, () => {
-          this.forceTranscode = !this.forceTranscode;
-        })) {
-          event.stopPropagation();
-        }
-      })
       SecondaryButton({
         label: '\u5a92\u4f53\u4fe1\u606f',
         controlId: 'sheet-media-info',
@@ -919,12 +954,41 @@ struct DetailPage {
         .margin({ top: 4 })
     }
     .width('100%')
+    /*
+     * 弹层内边距。
+     *
+     * `SheetSize.FIT_CONTENT` 按内容量宽，内容本身又是 `width('100%')`，等于让内容
+     * 自己撑满卡片——结果卡片边缘就是内容边缘：标题、副标题、按钮全都贴着圆角，
+     * 按钮左右两侧直接切在卡片弧线上（v1001084 TCL 实测，看着像被裁了一刀）。
+     * 留出左右 24vp 才能让"卡片"这个概念立起来。
+     */
+    .padding({ left: 24, right: 24, top: 8, bottom: 16 })
     .alignItems(HorizontalAlign.Center)
-    // 弹层内容创建后把光标送进来：否则遥控器焦点还停在外面的触发按钮上，
-    // 方向键找不到弹层内的控件（电视上表现为"弹层打开了但操作不了"）
+    // 弹层内容创建后把光标送进来：否则遥控器焦点还停在外面的触发按钮上（被弹层卡片
+    // 盖住，用户在屏上完全看不到焦点在哪），方向键第一次必然是"盲按"。
+    // 走确认式申请：申请 → 等 onFocus 回执 → 没回执才补申请（假性成功在本平台很常见）。
     .onAppear(() => {
-      TvMode.requestFocus(this.getUIContext(), 'sheet-play-transcode');
+      this.focusSheetRow('sheet-play-transcode', 0);
     })
+  }
+
+  /**
+   * 弹层内初始焦点的确认式申请（有界重试）。
+   *
+   * 判据是 `onFocus` 有没有把 `focusKey` 置上，而不是 `requestFocus` 有没有抛异常 ——
+   * 本平台对未登记节点会"申请成功但不生效"（假性 HIT），只看异常会误判为已落焦。
+   */
+  private focusSheetRow(id: string, attempt: number): void {
+    if (!TvMode.isTv() || attempt > 3) {
+      return;
+    }
+    TvMode.requestFocus(this.getUIContext(), id);
+    setTimeout(() => {
+      // 只有"焦点还没到位"才补申请，已到位就绝不重申请（否则与引擎默认走焦互殴）
+      if (this.focusKey.length === 0) {
+        this.focusSheetRow(id, attempt + 1);
+      }
+    }, 150);
   }
 
   /** 标记已播放/未播放确认 */
@@ -955,6 +1019,15 @@ struct DetailPage {
       })
     }
     .width('100%')
+    /*
+     * 弹层内边距。
+     *
+     * `SheetSize.FIT_CONTENT` 按内容量宽，内容本身又是 `width('100%')`，等于让内容
+     * 自己撑满卡片——结果卡片边缘就是内容边缘：标题、副标题、按钮全都贴着圆角，
+     * 按钮左右两侧直接切在卡片弧线上（v1001084 TCL 实测，看着像被裁了一刀）。
+     * 留出左右 24vp 才能让"卡片"这个概念立起来。
+     */
+    .padding({ left: 24, right: 24, top: 8, bottom: 16 })
     .alignItems(HorizontalAlign.Center)
     .onAppear(() => {
       TvMode.requestFocus(this.getUIContext(), 'sheet-mark-confirm');
@@ -1054,10 +1127,25 @@ struct DetailPage {
       })
     }
     .width('100%')
+    /*
+     * 弹层内边距。
+     *
+     * `SheetSize.FIT_CONTENT` 按内容量宽，内容本身又是 `width('100%')`，等于让内容
+     * 自己撑满卡片——结果卡片边缘就是内容边缘：标题、副标题、按钮全都贴着圆角，
+     * 按钮左右两侧直接切在卡片弧线上（v1001084 TCL 实测，看着像被裁了一刀）。
+     * 留出左右 24vp 才能让"卡片"这个概念立起来。
+     */
+    .padding({ left: 24, right: 24, top: 8, bottom: 16 })
     .alignItems(HorizontalAlign.Center)
     .onAppear(() => {
       TvMode.requestFocus(this.getUIContext(), 'sheet-playlist-create');
     })
+  }
+
+  /** 媒体流列表高度：按条数算（每行 ≈33vp，最多 8 行），避免固定高度切掉最后一行 */
+  private streamListHeight(): number {
+    const rows: number = Math.min(this.streamEntries().length, 8);
+    return Math.max(1, rows) * 33;
   }
 
   /** 完整媒体流信息（作为 sheet 内容渲染，不再自带遮罩与卡片外壳） */
@@ -1095,7 +1183,15 @@ struct DetailPage {
         }, (_: StreamEntry, idx: number) => `${idx}`)
       }
       .width('100%')
-      .height(200)
+      /*
+       * 高度按条数算，不要写死。
+       *
+       * 原来固定 `height(200)`：v1001087 实测 7 条媒体流时，第 7 行
+       * （EmbeddedImage）正好被列表底边**从中间切开**，"关闭"按钮紧贴着切面，
+       * 看着像渲染错位。行高 = 6+6 内边距 + 17 字号 ≈ 29vp，加 4vp 行间距取 33vp；
+       * 超过 8 条才封顶让列表自己滚。
+       */
+      .height(this.streamListHeight())
       .scrollBar(BarState.Auto)
       TextButton({
         label: '\u5173\u95ed',
@@ -1107,6 +1203,15 @@ struct DetailPage {
         .margin({ top: 8 })
     }
     .width('100%')
+    /*
+     * 弹层内边距。
+     *
+     * `SheetSize.FIT_CONTENT` 按内容量宽，内容本身又是 `width('100%')`，等于让内容
+     * 自己撑满卡片——结果卡片边缘就是内容边缘：标题、副标题、按钮全都贴着圆角，
+     * 按钮左右两侧直接切在卡片弧线上（v1001084 TCL 实测，看着像被裁了一刀）。
+     * 留出左右 24vp 才能让"卡片"这个概念立起来。
+     */
+    .padding({ left: 24, right: 24, top: 8, bottom: 16 })
     .alignItems(HorizontalAlign.Center)
     .onAppear(() => {
       TvMode.requestFocus(this.getUIContext(), 'sheet-info-close');
@@ -1119,63 +1224,78 @@ struct DetailPage {
    * 用横向 `List` 而不是 `Row() + ForEach`：季数多的剧（20+ 季）在 `Row` 里会被挤到
    * 每季只剩几个字，`List` 则可以滑动。选中态 = 品牌色文字 + 品牌色下划线。
    */
+  /**
+   * 季标签的选中下划线（叠在 Button 上的装饰层，不参与焦点）。
+   *
+   * **只能用固定尺寸 + `align: Bottom` 定位**：`overlay` 里写 `width('100%')`
+   * 时百分比按的是外层 List/ListItem 的宽度而不是被叠加的 Button —— v1001090 实测
+   * 下划线飘到屏幕正中（x≈527，应为标签正下方 x≈48）。
+   * 未选中用透明色占位，保证选中/未选中高度一致、不会跳动。
+   */
+  @Builder
+  SeasonUnderline(on: boolean) {
+    Row()
+      .width(24)
+      .height(2)
+      .borderRadius(1)
+      .backgroundColor(on ? this.colors().brandPrimary : Color.Transparent)
+      .hitTestBehavior(HitTestMode.None)
+  }
+
   @Builder
   SeasonTabs() {
     List({ space: 14 }) {
       ForEach(this.seasons, (season: MediaItem, index: number) => {
         ListItem() {
-          Column({ space: 4 }) {
-            Text(this.seasonTabLabel(season))
-              .fontSize(ThemeConstants.META_MEDIUM)
-              .fontWeight(index === this.activeSeasonIndex ? FontWeight.Medium : FontWeight.Regular)
-              .fontColor(index === this.activeSeasonIndex
-                ? this.colors().brandPrimary
-                : this.colors().textSecondary)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-            // 选中下划线：未选中用透明色占位，保证所有标签高度一致、不会因选中而跳动
-            Row()
-              .width(24)
-              .height(2)
-              .borderRadius(1)
-              .backgroundColor(index === this.activeSeasonIndex
-                ? this.colors().brandPrimary
-                : Color.Transparent)
-          }
-          .height(seasonTabsHeight())
-          .justifyContent(FlexAlign.End)
-          .alignItems(HorizontalAlign.Center)
-          // 可聚焦：多季剧集要能用遥控器切季
-          .focusable(true)
-          .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
-      .border({
-        width: this.focusKey === `season-${index}` ? TvMode.focusRingWidth() : 0,
-        color: this.focusKey === `season-${index}`
-          ? this.colors().brandPrimary
-          : Color.Transparent,
-        radius: 8
-      })
-      .onFocus(() => {
-        this.focusKey = `season-${index}`;
-      })
-      .onBlur(() => {
-        if (this.focusKey === `season-${index}`) {
-          this.focusKey = '';
-        }
-      })
-          .onClick(() => {
-            this.selectSeason(index);
-          })
-          // 遥控器确定键（ArkUI-X 不会把 DPAD_CENTER 交给 onClick）
-          .onKeyEvent((event: KeyEvent) => {
-            if (TvMode.handleConfirmKey(event, () => {
+          /*
+           * 季标签必须是「文字标签 Button」。
+           *
+           * 原来这里是 `Column().focusable(true)` + 自绘焦点环 —— 方向键**永远进不来**：
+           * 本平台只把文字标签 Button 登记为焦点目标，可聚焦容器不登记。
+           * v1001089 TCL 实测：分集卡片按 UP，焦点直接跳过「第 1 季」冲到上面的播放按钮。
+           * 单季时看不出问题（自动选中），多季剧集就是**功能死路**：没法切季。
+           *
+           * 标签内容本来就是一行文字，直接用 `Button(label)` 表达，不需要叠层；
+           * 选中下划线用 `.overlay()` 画在最上层（装饰层，不参与焦点）。
+           */
+          Button(this.seasonTabLabel(season))
+            .id(`season-${index}`)
+            .fontSize(ThemeConstants.META_MEDIUM)
+            .fontWeight(index === this.activeSeasonIndex ? FontWeight.Medium : FontWeight.Regular)
+            .fontColor(index === this.activeSeasonIndex
+              ? this.colors().brandPrimary
+              : this.colors().textSecondary)
+            .backgroundColor(Color.Transparent)
+            .padding({ left: 8, right: 8 })
+            .height(seasonTabsHeight())
+            .borderRadius(8)
+            // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
+            .border({
+              width: this.focusKey === `season-${index}` ? TvMode.focusRingWidth() : 0,
+              color: this.colors().brandPrimary,
+              radius: 8
+            })
+            .overlay(this.SeasonUnderline(index === this.activeSeasonIndex),
+              { align: Alignment.Bottom, offset: { x: 0, y: -2 } })
+            .onFocus(() => {
+              this.focusKey = `season-${index}`;
+            })
+            .onBlur(() => {
+              if (this.focusKey === `season-${index}`) {
+                this.focusKey = '';
+              }
+            })
+            .onClick(() => {
               this.selectSeason(index);
-            })) {
-              event.stopPropagation();
-            }
-          })
+            })
+            // 遥控器确定键（ArkUI-X 不会把 DPAD_CENTER 交给 onClick）
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => {
+                this.selectSeason(index);
+              })) {
+                event.stopPropagation();
+              }
+            })
         }
       }, (season: MediaItem, index: number) => `${season.id}_${index}`)
     }
@@ -1777,7 +1897,23 @@ struct DetailPage {
     .bindSheet($$this.sheetShow, this.SheetContent(), {
       height: SheetSize.FIT_CONTENT,
       dragBar: false,
-      backgroundColor: this.colors().cardBackground,
+      /*
+       * 关掉 bindSheet 自带的右上角关闭按钮（默认 `true`）。
+       *
+       * 本平台上这个按钮**图标不渲染、但节点是可聚焦的**：v1001086~1088 实测，
+       * 从触发按钮按方向键进弹层时焦点先落到它身上 —— 屏幕上只出现一个孤零零的
+       * 蓝色焦点环（右上角，约 40px 圆），下面没有任何内容、按确定键也没有反应，
+       * 用户会判定"弹层卡死了"。每个弹层我们都有自己的「关闭」文字按钮，
+       * 这个隐形热区没有任何存在价值。
+       */
+      showClose: false,
+      /*
+       * 弹层底色取「抬升面」而不是普通卡片色：`cardBackground`(#15181E) 与页面底
+       * `pageBackground`(#0B0D11) 只差 10 个灰阶，电视面板上几乎看不出浮层边界
+       * （v1001083 实测就是「弹层和背景糊成一片」）。`elevatedSurface`(#1B1F27)
+       * 才是语义上的"压在卡片之上的第二层次"，配合下面的遮罩形成明确前后关系。
+       */
+      backgroundColor: this.colors().elevatedSurface,
       /*
        * **必须显式关闭子窗口**。
        *
@@ -1788,6 +1924,13 @@ struct DetailPage {
        * （v1001077 TCL 实测：详情页偏移 960px，返回后媒体库页偏移 360px）。
        */
       showInSubWindow: false,
+      /*
+       * 弹层遮罩。默认遮罩在本平台上几乎不可见（v1001083 实测：打开「媒体信息」后
+       * 弹层卡片与背后的详情页**同色同亮度**，看不出哪里是浮层、哪里是背景），
+       * 电视上又没有鼠标指针可作层次线索，只能靠遮罩压暗背景。
+       * 取主题里的 `scrim`（53% 黑），与管理页各处弹窗保持一致。
+       */
+      maskColor: this.colors().scrim,
       onDisappear: () => {
         // 关闭后清空判别字段，下次打开时不会残留上次的内容
         this.sheetKind = '';

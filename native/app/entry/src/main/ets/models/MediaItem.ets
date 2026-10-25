@@ -83,6 +83,21 @@ export class MediaItem {
     return Math.min(1, Math.max(0, p));
   }
 
+  /**
+   * 该条目类型是否值得展示社区评分。
+   *
+   * Jellyfin 对**音乐类**条目也会返回 `CommunityRating`（艺术家 8.0、专辑 7.4 之类），
+   * 但那是服务端按播放/收藏等信号推出来的数，跟"这部片子好不好看"完全不是一回事，
+   * 用户看到「艺术家 · 8.0 分」只会困惑这个分数在说什么（v1001083 TCL 实测）。
+   * 播放列表/合集不是作品，同理不展示。
+   */
+  showsCommunityRating(): boolean {
+    // 单集也不展示：服务端只给个别集打了分（三国 E1 有 6.0 分、E2~E5 没有），
+    // 同一排分集卡片里一半带分一半不带，看起来像数据错乱。
+    return this.type !== 'MusicArtist' && this.type !== 'MusicAlbum' &&
+      this.type !== 'Audio' && this.type !== 'Playlist' && this.type !== 'Episode';
+  }
+
   metaLine(): string {
     const parts: string[] = [];
     // 播放列表/合集先给"共 N 项"——这类条目本身没有年份/时长，数量才是用户关心的信息
@@ -92,7 +107,7 @@ export class MediaItem {
     if (this.year.length > 0) {
       parts.push(this.year);
     }
-    if (this.communityRating > 0) {
+    if (this.communityRating > 0 && this.showsCommunityRating()) {
       // 用文字"分"表示评分，不再用 ★ 字符当图标（参考项目里图标一律用系统符号）
       parts.push(`${this.communityRating.toFixed(1)} 分`);
     }
