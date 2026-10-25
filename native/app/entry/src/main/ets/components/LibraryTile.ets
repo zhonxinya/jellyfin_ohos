@@ -27,6 +27,19 @@ export struct LibraryTile {
     return AppViewModel.getInstance().colors();
   }
 
+  /** 焦点环留白（环落在封面外侧，不压图）—— 与 MediaCard 同一套焦点语言 */
+  private gutter(): number {
+    return TvMode.focusGutter();
+  }
+
+  private innerWidth(): number {
+    return ThemeConstants.LIBRARY_TILE_WIDTH - this.gutter() * 2;
+  }
+
+  private innerHeight(): number {
+    return ThemeConstants.LIBRARY_TILE_IMAGE_HEIGHT - this.gutter() * 2;
+  }
+
   build() {
     // 根用 `Button`：ArkUI-X 的 Android 引擎只把真实控件登记为焦点目标，
     // 显式 `focusable(true)` 的容器（Row/Column）不登记，遥控器焦点进不来（见 MediaCard 同处注释）
@@ -34,8 +47,8 @@ export struct LibraryTile {
       Stack({ alignContent: Alignment.BottomStart }) {
         JellyfinImage({
           url: this.item.imageUrl(400, 'Primary'),
-          imgWidth: ThemeConstants.LIBRARY_TILE_WIDTH,
-          imgHeight: ThemeConstants.LIBRARY_TILE_IMAGE_HEIGHT,
+          imgWidth: this.innerWidth(),
+          imgHeight: this.innerHeight(),
           cornerRadius: ThemeConstants.COVER_RADIUS,
           placeholderIcon: 'library'
         })
@@ -61,14 +74,15 @@ export struct LibraryTile {
           .width('100%')
           .padding({ left: TvMode.sz(10), right: TvMode.sz(10), bottom: TvMode.sz(8) })
       }
-      .width(ThemeConstants.LIBRARY_TILE_WIDTH)
-      .height(ThemeConstants.LIBRARY_TILE_IMAGE_HEIGHT)
+      .width(this.innerWidth())
+      .height(this.innerHeight())
       .borderRadius(ThemeConstants.COVER_RADIUS)
       .border({ width: 0.5, color: this.colors().divider })
     }
     .width(ThemeConstants.LIBRARY_TILE_WIDTH)
     .height(ThemeConstants.LIBRARY_TILE_IMAGE_HEIGHT)
-    .padding(0)
+    // 留白让焦点环画在瓦片外侧（见 gutter 说明）
+    .padding(this.gutter())
     .backgroundColor(Color.Transparent)
     .borderRadius(ThemeConstants.CARD_RADIUS)
     .border({
@@ -80,14 +94,11 @@ export struct LibraryTile {
       x: this.focusedRing ? TvMode.cardFocusScale() : 1,
       y: this.focusedRing ? TvMode.cardFocusScale() : 1
     })
-    // 焦点投影：与 MediaCard 同一套"描边+放大+投影"焦点语言
-    .shadow({
-      radius: this.focusedRing ? TvMode.sz(16) : 0,
-      color: this.colors().shadowColor,
-      offsetX: 0,
-      offsetY: this.focusedRing ? TvMode.sz(6) : 0
-    })
-    .animation({ duration: 150, curve: Curve.EaseOut })
+    // 与 MediaCard 同一套两态投影：静止轻投影 / 焦点品牌外发光
+    .shadow(this.focusedRing
+      ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor)
+      : TvMode.restingCardShadow(this.colors().posterShadow))
+    .animation({ duration: 180, curve: Curve.EaseOut })
     // 按下变暗：与 MediaCard 保持同一套按压反馈
     .stateStyles({
       pressed: {

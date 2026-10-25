@@ -82,12 +82,14 @@ export struct PlayerToolButton {
       }
       .alignItems(VerticalAlign.Center)
     }
-    .height(48)
+    // 电视上按 1.4 放大（67vp）：3 米观距下 48vp 的按钮落点半径不足，
+    // 遥控器虽然不需要瞄准，但放大后图标与文字在同一观距下的可辨性明显更好
+    .height(TvMode.isTv() ? TvMode.sz(48) : 48)
     // 统一高度与最小宽度：让换行后的两行长度接近（见 minWidth 的说明）。
     // `constraintSize` 只在内容比下限窄时才生效，宽按钮不受影响。
     .constraintSize(this.minWidth > 0
-      ? { minWidth: this.minWidth, minHeight: 48 }
-      : { minHeight: 48 })
+      ? { minWidth: this.minWidth, minHeight: TvMode.isTv() ? TvMode.sz(48) : 48 }
+      : { minHeight: TvMode.isTv() ? TvMode.sz(48) : 48 })
     .padding({ left: 14, right: 14 })
     .backgroundColor(this.resolvedBackground())
     .border({
@@ -95,6 +97,15 @@ export struct PlayerToolButton {
       color: this.focusedRing || this.selected ? this.colors().brandPrimary : this.colors().divider,
       radius: ThemeConstants.CARD_RADIUS
     })
+    // 焦点态外发光：控件压在视频画面上，只靠描边在亮场景里几乎看不出来
+    .shadow(this.focusedRing
+      ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor)
+      : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+    .scale({
+      x: this.focusedRing ? TvMode.cardFocusScale() : 1,
+      y: this.focusedRing ? TvMode.cardFocusScale() : 1
+    })
+    .animation({ duration: 160, curve: Curve.EaseOut })
     .stateStyles({
       pressed: {
         .backgroundColor(this.selected

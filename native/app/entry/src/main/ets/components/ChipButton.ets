@@ -76,72 +76,102 @@ export struct ChipButton {
     return this.selected ? this.colors().onBrand : this.colors().textPrimary;
   }
 
+  /** chip 高度（两种调用方式共用，避免两处取值漂移） */
+  private chipHeight(): number {
+    return this.heightOverride > 0 ? this.heightOverride : ThemeConstants.CHIP_HEIGHT;
+  }
+
+  /** 图标占位宽度：图标本身 + 与文字之间的 4vp 间隙 */
+  private iconSlotWidth(): number {
+    return this.icon === null ? 0 : ThemeConstants.ICON_SMALL + 4;
+  }
+
   build() {
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Row({ space: 4 }) {
-        if (this.icon !== null) {
-          SymbolGlyph(this.icon)
-            .fontSize(ThemeConstants.ICON_SMALL)
-            .fontColor([this.foreground()])
-        }
-        Text(this.label)
-          .fontSize(ThemeConstants.META_MEDIUM)
-          .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Regular)
-          .fontColor(this.foreground())
-          .maxLines(1)
+    /*
+     * **尺寸只由「文字标签 Button」决定**，图标是叠在左侧的视觉层。
+     *
+     * 为什么不是"视觉层 Row(图标+文字) + 上层透明 Button(' ')"（v1001074 的写法，已回退）：
+     * 透明焦点层必须盖满 chip，只能写 `width('100%')`；而百分比宽度是相对**父容器可用约束**
+     * 解析的，不是相对 Stack 自身的自适应宽度 —— 结果 Stack 被撑到整行剩余宽度，
+     * 视觉胶囊在其内部居中，**同一行的第 2 个 chip 起可用宽度已被耗尽、全部塌成 0 宽**。
+     * 电视实测表现：媒体库分类行只剩「节目」、工具行只剩「搜索」，且整行控件都居中，
+     * 遥控器上不去（focus 目标已不存在）。
+     *
+     * 本平台只把「文字标签 Button」登记为焦点目标（见 SettingsTile 的对照实验），
+     * 所以让这个文字标签 Button 自己承担尺寸、焦点、点击与确定键，图标用 SymbolGlyph
+     * 叠在左侧（`Alignment.Start` = 左对齐+垂直居中），并关掉命中测试以免挡住点击。
+     */
+    Stack({ alignContent: Alignment.Start }) {
+      Button(this.label)
+        .type(ButtonType.Normal)
+        .id(this.controlId)
+        .height(this.chipHeight())
+        // 左侧多留出图标位（图标叠在上层，不参与排版）
+        .padding({ left: 14 + this.iconSlotWidth(), right: 14 })
+        .fontSize(ThemeConstants.META_MEDIUM)
+        .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Regular)
+        .fontColor(this.foreground())
+        .backgroundColor(this.chipBackground())
+        .border({
+          // 焦点态：描边加粗并换成品牌色（仅电视；非电视保持 1vp 常态描边，
+          // 否则点一下 chip 边框会直接消失）
+          width: this.focusedRing && TvMode.isTv() ? TvMode.focusRingWidth() : 1,
+          color: this.focusedRing && TvMode.isTv()
+            ? this.colors().brandPrimary
+            : (this.isDanger()
+              ? this.colors().errorLight
+              : (this.selected ? this.colors().brandPrimary : this.colors().divider)),
+          radius: ThemeConstants.CHIP_RADIUS
+        })
+        .shadow(this.focusedRing
+          // 焦点态与卡片同一套品牌外发光：chip 行是电视上最常见的一排控件，
+          // 统一的"发光=光标在这"比只加粗边框更容易扫到
+          ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor)
+          : (this.selected && !this.isDanger()
+            ? { radius: 8, color: ThemeConstants.withAlpha(this.colors().brandPrimary, 0.28), offsetX: 0, offsetY: 3 }
+            : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 }))
+        .animation({ duration: 160, curve: Curve.EaseOut })
+        .stateStyles({
+          pressed: {
+            .backgroundColor(this.isDanger()
+              ? this.colors().errorLightPressed
+              : (this.selected
+                ? this.colors().brandPrimaryPressed
+                : this.colors().chipBackgroundPressed))
+          }
+        })
+        .onFocus(() => {
+          this.focusedRing = true;
+        })
+        .onBlur(() => {
+          this.focusedRing = false;
+        })
+        .onClick(() => {
+          this.onTap();
+        })
+        // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+        .onKeyEvent((event: KeyEvent) => {
+          if (event.type === KeyType.Down && event.keyCode === TvMode.KEY_DPAD_UP
+            && this.onUpPressed()) {
+            event.stopPropagation();
+            return;
+          }
+          if (TvMode.handleConfirmKey(event, () => {
+            this.onTap();
+          })) {
+            event.stopPropagation();
+          }
+        })
+
+      if (this.icon !== null) {
+        SymbolGlyph(this.icon)
+          .fontSize(ThemeConstants.ICON_SMALL)
+          .fontColor([this.foreground()])
+          .margin({ left: 14 })
+          // 纯视觉：不参与命中测试，点击/焦点都归下面的文字标签按钮
+          .hitTestBehavior(HitTestMode.None)
       }
-      .alignItems(VerticalAlign.Center)
     }
-    .id(this.controlId)
-    .height(this.heightOverride > 0 ? this.heightOverride : ThemeConstants.CHIP_HEIGHT)
-    .padding({ left: 14, right: 14 })
-    .backgroundColor(this.chipBackground())
-    .border({
-      // 焦点态：描边加粗并换成品牌色（仅电视；非电视保持 1vp 常态描边，
-      // 否则点一下 chip 边框会直接消失）
-      width: this.focusedRing && TvMode.isTv() ? TvMode.focusRingWidth() : 1,
-      color: this.focusedRing && TvMode.isTv()
-        ? this.colors().brandPrimary
-        : (this.isDanger()
-          ? this.colors().errorLight
-          : (this.selected ? this.colors().brandPrimary : this.colors().divider)),
-      radius: ThemeConstants.CHIP_RADIUS
-    })
-    .shadow(this.selected && !this.isDanger()
-      ? { radius: 6, color: ThemeConstants.withAlpha(this.colors().brandPrimary, 0.15), offsetX: 0, offsetY: 2 }
-      : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
-    // 可聚焦：遥控器光标要能停在筛选页签上，否则 D-pad 走不到筛选/排序那排
-    .focusable(true)
-    .stateStyles({
-      pressed: {
-        .backgroundColor(this.isDanger()
-          ? this.colors().errorLightPressed
-          : (this.selected
-            ? this.colors().brandPrimaryPressed
-            : this.colors().chipBackgroundPressed))
-      }
-    })
-    .onFocus(() => {
-      this.focusedRing = true;
-    })
-    .onBlur(() => {
-      this.focusedRing = false;
-    })
-    .onClick(() => {
-      this.onTap();
-    })
-    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
-    .onKeyEvent((event: KeyEvent) => {
-      if (event.type === KeyType.Down && event.keyCode === TvMode.KEY_DPAD_UP
-        && this.onUpPressed()) {
-        event.stopPropagation();
-        return;
-      }
-      if (TvMode.handleConfirmKey(event, () => {
-        this.onTap();
-      })) {
-        event.stopPropagation();
-      }
-    });
+    .height(this.chipHeight())
   }
 }

@@ -243,7 +243,9 @@ export struct LibraryContentView {
   }
 
   private skeletonTileHeight(): number {
-    return Math.floor(this.skeletonTileWidth() / ThemeConstants.POSTER_RATIO) + 60;
+    // 与 MediaCollectionView.gridItemHeight 保持同一公式（含电视字号放大与余量）：
+    // 骨架屏高度与真实格子不一致时，数据到位那一刻整页会跳一下
+    return Math.floor(this.skeletonTileWidth() / ThemeConstants.POSTER_RATIO) + TvMode.sz(72);
   }
 
   /**
@@ -611,37 +613,60 @@ export struct LibraryContentView {
       .margin({ top: 4 })
   }
 
-  /** 分类切换 —— 参考项目用 FilterChips（34vp 圆角 chip，选中品牌实底）而非下划线 Tab */
+  /** 分类切换 chip 行内容（TV/手机分支共用；ChipButton 是独立组件，放 @Builder 里仍登记焦点） */
+  @Builder
+  TabChipItems() {
+    ForEach(this.tabLabels, (label: string, index: number) => {
+      ChipButton({
+        label: label,
+        selected: this.libraryTabIndex === index,
+        // 供 UP 逃逸后回焦选中 chip（见 MediaCollectionView.escapeUpTargetId）
+        controlId: `library-chip-${index}`,
+        onUpPressed: (): boolean => {
+          // 分类页签 ↑ 去工具行（筛选按钮）：引擎方向键被 Scroll 边界挡住，显式逃逸；
+          // 同样用带重试通道（单发会静默失效，见下方 onEscapeUp 注释）
+          TvMode.requestFocusActivateRetry(this.getUIContext(), 'library-filter-open');
+          return true;
+        },
+        onTap: () => {
+          this.libraryTabIndex = index;
+          this.reload();
+        }
+      })
+    }, (label: string, index: number) => `${label}_${index}`)
+  }
+
+  /**
+   * 分类切换 —— 参考项目用 FilterChips（34vp 圆角 chip，选中品牌实底）而非下划线 Tab。
+   *
+   * **TV 上不用横向 Scroll 包裹**（真机 + 模拟器实测）：chip 只有 5~6 个、1280vp 画布完全放得下，
+   * 而 Scroll 包裹会让「从网格逃逸回 chip」的 requestFocus 返回 HIT 却**不驻留焦点**
+   * （Scroll 申请后重算滚动位置，焦点被引擎抖回网格）—— 去掉 Scroll 后直接落在 Row 上。
+   * 手机屏窄保留 Scroll。
+   */
   @Builder
   TabChips() {
-    Scroll() {
+    if (TvMode.isTv()) {
       Row({ space: 8 }) {
-        ForEach(this.tabLabels, (label: string, index: number) => {
-          ChipButton({
-            label: label,
-            selected: this.libraryTabIndex === index,
-            // 供 UP 逃逸后回焦选中 chip（见 MediaCollectionView.onEscapeUp）
-            controlId: `library-chip-${index}`,
-            onUpPressed: (): boolean => {
-              // 分类页签 ↑ 去工具行（筛选按钮）：引擎方向键被 Scroll 边界挡住，显式逃逸；
-              // 同样用带重试通道（单发会静默失效，见下方 onEscapeUp 注释）
-              TvMode.requestFocusActivateRetry(this.getUIContext(), 'library-filter-open');
-              return true;
-            },
-            onTap: () => {
-              this.libraryTabIndex = index;
-              this.reload();
-            }
-          })
-        }, (label: string, index: number) => `${label}_${index}`)
+        this.TabChipItems()
         Blank()
           .layoutWeight(1)
       }
+      .width('100%')
       .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING, top: 12, bottom: 4 })
+    } else {
+      Scroll() {
+        Row({ space: 8 }) {
+          this.TabChipItems()
+          Blank()
+            .layoutWeight(1)
+        }
+        .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING, top: 12, bottom: 4 })
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .width('100%')
     }
-    .scrollable(ScrollDirection.Horizontal)
-    .scrollBar(BarState.Off)
-    .width('100%')
   }
 
   build() {
@@ -669,14 +694,16 @@ export struct LibraryContentView {
 
         this.TabChips()
 
-        Row() {
+        Row({ space: 8 }) {
           Text(this.totalCount >= 0 ? `共 ${this.totalCount} 项` : `${this.items.length} 项`)
             .fontSize(ThemeConstants.LABEL_SMALL)
             .fontColor(this.colors().textSecondary)
             .layoutWeight(1)
-          // 库内搜索：把当前库作为搜索范围带过去（此前只能全库搜，且搜索页没有范围概念）
-          TextButton({
+          // 工具入口统一成 pill（与分类 chip 同一套控件语言）：原来这里是三个纯文字链接，
+          // 在深色底上既不像可点、也和下方一排 chip 不是一路
+          ChipButton({
             label: '搜索',
+            icon: $r('sys.symbol.magnifyingglass'),
             onTap: () => {
               router.pushUrl({
                 url: 'pages/SearchPage',
@@ -685,15 +712,18 @@ export struct LibraryContentView {
             }
           })
           // 筛选入口：带上生效条件个数，用户一眼能看出"列表为什么这么短"
-          TextButton({
+          ChipButton({
             label: this.activeFilterCount() > 0 ? `筛选 · ${this.activeFilterCount()}` : '筛选',
+            icon: $r('sys.symbol.funnel'),
             controlId: 'library-filter-open',
+            selected: this.activeFilterCount() > 0,
             onTap: () => {
               this.showFilterPanel = !this.showFilterPanel;
             }
           })
-          TextButton({
+          ChipButton({
             label: '排序',
+            icon: $r('sys.symbol.sort'),
             controlId: 'library-sort',
             onTap: () => {
               this.openSortMenu();
@@ -707,7 +737,8 @@ export struct LibraryContentView {
            })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, bottom: 8 })
+        .padding({ left: ThemeConstants.PAGE_PADDING, right: 8, bottom: 8 })
+        .alignItems(VerticalAlign.Center)
 
         if (this.status !== UiState.SUCCESS) {
           if (this.status === UiState.LOADING || this.status === UiState.REFRESHING) {

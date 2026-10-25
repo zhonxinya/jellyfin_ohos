@@ -244,7 +244,14 @@ function isImageSubtitleCodec(codec: string): boolean {
 @Component
 struct PlayerPage {
 
-  @State private focusedRing: boolean = false;
+  /**
+   * 当前持有遥控器焦点的控件键（`''` = 没有）。
+   *
+   * 与 `DetailPage.focusKey` 同一修法：原先全页共用一个 `focusedRing` 布尔，
+   * 任何一处拿到焦点都会给**所有**可聚焦控件画上边框 —— 音频/字幕面板里
+   * 一整列轨道行会同时亮框（TrackRow 在 ForEach 里，问题被条目数放大）。
+   */
+  @State private focusKey: string = '';
   @State private itemId: string = '';
   @State private title: string = '播放';
   /** 集数/季信息文案：参数解析时一次性算好，不在 build 里调用 getter（见下方稳定性修复说明） */
@@ -1102,6 +1109,15 @@ struct PlayerPage {
     this.aspectMode = PlayerAspect.next(this.aspectMode);
     this.applyAspectToAvPlayer();
     this.applyAspectToSoftRenderer();
+    /*
+     * Android 原生视频层是**独立的 SurfaceView**（见 JfVideoLayer），不参与 ArkUI 布局：
+     * 改了 `aspectMode` 只是让 XComponent 的盒子变了，原生 SurfaceView 仍停在旧矩形上，
+     * 画面纹丝不动。必须显式把新矩形推下去（`androidVideoControl('rect', …)`）。
+     */
+    if (this.androidVideoUrl.length > 0) {
+      const rect: number[] = this.videoSurfaceRectPx();
+      JellyfinNative.androidVideoControl('rect', rect[0], rect[1], rect[2], rect[3]);
+    }
     const source: string = PlayerAspect.describe(this.videoWidthPx, this.videoHeightPx);
     this.gestureIcon = 'aspect';
     this.gestureFeedback = `${PlayerAspect.label(this.aspectMode)}`
@@ -2479,17 +2495,21 @@ struct PlayerPage {
     .stateStyles({
       // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
       })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清），键按轨道区分
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        width: this.focusKey === `track-${kind}-${value}` ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === `track-${kind}-${value}`
+          ? this.colors().brandPrimary
+          : Color.Transparent,
         radius: ThemeConstants.CHIP_RADIUS
       })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = `track-${kind}-${value}`;
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === `track-${kind}-${value}`) {
+          this.focusKey = '';
+        }
       })
     .onClick(() => {
       this.onTrackRowTap(kind, value);
@@ -3220,11 +3240,34 @@ struct PlayerPage {
         JSON.stringify(error));
     }
     if (!(w > 0) || !(h > 0)) {
-      const density: number = display.getDefaultDisplaySync().densityPixels;
-      w = Math.round(1920);
-      h = Math.round(1080 * 9 / 16);
-      x = 0;
-      y = Math.round((1080 - h) / 2);
+      /*
+       * 完全没量到视频面尺寸（`getRectangleById` 在 ArkUI-X/Android 上会抛，
+       * `onAreaChange` 也可能晚于本函数）时的兜底几何。
+       *
+       * **绝不能按「屏高 × 9/16」反算高度** —— 那等于把 1920×1080 的电视屏算成
+       * 607px 高，上下各留 236px 黑边，44% 的画面被黑边吃掉。
+       * v1001082 TCL 实测：1920×1080 的片源只渲染在 y=236..844 这条带里。
+       *
+       * 正确做法是用与 XComponent **同一个来源**的几何：`aspectBox()`（它已经按
+       * 「视频比例」模式算好了画面盒子，vp），再换算成像素并在屏幕内居中。
+       * 拿不到盒子时才退化为铺满整屏 —— 16:9 片源在 16:9 电视上本来就该满屏。
+       */
+      const density: number = this.density();
+      const displayInfo: display.Display = display.getDefaultDisplaySync();
+      const screenW: number = Math.round(displayInfo.width);
+      const screenH: number = Math.round(displayInfo.height);
+      const box: AspectBox = this.aspectBox();
+      const boxW: number = Math.round(box.width * density);
+      const boxH: number = Math.round(box.height * density);
+      if (boxW > 0 && boxH > 0) {
+        w = boxW;
+        h = boxH;
+      } else {
+        w = screenW;
+        h = screenH;
+      }
+      x = Math.round((screenW - w) / 2);
+      y = Math.round((screenH - h) / 2);
     }
     return [Math.round(x), Math.round(y), Math.round(w), Math.round(h)];
   }
@@ -3967,8 +4010,9 @@ struct PlayerPage {
           .fontColor(this.colors().onOverlay)
           .fontWeight(FontWeight.Medium)
           // 宽度按"最长可能的时间文案"留足：`1:32:37` 这类带小时的值在 12fp/58vp 时
-          // 会把进度条挤窄且自身被截断。给到 66vp 后，小时级时长也能完整显示。
-          .width(66)
+          // 会把进度条挤窄且自身被截断。给到 66vp 后，小时级时长也能完整显示；
+          // 电视字号放大到 18fp 后同步放宽，否则 `-1:32:37` 会被截掉尾部
+          .width(TvMode.isTv() ? 96 : 66)
           .textAlign(TextAlign.Start)
         Slider({
           value: this.positionMs,
@@ -3982,13 +4026,14 @@ struct PlayerPage {
           // 轨道用半透明白：视频画面明暗不定，纯灰轨道在亮画面上会"看不见"
           .trackColor(this.colors().overlayControl)
           // 轨道 6vp、滑块 18vp：原 5/16 在 1260px 宽屏上偏细，"已播多少"不易一眼读出；
-          // 滑块同时是拖动热区，放大后更好抓。
-          .trackThickness(6)
-          .blockSize({ width: 18, height: 18 })
+          // 滑块同时是拖动热区，放大后更好抓。电视再放大一档（8/26）：
+          // 1280vp 画布的 3 米观距下 6vp 轨道只有一条细线。
+          .trackThickness(TvMode.isTv() ? 8 : 6)
+          .blockSize({ width: TvMode.isTv() ? 26 : 18, height: TvMode.isTv() ? 26 : 18 })
           .blockColor(this.colors().onOverlay)
           // Slider 自身高度决定拖动热区（视觉上仍是细轨道）：40vp ≥ 最小触达标准的一半以上，
           // 竖屏单手拖进度条时不容易滑脱。
-          .height(40)
+          .height(TvMode.isTv() ? 56 : 40)
           .onChange((value: number, mode: SliderChangeMode) => {
             // 拖动**过程中**只更新界面位置，抬手才真正 seek。
             //
@@ -4017,7 +4062,7 @@ struct PlayerPage {
         Text(this.rightTimeLabel())
           .fontSize(ThemeConstants.META_MEDIUM)
           .fontColor(this.colors().onOverlayMuted)
-          .width(72)
+          .width(TvMode.isTv() ? 108 : 72)
           .textAlign(TextAlign.End)
           .onClick(() => {
             this.showRemaining = !this.showRemaining;
@@ -4188,17 +4233,23 @@ struct PlayerPage {
         },
         // 焦点环只在聚焦时画（原来无条件描一圈，电视上播放键会一直带着白框）
       })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清）；播放主键用白色描边 + 品牌外发光
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().onOverlay : Color.Transparent,
+        width: this.focusKey === 'player-play' ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === 'player-play' ? this.colors().onOverlay : Color.Transparent,
         radius: 38
       })
+      .shadow(this.focusKey === 'player-play'
+        ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor)
+        : { radius: 16, color: this.colors().buttonShadow, offsetX: 0, offsetY: 6 })
+      .animation({ duration: 160, curve: Curve.EaseOut })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = 'player-play';
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === 'player-play') {
+          this.focusKey = '';
+        }
       })
       // 遥控器进入播放页/控制条重新出现时的落点：焦点必须有主，否则方向键找不到起点
       .id('player-play')
@@ -4315,17 +4366,22 @@ struct PlayerPage {
             .backgroundColor(this.colors().brandPrimaryPressed)
           }
       })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().onOverlay : Color.Transparent,
+        width: this.focusKey === 'player-replay' ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === 'player-replay' ? this.colors().onOverlay : Color.Transparent,
         radius: 36
       })
+      .shadow(this.focusKey === 'player-replay'
+        ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor)
+        : { radius: 12, color: this.colors().buttonShadow, offsetX: 0, offsetY: 4 })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = 'player-replay';
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === 'player-replay') {
+          this.focusKey = '';
+        }
       })
         .margin({ top: 8 })
         // 播放结束后焦点落到"重播"：否则遥控器只能摸黑回退
@@ -4681,17 +4737,21 @@ struct PlayerPage {
                 .stateStyles({
                   // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
       })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        width: this.focusKey === 'player-track-close' ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === 'player-track-close'
+          ? this.colors().brandPrimary
+          : Color.Transparent,
         radius: ThemeConstants.CHIP_RADIUS
       })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = 'player-track-close';
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === 'player-track-close') {
+          this.focusKey = '';
+        }
       })
                 .onAppear(() => {
                   // 面板弹出后先落在"关闭"：遥控器不会被困在面板里找不到出口

@@ -6,6 +6,7 @@ import { UiState } from '../common/UiState';
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
 import { MediaItem } from '../models/MediaItem';
 import { JellyfinImage } from './JellyfinImage';
+import { HeroSkeleton } from './Skeleton';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import display from '@ohos.display';
 import { ItemsQueryOptions } from '../common/ItemsQueryOptions';
@@ -85,18 +86,9 @@ export struct HeroBanner {
 
   build() {
     if (this.status === UiState.LOADING) {
-      Stack() {
-        Column()
-          .width('100%')
-          .height(this.bannerHeight())
-          .backgroundColor(this.colors().cardBackground)
-        LoadingProgress()
-          .width(TvMode.sz(48))
-          .height(TvMode.sz(48))
-          .color(this.colors().brandPrimary)
-      }
-      .width('100%')
-      .height(this.bannerHeight())
+      // 骨架屏而不是「纯色块 + 居中转圈」：横幅是整屏最显眼的一块，
+      // 转圈态看着像页面破了个洞（见 Skeleton.ets 的 HeroSkeleton 说明）
+      HeroSkeleton({ bannerHeight: this.bannerHeight() })
     } else if (!this.hasContent()) {
       Column()
         .width('100%')
@@ -212,17 +204,76 @@ struct BannerSlide {
         // 右侧让出分页圆点的位置（圆点在右下角，标题不该压上去）
         .padding({ left: ThemeConstants.PAGE_PADDING, right: TvMode.sz(64), bottom: TvMode.sz(20) })
         .width('100%')
+
+        /*
+         * 焦点态的**可见性补强**（电视必需）。
+         *
+         * 问题（v1001074 TCL 实测）：横幅原来只有"品牌外发光 + 1.008 放大"两种反馈，
+         * 而它是整屏宽元素 —— 发光被屏幕边缘裁掉、1.008 在 3 米观距下完全看不出来。
+         * 用户从页签按下键后，屏幕上**没有任何东西看起来获得了焦点**，
+         * 接着按左右会莫名其妙地换推荐位、按确定会突然跳进详情页。
+         *
+         * 现在补两层明确信号（都用 opacity 常驻挂载，绝不用 if 增删子树 ——
+         * 本平台焦点系统对子树增删极敏感，见 JellyfinImage 的教训）：
+         *  1. 内缩的品牌描边：画在横幅内侧 8vp 处，不会像贴边描边那样给整屏套框；
+         *  2. 右下角「查看详情」提示胶囊：告诉用户确定键会做什么。
+         *
+         * 这两层都**不挂 `.animation()`**：带动画的 opacity 在本平台会停在中间值
+         * （TCL 实测：从压栈页返回后，胶囊长期停在半透明、文字发灰，
+         * 而同一时刻描边已在正确的不透明度上）。焦点显隐要的是"立刻看得见"，
+         * 本来也不需要 160ms 过渡。
+         */
+        Column()
+          .width('100%')
+          .height('100%')
+          .padding(TvMode.sz(8))
+          .opacity(this.focused ? 1 : 0)
+          .hitTestBehavior(HitTestMode.None)
+          .border({
+            width: TvMode.focusRingWidth(),
+            color: this.colors().brandPrimary,
+            radius: TvMode.sz(14)
+          })
+
+        Row() {
+          Row({ space: TvMode.sz(6) }) {
+            SymbolGlyph($r('sys.symbol.play_fill'))
+              .fontSize(ThemeConstants.ICON_SMALL)
+              .fontColor([this.colors().onBrand])
+            Text($r('app.string.action_view_detail'))
+              .fontSize(ThemeConstants.META_SMALL)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.colors().onBrand)
+          }
+          .padding({
+            left: TvMode.sz(12),
+            right: TvMode.sz(14),
+            top: TvMode.sz(6),
+            bottom: TvMode.sz(6)
+          })
+          .backgroundColor(this.colors().brandPrimary)
+          .borderRadius(TvMode.sz(20))
+        }
+        .width('100%')
+        // 停在分页圆点上方（圆点 bottom=12、高 6），两者不打架
+        .padding({ right: ThemeConstants.PAGE_PADDING, bottom: TvMode.sz(30) })
+        .justifyContent(FlexAlign.End)
+        .opacity(this.focused ? 1 : 0)
+        .hitTestBehavior(HitTestMode.None)
       }
     }
     .width('100%')
     .height(this.bannerHeight)
     .padding(0)
     .backgroundColor(Color.Transparent)
-    .border({
-      width: this.focused ? TvMode.focusRingWidth() : 0,
-      color: this.colors().brandPrimary,
-      radius: TvMode.sz(8)
-    })
+    // 横幅是**全宽**元素：在它四周画 4vp 焦点描边会贴着屏幕边沿绕一整圈，
+    // 观感像给整屏套了个蓝框（TCL 实机截图实锤）。改用"品牌外发光 + 极轻放大"：
+    // 光标在横幅上时画面整体亮一档，既有反馈又不切割画面。
+    .shadow(this.focused
+      ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor, 40)
+      : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+    .scale({ x: this.focused ? 1.008 : 1, y: this.focused ? 1.008 : 1 })
+    .animation({ duration: 180, curve: Curve.EaseOut })
     .onFocus(() => {
       this.focused = true;
     })

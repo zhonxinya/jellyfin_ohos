@@ -130,19 +130,70 @@ export class MediaItem {
     if (this.type === 'Episode') {
       return '单集';
     }
+    if (this.type === 'Season') {
+      return '季';
+    }
     if (this.type === 'BoxSet') {
       return '合集';
     }
     if (this.type === 'Playlist') {
       return '播放列表';
     }
-    if (this.type === 'Audio' || this.type === 'MusicAlbum') {
+    if (this.type === 'Audio') {
       return '音乐';
+    }
+    if (this.type === 'MusicAlbum') {
+      return '专辑';
+    }
+    // 音乐页的「艺术家」栅格此前落到兜底分支，卡片右上角直接显示英文枚举
+    // `MusicArtist`（v1001081 TCL 走查发现）
+    if (this.type === 'MusicArtist') {
+      return '艺术家';
+    }
+    if (this.type === 'MusicVideo') {
+      return 'MV';
+    }
+    if (this.type === 'Person') {
+      return '人物';
+    }
+    if (this.type === 'Genre') {
+      return '类型';
+    }
+    if (this.type === 'Studio') {
+      return '制片公司';
+    }
+    if (this.type === 'Video') {
+      return '视频';
+    }
+    if (this.type === 'Trailer') {
+      return '预告片';
+    }
+    if (this.type === 'Photo') {
+      return '照片';
+    }
+    if (this.type === 'PhotoAlbum') {
+      return '相册';
+    }
+    if (this.type === 'Book') {
+      return '图书';
     }
     if (this.isFolder || this.type === 'CollectionFolder' || this.type === 'Folder') {
       return '文件夹';
     }
-    return this.type;
+    /*
+     * 兜底**返回空串**而不是 `this.type`。
+     *
+     * 原来直接回传 Jellyfin 的枚举名（`MusicArtist`、`PhotoAlbum`…），
+     * 原因是类型表不全；但把英文枚举画到封面上，用户只会觉得是乱码/未完成。
+     * 现在交给调用方判断空串 —— 认不出来的类型就是不显示徽标
+     * （调用方条件为 `typeLabel().length > 0`）。
+     */
+    return '';
+  }
+
+  /** 是否有可展示的类型徽标（见 `typeLabel` 末段说明） */
+  hasTypeLabel(): boolean {
+    return this.typeLabel().length > 0;
   }
 
   imageUrl(maxWidth: number = 300, imageType: string = 'Primary'): string {

@@ -19,7 +19,7 @@ import { AppViewModel } from '../viewmodel/AppViewModel';
  * 呼吸状态也由父级统一驱动（所有块本来就同起同落）。
  */
 @Builder
-function skeletonBlock(boxWidth: number, boxHeight: number, radius: number, lifted: boolean,
+function skeletonBlock(boxWidth: Length, boxHeight: Length, radius: number, lifted: boolean,
                        fill: ResourceColor) {
   Column()
     .width(boxWidth)
@@ -84,6 +84,35 @@ export struct ShelfSkeleton {
     .height('100%')
     .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING })
     .alignItems(VerticalAlign.Center)
+  }
+}
+
+/**
+ * 首页推荐横幅骨架 —— 替代「一大块纯色 + 居中转圈」。
+ *
+ * 为什么单独一个：横幅是整屏最显眼的一块，转圈态看起来像"页面破了个洞"，
+ * 而真实横幅到位时高度一致、内容突现（v1001080 TCL 走查结论）。
+ * 占位块与真实横幅**同高同宽**，内容到达时布局零跳动。
+ */
+@Component
+export struct HeroSkeleton {
+  @Prop bannerHeight: number = 260;
+  @State private lifted: boolean = false;
+
+  private colors(): ThemeColors {
+    return AppViewModel.getInstance().colors();
+  }
+
+  aboutToAppear(): void {
+    this.lifted = true;
+  }
+
+  build() {
+    Column() {
+      skeletonBlock('100%', this.bannerHeight, 0, this.lifted, this.colors().surfacePressed)
+    }
+    .width('100%')
+    .height(this.bannerHeight)
   }
 }
 

@@ -94,7 +94,13 @@ export struct PageHeader {
       }
       .width('100%')
       .height(ThemeConstants.TOP_BAR_HEIGHT)
-      .padding({ right: ThemeConstants.PAGE_PADDING })
+      // 左侧留白：无返回按钮时按页面内边距对齐；有返回按钮时按钮自己补足（手机 0）。
+      // 电视上必须留一点安全边距 —— 返回按钮会整好顶在屏幕最左边，
+      // 焦点环贴在屏幕边缘（TCL 实测观感像被裁掉），且与下方内容的 32vp 内边距不对齐。
+      .padding({
+        left: this.showBack ? (TvMode.isTv() ? TvMode.sz(12) : 0) : ThemeConstants.PAGE_PADDING,
+        right: ThemeConstants.PAGE_PADDING
+      })
       .alignItems(VerticalAlign.Center)
 
       if (!this.transparent) {
@@ -115,7 +121,19 @@ export struct PageHeader {
         // 操作不走 activate —— activate 的批量副作用在排查期间干扰过多个实验
         // （真正的夺焦源是 JellyfinImage 分支重建，见该文件 build 注释），
         // v1001025 时代全局通道在压栈页（DetailPage）上工作正常。
-        TvMode.requestFocusRetry(this.backId);
+        // v1001075：改用 **UIContext 通道 + 多轮申请**。
+        // 原先走全局通道（focusControl）在本平台恒 MISS —— 日志里每个压栈页都是
+        // `probeRetry page-header-back-N -> MISS`，结果"进页后遥控器完全没反应"。
+        // UIContext 通道（activate + request）是工程里唯一被验证能落上的通道，
+        // 且首帧节点可能还没登记，因此补两轮。
+        const backId: string = this.backControlId.length > 0 ? this.backControlId : this.backId;
+        TvMode.requestFocus(this.getUIContext(), backId);
+        setTimeout(() => {
+          TvMode.requestFocus(this.getUIContext(), backId);
+        }, 160);
+        setTimeout(() => {
+          TvMode.requestFocus(this.getUIContext(), backId);
+        }, 340);
       }
     })
   }

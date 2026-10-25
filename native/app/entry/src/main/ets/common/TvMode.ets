@@ -97,14 +97,66 @@ export class TvMode {
   }
 
   /**
-   * 卡片获得焦点时的放大倍数（电视 1.05，触屏 1）。
+   * 焦点环与内容之间的留白（vp）。
+   *
+   * 为什么需要它：焦点环画在可聚焦盒子的**边框位置**，盒子与内容同尺寸时，
+   * 4vp 的环会直接压在封面上 —— 美化前媒体库截图里，聚焦的海报看起来像被套了
+   * 一个蓝色画框，画面边缘被吃掉一圈。给内容留出与环等宽的 gutter 后，
+   * 环落在「画框外的白边」上，既不裁图也不改变卡片外框尺寸（各卡片 gutter 恒定，
+   * 布局不会因为聚焦而抖动）。
+   */
+  static focusGutter(): number {
+    return DeviceForm.isTv() ? 4 : 0;
+  }
+
+  /** 焦点光晕的模糊半径（vp）：0 表示不发光（触屏不需要） */
+  static focusGlowRadius(): number {
+    return DeviceForm.isTv() ? 26 : 0;
+  }
+
+  /**
+   * 卡片**静止态**的轻投影 —— 把封面从近纯黑的页面底色上托起来。
+   *
+   * 深色主题下没有这一层时，整排海报是"贴纸感"，看起来像被裁进底色里；
+   * 有了它才有影院海报墙的厚度。触屏端半径更小，避免浅色主题下边缘发脏。
+   */
+  static restingCardShadow(color: string): ShadowOptions {
+    return {
+      radius: TvMode.isTv() ? 10 : 5,
+      color: color,
+      offsetX: 0,
+      offsetY: TvMode.isTv() ? 4 : 2
+    };
+  }
+
+  /**
+   * 焦点态投影：品牌色外发光（电视）/ 常规投影（触屏）。
+   *
+   * 与描边叠加使用：3 米观距下"一圈 4vp 描边"在密集网格里仍然偏细，
+   * 外发光把焦点卡片周围照亮一小片，眼睛可以直接扫到光标位置。
+   */
+  static focusGlowShadow(brand: string, shadow: string,
+                         radius: number = TvMode.focusGlowRadius()): ShadowOptions {
+    if (!TvMode.isTv()) {
+      return { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 };
+    }
+    return {
+      radius: radius,
+      color: ThemeConstants.withAlpha(brand, 0.42),
+      offsetX: 0,
+      offsetY: 0
+    };
+  }
+
+  /**
+   * 卡片获得焦点时的放大倍数（电视 1.06，触屏 1）。
    *
    * 电视端"焦点卡片轻微放大"是通行的光标语言：3 米观距下，密集网格里只靠一圈描边
-   * 找光标很吃力，放大一档后眼睛能立刻锁定。倍数刻意取得小（5%）——
+   * 找光标很吃力，放大一档后眼睛能立刻锁定。倍数刻意取得小 ——
    * 再大会让相邻卡片看起来挤在一起，也容易压到上下两行。
    */
   static cardFocusScale(): number {
-    return DeviceForm.isTv() ? 1.05 : 1;
+    return DeviceForm.isTv() ? 1.06 : 1;
   }
 
   /** 表单最大宽度：电视上放宽，手机保持原宽度。 */
@@ -261,7 +313,11 @@ export class TvMode {
     // 电视没有触摸：ArkUI 默认可能在 touch-mode 下把焦点系统置为非激活，
     // 此时节点虽标记 focused，方向键/确认键却不会触发导航与点击 —— 每次要焦点前重新激活。
     try {
-      uiContext.getFocusController().activate(true);
+      // activate(true, false)：**autoInactive 必须关掉**。
+      // 默认 true 表示"一碰触摸就退出焦点激活态"—— 电视上没有触摸，但
+      // 模拟器/触屏机型上一次点击就会把焦点系统置为非激活，之后所有方向键静默失效
+      // （表现为 requestFocus 报 HIT、焦点环不出现、遥控器彻底没反应）。
+      uiContext.getFocusController().activate(true, false);
     } catch (error) {
       TvMode.logFocus(`activate 失败：${JSON.stringify(error)}`);
     }
@@ -293,7 +349,8 @@ export class TvMode {
       return;
     }
     try {
-      uiContext.getFocusController().activate(true);
+      // 同上：autoInactive 关掉，否则触摸一次后遥控器完全失效
+      uiContext.getFocusController().activate(true, false);
     } catch (error) {
       TvMode.logFocus(`activate 失败：${JSON.stringify(error)}`);
     }

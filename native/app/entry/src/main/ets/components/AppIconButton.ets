@@ -78,47 +78,69 @@ export struct AppIconButton {
   }
 
   build() {
-    Button({ type: ButtonType.Circle, stateEffect: false }) {
-      SymbolGlyph(this.icon)
-        .fontSize(this.iconSize)
-        .fontColor([this.resolvedIconColor()])
+    /*
+     * 电视上改用「视觉层 + 透明标签按钮焦点层」的叠层结构。
+     *
+     * 原因（TV55 模拟器对照实验）：引擎只把「文字标签 Button」登记为焦点目标；
+     * `Button({type}) { SymbolGlyph }` 这种自定义子节点 Button 在压栈页里拿不到焦点
+     * （requestFocus 不报错、onFocus 永不触发）—— 表现就是"进入二级页后遥控器完全没反应"，
+     * 因为页头的返回键是整页唯一的初始焦点锚点。
+     */
+    Stack({ alignContent: Alignment.Center }) {
+      Button({ type: ButtonType.Circle, stateEffect: false }) {
+        SymbolGlyph(this.icon)
+          .fontSize(this.iconSize)
+          .fontColor([this.resolvedIconColor()])
+      }
+      .width(this.buttonSize)
+      .height(this.buttonSize)
+      .padding(0)
+      .backgroundColor(this.resolvedBackground())
+      .shadow(this.variant === 'surface'
+        ? { radius: 8, color: '#14000000', offsetX: 0, offsetY: 2 }
+        : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+      // 视觉层不参与焦点（焦点交给上层透明按钮）
+      .focusable(false)
+
+      if (TvMode.isTv()) {
+        Button(' ')
+          .id(this.controlId)
+          .width(this.buttonSize)
+          .height(this.buttonSize)
+          .backgroundColor(Color.Transparent)
+          .borderRadius(this.buttonSize / 2)
+          .border({
+            width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+            color: this.colors().brandPrimary,
+            radius: this.buttonSize / 2
+          })
+          .animation({ duration: 160, curve: Curve.EaseOut })
+          .onFocus(() => {
+            this.focusedRing = true;
+          })
+          .onBlur(() => {
+            this.focusedRing = false;
+          })
+          .onClick(() => {
+            this.onTap();
+          })
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => {
+              this.onTap();
+            })) {
+              event.stopPropagation();
+            }
+          })
+      }
     }
-    .id(this.controlId)
     .width(this.buttonSize)
     .height(this.buttonSize)
-    .padding(0)
-    .backgroundColor(this.resolvedBackground())
-    .shadow(this.variant === 'surface'
-      ? { radius: 8, color: '#14000000', offsetX: 0, offsetY: 2 }
-      : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
-    // 可聚焦：顶栏返回/搜索、迷你条播控等全靠它进入遥控器焦点链
-    .focusable(true)
-    .stateStyles({
-      pressed: {
-        .backgroundColor(this.pressedBackground())
-      }
-    })
-    // 焦点环显式驱动（不用 stateStyles.focused：只加不清）
-    .border({
-      width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-      color: this.colors().brandPrimary,
-      radius: this.buttonSize / 2
-    })
-    .onFocus(() => {
-      this.focusedRing = true;
-    })
-    .onBlur(() => {
-      this.focusedRing = false;
-    })
+    .width(this.buttonSize)
+    .height(this.buttonSize)
+    // 手机端整块可点（电视由上层透明按钮接管）
     .onClick(() => {
-      this.onTap();
-    })
-    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
-    .onKeyEvent((event: KeyEvent) => {
-      if (TvMode.handleConfirmKey(event, () => {
+      if (!TvMode.isTv()) {
         this.onTap();
-      })) {
-        event.stopPropagation();
       }
     });
   }

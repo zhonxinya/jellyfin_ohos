@@ -397,6 +397,17 @@ struct MainShell {
 
   /** 页签切换的唯一入口：底部页签与抽屉都走这里，避免两处逻辑漂移 */
   private selectTab(index: number): void {
+    /*
+     * 电视上「设置」不再是 Tabs 的页签，而是独立压栈页。
+     *
+     * 原因见 pages/SettingsRoutePage.ets 的注释：该 TabContent 的焦点域在本平台
+     * 无法被遥控器进入（requestFocus 返回 HIT 但焦点不驻留），而压栈页 + Grid
+     * 是工程里已验证可聚焦的形态。当前页签保持不变，返回后仍停在原页面。
+     */
+    if (index === kSettingsTabIndex && TvMode.isTv()) {
+      router.pushUrl({ url: 'pages/SettingsRoutePage' });
+      return;
+    }
     this.shellTabIndex = index;
     if (index === kVideoTabIndex) {
       // 切到「视频」页：重读短视频媒体库配置（设置页可能刚改过）+ 进入全屏沉浸式
@@ -601,15 +612,8 @@ struct MainShell {
           this.closeDrawer();
         }
       })
-      ShellDrawerItem({
-        icon: $r('sys.symbol.rectangle_stack'),
-        label: '媒体库',
-        themeTick: this.themeTick,
-        onTap: () => {
-          this.selectTab(0);
-          this.closeDrawer();
-        }
-      })
+      // 原来紧跟一条「媒体库」，与「首页」指向同一个页签（首页本身就是各媒体库的瓦片列表）。
+      // 两个名字、同一个落点，会让人以为点错了没反应 —— 该行已移除。
       this.DrawerDivider()
       ShellDrawerItem({
         icon: $r('sys.symbol.magnifyingglass'),
@@ -704,7 +708,7 @@ struct MainShell {
   TabBarItems() {
       ShellTab({
         index: 0, selected: this.shellTabIndex === 0, controlId: 'shell-tab-0',
-        icon: $r('sys.symbol.square_grid_2x2'), label: $r('app.string.tab_library'),
+        icon: $r('sys.symbol.square_grid_2x2'), label: $r('app.string.tab_home'),
         themeTick: this.themeTick,
         onSelect: () => {
           this.selectTab(0);
@@ -770,10 +774,9 @@ struct MainShell {
    */
   @Builder
   TopBarTabs() {
-    Row({ space: TvMode.sz(4) }) {
-      ShellTab({
+    Row({ space: TvMode.sz(4) }) {      ShellTab({
         index: 0, compact: true, selected: this.shellTabIndex === 0, controlId: 'shell-tab-0',
-        icon: $r('sys.symbol.square_grid_2x2'), label: $r('app.string.tab_library'),
+        icon: $r('sys.symbol.square_grid_2x2'), label: $r('app.string.tab_home'),
         themeTick: this.themeTick,
         onMoveTab: (delta: number): boolean => this.moveTopBarTab(0, delta),
         onSelect: () => {
@@ -824,6 +827,8 @@ struct MainShell {
     }
     .height('100%')
     .alignItems(VerticalAlign.Center)
+    // 与左侧 "Jellyfin" 标题留出呼吸位（美化前两者几乎贴在一起，标题看起来像被截断）
+    .padding({ left: TvMode.sz(14) })
     // 页签挂载即申请：`onAppear` 同步申请是本平台上唯一被验证有效的时机
     .onAppear(() => {
       TvMode.requestFocus(this.getUIContext(), `shell-tab-${this.shellTabIndex}`);
@@ -869,7 +874,7 @@ struct MainShell {
             TabContent() {
               HomePage({ themeTick: $themeTick })
             }
-            .tabBar($r('app.string.tab_library'))
+            .tabBar($r('app.string.tab_home'))
 
             // 「视频」页：短视频模式的承载页。内容来自设置里勾选的短视频媒体库（见
             // pages/settings/ShortVideoSettingsPage），因此它既不属于"媒体库浏览"，
@@ -907,6 +912,17 @@ struct MainShell {
           .width('100%')
           .barMode(BarMode.Fixed)
           .barHeight(0)
+          /*
+           * 注意：**不要**给 Tabs 加 `.focusable(false)`。
+           *
+           * 那样确实能阻止 Tabs 自带的"左右键切页签"（在货架最右一张卡按右键会把整个页签切走，
+           * 见下面 onChange 的说明），但副作用更严重：Tabs 退出焦点树后，引擎无法把光标
+           * 从顶栏页签送进 TabContent —— 冷启动后按 DOWN 完全没反应，内容区彻底不可达
+           * （v1001076 TCL 实测，已回退）。
+           *
+           * 当前取舍：保留内容可达，边缘按右键可能跳到相邻页签。根治办法是在各内容组件
+           * 的第一/最后一列消费左右键（与 MediaCard.onUpPressed 同一套做法），见 docs 待办。
+           */
           .onChange((index: number) => {
             this.shellTabIndex = index;
             this.applyChromeForTab(index);

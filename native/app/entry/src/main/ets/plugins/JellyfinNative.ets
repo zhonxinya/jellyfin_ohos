@@ -1,6 +1,7 @@
 import hilog from '@ohos.hilog';
 import jellyfinNative from 'libjellyfin_native.so';
 import { JsonUtil } from '../common/JsonUtil';
+import { NativeError } from '../common/NativeError';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'JellyfinNative';
@@ -11,7 +12,10 @@ const TAG: string = 'JellyfinNative';
 export interface NativeResult {
   ok: boolean;
   code: number;
+  /** 已本地化为用户可读文案的 message（见 `common/NativeError.ets`） */
   message: string;
+  /** 原生层原始 message（英文技术串），仅供排障；页面不要直接展示 */
+  rawMessage: string;
   data: ESObject | null;
 }
 
@@ -23,7 +27,8 @@ export class JellyfinNative {
     const fallback: NativeResult = {
       ok: false,
       code: -1,
-      message: 'invalid response',
+      message: NativeError.toUserMessage('invalid response'),
+      rawMessage: 'invalid response',
       data: null
     };
     if (json === undefined || json === null || json.length === 0) {
@@ -34,18 +39,22 @@ export class JellyfinNative {
       return {
         ok: false,
         code: -1,
-        message: json,
+        message: NativeError.toUserMessage(json),
+        rawMessage: json,
         data: null
       };
     }
     const ok: boolean = JsonUtil.getBoolean(obj, 'ok', false);
     const code: number = JsonUtil.getNumber(obj, 'code', ok ? 0 : -1);
-    const message: string = JsonUtil.getString(obj, 'message', '');
+    const rawMessage: string = JsonUtil.getString(obj, 'message', '');
     const data: ESObject | null = JsonUtil.getObject(obj, 'data');
     const result: NativeResult = {
       ok: ok,
       code: code,
-      message: message,
+      // 统一在此翻译：`native/core` 的报错是写给开发者的英文技术串（`Read timeout`…），
+      // 直接上屏对电视用户毫无意义（v1001078 走查结论），映射表见 NativeError
+      message: NativeError.toUserMessage(rawMessage),
+      rawMessage: rawMessage,
       data: data
     };
     return result;
@@ -96,11 +105,15 @@ export class JellyfinNative {
     }
   }
 
-  /** Android 原生播放层控制：play / pause / close / seek(positionMs) / rect(x,y,w,h) */
+  /**
+   * Android 原生播放层控制：play / pause / close / seek(positionMs) / rect(x,y,w,h)
+   *
+   * `rect` 传 4 个数值（按下标 arg1..arg4），与 `native/napi` 里 `argc >= 5` 的读取一致。
+   */
   static async androidVideoControl(action: string, arg1: number = 0, arg2: number = 0,
-    arg3: number = 0): Promise<string> {
+    arg3: number = 0, arg4: number = 0): Promise<string> {
     try {
-      return await jellyfinNative.androidVideoControl(action, arg1, arg2, arg3);
+      return await jellyfinNative.androidVideoControl(action, arg1, arg2, arg3, arg4);
     } catch (error) {
       return JellyfinNative.fail('androidVideoControl', error);
     }

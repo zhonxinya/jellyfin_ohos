@@ -157,6 +157,10 @@
       "value": "搜索"
     },
     {
+      "name": "action_view_detail",
+      "value": "查看详情"
+    },
+    {
       "name": "action_play",
       "value": "播放"
     },
@@ -219,6 +223,10 @@
     {
       "name": "tab_home",
       "value": "首页"
+    },
+    {
+      "name": "tab_recommend",
+      "value": "推荐"
     },
     {
       "name": "tab_favorites",

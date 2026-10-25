@@ -7,13 +7,20 @@ import { AppViewModel } from '../viewmodel/AppViewModel';
  *
  * 规格（右侧插槽有严格的优先级链，顺序本身就是约定）：
  *   开关 > 徽标（可再跟 chevron）> 值文本 > chevron
- * - 行高由内容决定：四边 16vp 内边距；标题 16fp `text_primary`，副标题 12fp `text_secondary`；
+ * - 行高由内容决定：电视四边 20/32、手机四边 32；标题 16fp `text_primary`，副标题 12fp `text_secondary`；
  * - 行本身透明，由调用方把若干 `SettingCell` 装进一张卡片，并用 0.5vp `Divider` 分隔；
  * - 带开关的行不响应整行点击（避免重复触发）；按下态换 `surface_pressed`。
  *
- * 可选前置图标（`showIcon` + `icon`，默认关闭）：设置页的"进入某个子页"行一直带图标，
- * 而各个设置子页的行没有，两块看起来不像同一套；给"点开选择器/进入子页"的行补上图标即可对齐，
- * 纯开关行保持无图标（否则一列图标反而更吵）。
+ * ## 电视上的焦点结构（本平台实测约束）
+ *
+ * 引擎只把「文字标签 Button」登记为焦点目标；`Button({type}) { 自定义子节点 }` 在
+ * 设置页这类页面里拿不到焦点（`requestFocus` 不报错、`onFocus` 永不触发）。
+ * 而本组件的内容是「图标 + 两行文字 + 右侧开关/徽标」，标签 Button 表达不了，
+ * 所以电视上采用**叠层**：内容画在底层（不参与焦点），上面盖一个透明的
+ * `Button(' ')` 作为焦点层（焦点环、按下底色都画在这一层）。
+ *
+ * 手机上不叠层：整行就是一个普通按钮的点击区（保持原有触屏行为，避免透明层挡掉
+ * 行内 `Toggle` 的手势）。
  */
 @Component
 export struct SettingCell {
@@ -34,15 +41,22 @@ export struct SettingCell {
   onTap: () => void = () => {};
   /** 是否持有遥控器焦点（`stateStyles.focused` 在本平台只加不清，改用显式状态） */
   @State private focused: boolean = false;
+  /**
+   * 行内容实测高度（vp）。
+   *
+   * 焦点层是盖在内容上的透明按钮，若直接写 `height('100%')` 会反向撑高父容器
+   * （实测：音频子页一行被拉成整屏高）。这里先由内容 `onAreaChange` 量出高度，
+   * 再把它赋给焦点层 —— 焦点层高度恒等于内容高度，且不再参与父级测量。
+   */
+  @State private bodyHeight: number = 0;
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
   }
 
-  build() {
-    // 根用 `Button`：ArkUI-X 的 Android 引擎只把真实控件登记为焦点目标，
-    // 可聚焦容器（Row/Column）不登记 —— 设置页整页由本组件组成，容器根会让遥控器进不了任何一行
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
+  /** 行内容：左侧（可选图标 + 标题/副标题）+ 右侧插槽 */
+  @Builder
+  CellBody() {
     Row({ space: 12 }) {
       if (this.showIcon && this.icon !== null) {
         SymbolGlyph(this.icon)
@@ -97,42 +111,79 @@ export struct SettingCell {
       }
     }
     .width('100%')
-    }
-    .width('100%')
-    .padding(ThemeConstants.PAGE_PADDING)
+    // 电视纵向内边距 20（行高 ≈116vp）：32 会让每行 140vp 高，1080p 一屏只放得下 4 行，
+    // 而电视遥控器上下翻页成本比手机高得多。横向仍按页面留白走。
+    .padding({
+      left: ThemeConstants.PAGE_PADDING,
+      right: ThemeConstants.PAGE_PADDING,
+      top: TvMode.isTv() ? 20 : ThemeConstants.PAGE_PADDING,
+      bottom: TvMode.isTv() ? 20 : ThemeConstants.PAGE_PADDING
+    })
     .backgroundColor(this.focused ? this.colors().surfacePressed : Color.Transparent)
+    // 焦点环/发光画在行内容上：尺寸天然等于行高，不会被卡片 clip 裁掉
     .borderRadius(8)
-    // 可聚焦：设置页整页由 SettingCell 组成，不可聚焦的话遥控器进不了任何一行
-    .focusable(true)
-    .id(this.controlId)
-    // 焦点态由 onFocus/onBlur 显式驱动（`stateStyles.focused` 在本平台只加不清）
     .border({
       width: this.focused ? TvMode.focusRingWidth() : 0,
       color: this.colors().brandPrimary,
       radius: 8
     })
-    .onFocus(() => {
-      this.focused = true;
+    .shadow(this.focused
+      ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor, 14)
+      : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+    .animation({ duration: 160, curve: Curve.EaseOut })
+    .onAreaChange((_old: Area, now: Area) => {
+      const h: number = Number(now.height);
+      if (h > 0 && Math.abs(h - this.bodyHeight) > 1) {
+        this.bodyHeight = h;
+      }
     })
-    .onBlur(() => {
-      this.focused = false;
-    })
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      this.CellBody()
+
+      if (TvMode.isTv()) {
+        // 焦点层：透明标签按钮（本平台唯一会被登记为焦点目标的形态）
+        Button(' ')
+          .id(this.controlId)
+          .width('100%')
+          // 高度取内容实测值（见 bodyHeight 注释）：不写 '100%'，避免循环撑高
+          .height(this.bodyHeight)
+          .backgroundColor(Color.Transparent)
+          .borderRadius(8)
+          .onFocus(() => {
+            this.focused = true;
+          })
+          .onBlur(() => {
+            this.focused = false;
+          })
+          .onClick(() => {
+            if (!this.showToggle) {
+              this.onTap();
+            }
+          })
+          // 遥控器确定键：开关行就地切换，其余行等同点击（ArkUI-X 不把 DPAD_CENTER 交给 onClick）
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => {
+              if (this.showToggle) {
+                this.onToggle(!this.toggleOn);
+              } else {
+                this.onTap();
+              }
+            })) {
+              event.stopPropagation();
+            }
+          })
+      }
+    }
+    .width('100%')
+    .borderRadius(8)
+    // 手机端整行可点（电视由上层透明按钮接管，这里不重复触发）
     .onClick(() => {
-      if (!this.showToggle) {
+      if (!TvMode.isTv() && !this.showToggle) {
         this.onTap();
       }
     })
-    // 遥控器确定键：开关行就地切换，其余行等同点击（ArkUI-X 不把 DPAD_CENTER 交给 onClick）
-    .onKeyEvent((event: KeyEvent) => {
-      if (TvMode.handleConfirmKey(event, () => {
-        if (this.showToggle) {
-          this.onToggle(!this.toggleOn);
-        } else {
-          this.onTap();
-        }
-      })) {
-        event.stopPropagation();
-      }
-    });
   }
 }

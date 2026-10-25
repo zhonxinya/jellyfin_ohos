@@ -20,8 +20,16 @@ import { PrimaryButton } from '../components/PrimaryButton';
 import { SecondaryButton } from '../components/SecondaryButton';
 import { TextButton } from '../components/TextButton';
 
-/** 音轨/字幕下拉里的「未选择」项（= 不指定轨道，交给服务端用默认轨） */
-const TRACK_UNSELECTED: string = '未选择';
+/**
+ * 音轨/字幕下拉里「不指定轨道」那一项的文案。
+ *
+ * 原来是两个下拉共用一个「未选择」—— 详情页上两个框并排都写着「未选择」，
+ * 用户第一反应是"这里还要我自己配，不配是不是就没声音"（v1001082 TCL 走查结论）。
+ * 这两个下拉真实语义是**跟随服务器默认**，不是一个需要用户填的空：
+ * 音轨说「默认音轨」、字幕说「默认字幕」，一眼就能看出不碰它也能正常播。
+ */
+const TRACK_DEFAULT_AUDIO: string = '默认音轨';
+const TRACK_DEFAULT_SUBTITLE: string = '默认字幕';
 
 /** 剧集卡片宽度（16:9 剧照；高度由 `EpisodeCard` 按宽度推出）。电视上按形态放大。 */
 function episodeCardWidth(): number {
@@ -42,6 +50,15 @@ function seasonTabsHeight(): number {
   return TvMode.sz(48);
 }
 
+/**
+ * 详情页顶部剧照高度（电视 245vp）—— 约画布 34%，既压得住首屏，
+ * 又给海报与标题留出位置（美化前固定 180vp，电视上只占 25%，像一条细横条；
+ * 首版试过 266vp，TCL 1080p 实机上超过 40%，海报显得又小又飘）。
+ */
+function heroHeight(): number {
+  return TvMode.sz(175);
+}
+
 /** 预计算的媒体流条目，供 Builder 使用 */
 interface StreamEntry {
   type: string;
@@ -53,7 +70,16 @@ interface StreamEntry {
 @Component
 struct DetailPage {
 
-  @State private focusedRing: boolean = false;
+  /**
+   * 当前持有遥控器焦点的控件键（`''` = 没有焦点）。
+   *
+   * 为什么不是"每个控件一个布尔"，更不是全页共用一个布尔：本页原先所有可聚焦控件
+   * **共用**一个 `focusedRing`，任何一处拿到焦点都会把品牌色边框画到**全部**控件上 ——
+   * 设备实测：焦点停在播放按钮上时，演职人员一排 9 个头像同时套上蓝框
+   * （美化前详情页截图实锤）。改成键值比较后只有真正的焦点控件命中，
+   * 也不必为十来个控件各加一个状态位。
+   */
+  @State private focusKey: string = '';
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private itemId: string = '';
@@ -701,7 +727,7 @@ struct DetailPage {
    * 与播放页按 `streamsOfType('Audio')` 取轨的口径不一致。
    */
   private audioOptions(): SelectOption[] {
-    const options: SelectOption[] = [{ value: TRACK_UNSELECTED }];
+    const options: SelectOption[] = [{ value: TRACK_DEFAULT_AUDIO }];
     const list: Object[] = this.audioStreams();
     for (let i = 0; i < list.length; i++) {
       options.push({ value: this.streamOptionValue(list[i] as ESObject, 'Audio') });
@@ -711,7 +737,7 @@ struct DetailPage {
 
   /** 「字幕」下拉：第 0 项「未选择」取代原来的「关闭」（两者含义同为不指定字幕轨） */
   private subtitleOptions(): SelectOption[] {
-    const options: SelectOption[] = [{ value: TRACK_UNSELECTED }];
+    const options: SelectOption[] = [{ value: TRACK_DEFAULT_SUBTITLE }];
     const list: Object[] = this.subtitleStreams();
     for (let i = 0; i < list.length; i++) {
       options.push({ value: this.streamOptionValue(list[i] as ESObject, 'Subtitle') });
@@ -729,14 +755,14 @@ struct DetailPage {
   private audioOptionText(): string {
     const list: Object[] = this.audioStreams();
     const index: number = this.optionIndexOf(list, this.audioStreamIndex);
-    return index === 0 ? TRACK_UNSELECTED
+    return index === 0 ? TRACK_DEFAULT_AUDIO
                        : this.streamOptionValue(list[index - 1] as ESObject, 'Audio');
   }
 
   private subtitleOptionText(): string {
     const list: Object[] = this.subtitleStreams();
     const index: number = this.optionIndexOf(list, this.subtitleStreamIndex);
-    return index === 0 ? TRACK_UNSELECTED
+    return index === 0 ? TRACK_DEFAULT_SUBTITLE
                        : this.streamOptionValue(list[index - 1] as ESObject, 'Subtitle');
   }
 
@@ -771,7 +797,7 @@ struct DetailPage {
       }, (text: string) => text)
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 12 })
+    .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING, top: 12 })
   }
 
   /** 流信息描述文本 */
@@ -846,17 +872,21 @@ struct DetailPage {
       .focusable(true)
       .stateStyles({
       })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        width: this.focusKey === 'sheet-transcode' ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === 'sheet-transcode'
+          ? this.colors().brandPrimary
+          : Color.Transparent,
         radius: 8
       })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = 'sheet-transcode';
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === 'sheet-transcode') {
+          this.focusKey = '';
+        }
       })
       .onKeyEvent((event: KeyEvent) => {
         if (TvMode.handleConfirmKey(event, () => {
@@ -982,17 +1012,21 @@ struct DetailPage {
                 .focusable(true)
                 .stateStyles({
       })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        width: this.focusKey === `playlist-${playlist.id}` ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === `playlist-${playlist.id}`
+          ? this.colors().brandPrimary
+          : Color.Transparent,
         radius: ThemeConstants.CHIP_RADIUS
       })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = `playlist-${playlist.id}`;
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === `playlist-${playlist.id}`) {
+          this.focusKey = '';
+        }
       })
                 .onClick(() => {
                   this.addToPlaylist(playlist.id);
@@ -1115,17 +1149,21 @@ struct DetailPage {
           .focusable(true)
           .stateStyles({
       })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        width: this.focusKey === `season-${index}` ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === `season-${index}`
+          ? this.colors().brandPrimary
+          : Color.Transparent,
         radius: 8
       })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = `season-${index}`;
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === `season-${index}`) {
+          this.focusKey = '';
+        }
       })
           .onClick(() => {
             this.selectSeason(index);
@@ -1144,7 +1182,7 @@ struct DetailPage {
     .listDirection(Axis.Horizontal)
     .scrollBar(BarState.Off)
     .height(seasonTabsHeight())
-    .padding({ left: 16, right: 16 })
+    .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING })
     .width('100%')
   }
 
@@ -1155,10 +1193,10 @@ struct DetailPage {
       Text('\u6f14\u804c\u4eba\u5458')
         .fontSize(ThemeConstants.TITLE_SMALL)
         .fontColor(this.colors().textPrimary)
-        .padding({ left: 16, top: 8, bottom: 8 })
+        .padding({ left: ThemeConstants.PAGE_PADDING, top: 8, bottom: 8 })
         .width('100%')
       List({ space: 12 }) {
-        ForEach(people, (p: Object) => {
+        ForEach(people, (p: Object, index: number) => {
           ListItem() {
             Column({ space: 4 }) {
               JellyfinImage({
@@ -1180,17 +1218,26 @@ struct DetailPage {
             .focusable(true)
             .stateStyles({
       })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清），键按人区分 ——
+      // 原先全页共用一个布尔，导致这一排 9 个头像同时亮框（见 focusKey 说明）
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
-        radius: 8
+        width: this.focusKey === `person-${index}` ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === `person-${index}`
+          ? this.colors().brandPrimary
+          : Color.Transparent,
+        radius: 12
       })
+      .shadow(this.focusKey === `person-${index}`
+        ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor)
+        : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+      .animation({ duration: 160, curve: Curve.EaseOut })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = `person-${index}`;
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === `person-${index}`) {
+          this.focusKey = '';
+        }
       })
             .onClick(() => {
               this.openPerson(p);
@@ -1209,7 +1256,7 @@ struct DetailPage {
       .listDirection(Axis.Horizontal)
       .height(110)
       .scrollBar(BarState.Off)
-      .padding({ left: 16, right: 16 })
+      .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING })
       // 横向 List 的宽度默认随内容自适应：演职人员少时整排会缩成内容宽，
       // 再被外层 Column 的默认居中排到屏幕中间。这里显式占满宽度，
       // 让第一位始终贴 16vp 左边界（与海报/简介/标题以及货架列表一致）。
@@ -1249,7 +1296,8 @@ struct DetailPage {
       } else {
         Scroll() {
           Column() {
-            // 顶部背景横幅（BackdropBanner）
+            // 顶部背景横幅（BackdropBanner）—— 影院级首屏：剧照铺底、顶栏浮在图上、
+            // 海报与信息块整体上移压住背景底部，形成"海报浮在剧照前"的层次。
             Stack({ alignContent: Alignment.TopStart }) {
               // 与页面其余封面一致，经 JellyfinImage 取图：避免 Image(远程URL) 走 ArkUI
               // 自带网络栈（大图库下 fd 逼近上限会 abort），也避免把请求 URL 交给外部组件。
@@ -1258,24 +1306,36 @@ struct DetailPage {
                 fillMode: true
               })
                 .width('100%')
-                .height(180)
+                .height(heroHeight())
+              // 三段渐变：顶部压暗（托住返回键，亮剧照上也能看清）→ 中部保留画面
+              // → 底部收进页面底色（与下方内容无缝衔接，不再出现硬边）
               Column()
                 .width('100%')
-                .height('100%')
+                .height(heroHeight())
                 .linearGradient({
                   angle: 180,
-                  colors: [[this.colors().posterScrim, 0.0], [this.colors().pageBackground, 1.0]]
+                  colors: [
+                    [this.colors().scrim, 0.0],
+                    ['#00000000', 0.26],
+                    [this.colors().posterScrim, 0.74],
+                    [this.colors().pageBackground, 1.0]
+                  ]
                 })
+              // 透明顶栏：返回键直接浮在剧照上，不再单独占一行、也不打断画面
+              PageHeader({
+                title: '',
+                transparent: true,
+                // 本页的主操作是「播放」：数据加载完成后由播放键接管初始焦点。
+                // 顶栏若继续按默认时机（0/160/340ms）申请返回键，会把刚落上的播放键顶掉 ——
+                // TCL 实机就是这个表现：进详情页光标停在左上角返回键，一按确定就退出页面。
+                autoFocusBack: false,
+                onBack: () => {
+                  router.back();
+                }
+              })
             }
             .width('100%')
-            .height(180)
-
-            PageHeader({
-              title: '',
-              onBack: () => {
-                router.back();
-              }
-            })
+            .height(heroHeight())
 
             // 海报 + 信息区
             Row({ space: 16 }) {
@@ -1285,6 +1345,13 @@ struct DetailPage {
                 imgHeight: ThemeConstants.DETAIL_POSTER_HEIGHT,
                 cornerRadius: ThemeConstants.POSTER_RADIUS
               })
+                // 海报抬升投影 + 细描边：压住背景剧照时两者不会糊成一片
+                .shadow(TvMode.restingCardShadow(this.colors().posterShadow))
+                .border({
+                  width: 1,
+                  color: this.colors().divider,
+                  radius: ThemeConstants.POSTER_RADIUS
+                })
               Column({ space: 8 }) {
                 Text(this.item.name)
                   .fontSize(ThemeConstants.TITLE_LARGE)
@@ -1299,7 +1366,7 @@ struct DetailPage {
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .width('100%')
                 Flex({ wrap: FlexWrap.Wrap }) {
-                  if (this.item.type.length > 0) {
+                  if (this.item.hasTypeLabel()) {
                     Text(this.item.typeLabel())
                       .fontSize(ThemeConstants.LABEL_SMALL)
                       .fontColor(this.colors().textPrimary)
@@ -1326,7 +1393,11 @@ struct DetailPage {
                     { type: ButtonType.Normal, stateEffect: false })
                     .id('detail-play')
                     .height(ThemeConstants.BUTTON_HEIGHT)
-                    .width(this.item.type === 'Series' || this.item.type === 'Episode' ? 150 : '100%')
+                    // 电视上不再撑满整行：1920px 宽的主按钮像一条横幅，
+                    // 既压掉了右侧的图标操作行，也不符合"主操作是个按钮"的直觉
+                    .width(this.item.type === 'Series' || this.item.type === 'Episode'
+                      ? 150
+                      : (TvMode.isTv() ? TvMode.sz(240) : '100%'))
                     .fontSize(ThemeConstants.TITLE_MEDIUM)
                     .fontWeight(FontWeight.Medium)
                     .backgroundColor(this.colors().brandPrimary)
@@ -1345,17 +1416,23 @@ struct DetailPage {
                         .backgroundColor(this.colors().brandPrimaryPressed)
                       }
       })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清）；主按钮用高亮白描边 + 品牌外发光
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        width: this.focusKey === 'detail-play' ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === 'detail-play' ? this.colors().textPrimary : Color.Transparent,
         radius: ThemeConstants.BUTTON_RADIUS
       })
+      .shadow(this.focusKey === 'detail-play'
+        ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor)
+        : { radius: 10, color: this.colors().buttonShadow, offsetX: 0, offsetY: 4 })
+      .animation({ duration: 160, curve: Curve.EaseOut })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = 'detail-play';
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === 'detail-play') {
+          this.focusKey = '';
+        }
       })
                     .margin({ right: 4, bottom: 4 })
                     .onClick(() => {
@@ -1372,7 +1449,20 @@ struct DetailPage {
                     })
                     // 详情数据异步返回后按钮才创建：创建时主动要焦点（页面 onAppear 时按钮还不存在）
                     .onAppear(() => {
+                      // 确认式多轮申请：单发会"假性成功"（本平台通病），
+                      // 而顶栏返回键也会在 0/160/340ms 申请焦点 —— 主操作必须后到且更坚决。
+                      // 顶栏那边已关掉 autoFocusBack（见上面加载完成态的 PageHeader），不会来回抢。
                       TvMode.requestFocus(this.getUIContext(), 'detail-play');
+                      setTimeout(() => {
+                        if (this.focusKey !== 'detail-play') {
+                          TvMode.requestFocus(this.getUIContext(), 'detail-play');
+                        }
+                      }, 200);
+                      setTimeout(() => {
+                        if (this.focusKey !== 'detail-play') {
+                          TvMode.requestFocus(this.getUIContext(), 'detail-play');
+                        }
+                      }, 450);
                     })
                   AppIconButton({
                     icon: $r('sys.symbol.chevron_down'),
@@ -1433,7 +1523,9 @@ struct DetailPage {
               .layoutWeight(1)
             }
             .width('100%')
-            .padding({ left: 16, right: 16, top: 12, bottom: 4 })
+            // 整块上移压住剧照底部（负边距不参与布局分配，只做层叠观感）
+            .margin({ top: -TvMode.sz(44) })
+            .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING, top: 0, bottom: 4 })
 
             // 音频/字幕选择器（如果有多个音轨或字幕轨）
             if (this.mediaStreams.length > 1) {
@@ -1441,7 +1533,7 @@ struct DetailPage {
                 Text('\u97f3\u9891 / \u5b57\u5e55')
                   .fontSize(ThemeConstants.LABEL_SMALL)
                   .fontColor(this.colors().textSecondary)
-                  .padding({ left: 16, bottom: 4 })
+                  .padding({ left: ThemeConstants.PAGE_PADDING, bottom: 4 })
                   .width('100%')
                 Row({ space: 12 }) {
                   // 音频轨选择（未选择 = 不指定音轨，由服务端用默认音轨）
@@ -1466,17 +1558,21 @@ struct DetailPage {
                   .focusable(true)
                   .stateStyles({
       })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清），键分音轨/字幕轨
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        width: this.focusKey === 'detail-audio' ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === 'detail-audio'
+          ? this.colors().brandPrimary
+          : Color.Transparent,
         radius: 4
       })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = 'detail-audio';
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === 'detail-audio') {
+          this.focusKey = '';
+        }
       })
                   .onKeyEvent((event: KeyEvent) => {
                     if (TvMode.handleConfirmKey(event, () => {
@@ -1507,17 +1603,21 @@ struct DetailPage {
                   .focusable(true)
                   .stateStyles({
       })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清），键分音轨/字幕轨
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        width: this.focusKey === 'detail-subtitle' ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === 'detail-subtitle'
+          ? this.colors().brandPrimary
+          : Color.Transparent,
         radius: 4
       })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = 'detail-subtitle';
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === 'detail-subtitle') {
+          this.focusKey = '';
+        }
       })
                   .onKeyEvent((event: KeyEvent) => {
                     if (TvMode.handleConfirmKey(event, () => {
@@ -1528,7 +1628,7 @@ struct DetailPage {
                   })
                 }
                 .width('100%')
-                .padding({ left: 16, right: 16, top: 4, bottom: 8 })
+                .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING, top: 4, bottom: 8 })
               }
               .width('100%')
             }
@@ -1539,7 +1639,7 @@ struct DetailPage {
                 .fontSize(ThemeConstants.BODY_MEDIUM)
                 .fontColor(this.colors().textPrimary)
                 .lineHeight(TvMode.sz(22))
-                .padding({ left: 16, right: 16, top: 4, bottom: 16 })
+                .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING, top: 4, bottom: 16 })
                 .width('100%')
             }
 
@@ -1559,7 +1659,7 @@ struct DetailPage {
                 Text('\u5b63\u4e0e\u96c6')
                   .fontSize(ThemeConstants.TITLE_SMALL)
                   .fontColor(this.colors().textPrimary)
-                  .padding({ left: 16, top: 8, bottom: 4 })
+                  .padding({ left: ThemeConstants.PAGE_PADDING, top: 8, bottom: 4 })
                   .width('100%')
 
                 this.SeasonTabs()
@@ -1597,17 +1697,21 @@ struct DetailPage {
                   .focusable(this.episodesStatus === UiState.ERROR)
                   .stateStyles({
       })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        width: this.focusKey === 'episodes-retry' ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === 'episodes-retry'
+          ? this.colors().brandPrimary
+          : Color.Transparent,
         radius: 8
       })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = 'episodes-retry';
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === 'episodes-retry') {
+          this.focusKey = '';
+        }
       })
                   .onKeyEvent((event: KeyEvent) => {
                     if (TvMode.handleConfirmKey(event, () => {
@@ -1635,7 +1739,7 @@ struct DetailPage {
                   .listDirection(Axis.Horizontal)
                   .scrollBar(BarState.Off)
                   .height(episodeShelfHeight())
-                  .padding({ left: 16, right: 16 })
+                  .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING })
                   .width('100%')
                 }
               }
@@ -1674,6 +1778,16 @@ struct DetailPage {
       height: SheetSize.FIT_CONTENT,
       dragBar: false,
       backgroundColor: this.colors().cardBackground,
+      /*
+       * **必须显式关闭子窗口**。
+       *
+       * ArkUI-X 的 Android 实现默认把 bindSheet 放进独立的 APPLICATION_PANEL 子窗口；
+       * 电视上该子窗口以 `Requested w=0 h=1080` 建立（FIT_CONTENT 在 1280vp 宽的电视上
+       * 量不出内容宽度），随后主窗口的渲染表面被整体右移 —— 详情页只画在屏幕右半边、
+       * 左半边露出窗口纯白底，**返回上一页也不恢复**，只有杀进程重启才能复位
+       * （v1001077 TCL 实测：详情页偏移 960px，返回后媒体库页偏移 360px）。
+       */
+      showInSubWindow: false,
       onDisappear: () => {
         // 关闭后清空判别字段，下次打开时不会残留上次的内容
         this.sheetKind = '';

@@ -33,12 +33,19 @@ export struct TextButton {
       .fontSize(ThemeConstants.META_MEDIUM)
       .fontWeight(FontWeight.Medium)
       .fontColor(this.tone === 'danger' ? this.colors().error : this.colors().brandPrimary)
-      .backgroundColor(this.focusedRing ? this.colors().surfacePressed : Color.Transparent)
+      // 焦点态：品牌浅底 + 外发光（原来只有一圈描边，在深色底上"有没有光标"很难一眼判断）
+      .backgroundColor(this.focusedRing
+        ? (this.tone === 'danger' ? this.colors().errorLight : this.colors().brandPrimaryLight)
+        : Color.Transparent)
       .border({
         width: this.focusedRing ? TvMode.focusRingWidth() : 0,
         color: this.tone === 'danger' ? this.colors().error : this.colors().brandPrimary,
         radius: 8
       })
+      .shadow(this.focusedRing
+        ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor)
+        : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+      .animation({ duration: 160, curve: Curve.EaseOut })
       .padding({ left: 8, right: 8 })
       .focusable(true)
       .stateStyles({

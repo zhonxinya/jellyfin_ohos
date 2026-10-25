@@ -443,7 +443,11 @@ struct SearchPage {
         Column() {
           EmptyState({
             message: '搜索你的媒体库',
-            detail: '输入片名、演员或剧集名称，回车即可搜索',
+            // 电视遥控器上没有「回车」键：原来对电视用户说"回车即可搜索"，
+            // 等于让他去按一个不存在的键（v1001082 TCL 走查结论）
+            detail: TvMode.isTv()
+              ? '输入片名、演员或剧集名称，按遥控器「确定」键搜索'
+              : '输入片名、演员或剧集名称，回车即可搜索',
             icon: $r('sys.symbol.magnifyingglass')
           })
           this.HistoryBlock()

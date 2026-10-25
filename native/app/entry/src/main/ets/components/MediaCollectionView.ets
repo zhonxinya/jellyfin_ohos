@@ -1,5 +1,6 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
 import { MediaItem } from '../models/MediaItem';
+import { MediaItemDataSource } from '../common/MediaItemDataSource';
 import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { MediaCard } from './MediaCard';
@@ -43,7 +44,26 @@ export struct MediaViewToggle {
 
 @Component
 export struct MediaCollectionView {
-  @Link items: MediaItem[];
+  /**
+   * 数据源：`LazyForEach` 只创建可视区 + `cachedCount` 窗口内的条目。
+   *
+   * 千条级媒体库用 `ForEach` 会在首帧把全部卡片建出来（电视上表现为进库要等数秒、
+   * 内存飙升、首滚卡顿）；换成 `LazyForEach` 后按需创建。数据变化时通过
+   * `onItemsChanged` 显式 `reload()` 通知，否则列表不会刷新。
+   */
+  @Link @Watch('onItemsChanged') items: MediaItem[];
+  /** LazyForEach 的数据源（必须 @State 才会驱动视图） */
+  @State private dataSource: MediaItemDataSource = new MediaItemDataSource();
+
+  /** items 变化 → 同步数据源（切分类 / 刷新 / 分页追加都走这里） */
+  private onItemsChanged(): void {
+    this.dataSource.reload(this.items);
+  }
+
+  aboutToAppear(): void {
+    // 首帧就把已有数据灌进数据源，避免"先空白一帧再闪出内容"
+    this.dataSource.reload(this.items);
+  }
   @Prop viewMode: string = 'grid';
   @Prop loadingMore: boolean = false;
   @Prop hasMore: boolean = true;
@@ -146,8 +166,19 @@ export struct MediaCollectionView {
    * 真机时间线显示每轮 activate+request 后紧跟 onFocus→onBlur 连锁。
    * 确认后焦点若被抖掉，由 onCardBlurred 的悬挂恢复接管。
    */
+  /**
+   * 最近一次主动申请卡片焦点的时刻。
+   *
+   * blur 悬挂恢复只在这个窗口内生效：真正的抖动场景是「刚申请落上就被子树重建抖掉」
+   * （<800ms 内 blur）；而用户主动把焦点移到**非卡片控件**（分类 chip / 工具行 / 页头）
+   * 时 `lastFocusedIndex` 不会变化，若不加时间窗口就会被误判成悬挂、把焦点抢回卡片
+   * —— 模拟器 v1001067 实锤：chip 的 requestFocus 报 HIT 后立刻被本逻辑夺回。
+   */
+  private lastCardFocusRequestAt: number = 0;
+
   private requestCardFocusOnce(index: number, attempt: number = 0): void {
     this.pendingFocusConfirm = index;
+    this.lastCardFocusRequestAt = Date.now();
     // UIContext 通道（activate + request）：v1001052 修掉 JellyfinImage 分支重建这个
     // 真正的夺焦源后，此前「假性成功/落上即被夺」的观察全部失效 —— 该通道自带
     // activate，是方向键引擎导航生效的必要条件（v1001035 发现）；全局通道虽能
@@ -190,9 +221,15 @@ export struct MediaCollectionView {
    */
   private onCardBlurred(index: number): void {
     const gen: number = this.focusGeneration;
+    const blurAt: number = Date.now();
     setTimeout(() => {
       if (this.focusGeneration !== gen || this.lastFocusedIndex !== index) {
         return; // 有新落点（正常导航或已被恢复），不干预
+      }
+      // 焦点离开卡片去往**非卡片控件**（chip/工具行/页头）时 lastFocusedIndex 不变，
+      // 只有「刚申请过这张卡就很快失焦」才可能是抖动 —— 超出窗口一律视为用户主动移焦
+      if (blurAt - this.lastCardFocusRequestAt > 800) {
+        return;
       }
       if (index >= this.items.length) {
         return; // 卡片已随数据更新销毁，无需恢复
@@ -254,10 +291,12 @@ export struct MediaCollectionView {
 
   /**
    * 海报 0.7 宽高比 + 文案块高度（标题 2 行 + 间隙 + 元信息）。
-   * 文案块基准 60vp，电视上随字号放大（`sz`）——写死 60 会让放大后的两行标题被格子裁掉。
+   * 文案块基准 72vp（原 60）：电视上字号放大后，两行标题 + 元信息实际占到 ≈78vp，
+   * 60vp 会把最后一行压到格子外、吃掉与下一行的行间距（TCL 实机截图上元信息
+   * 几乎贴住下一行海报）。72vp 让文案完整落在格子里，行间距才真正生效。
    */
   private gridItemHeight(): number {
-    return Math.floor(this.cardWidthForColumns() / ThemeConstants.POSTER_RATIO) + TvMode.sz(60);
+    return Math.floor(this.cardWidthForColumns() / ThemeConstants.POSTER_RATIO) + TvMode.sz(72);
   }
 
   private columnsTemplate(): string {
@@ -303,7 +342,8 @@ export struct MediaCollectionView {
         // （v1001047 曾把 Refresh 换成 Column 做焦点隔离实验，已证伪并恢复）
         Refresh({ refreshing: this.refreshing }) {
         List({ space: ThemeConstants.LIST_SPACE }) {
-          ForEach(this.items, (item: MediaItem, index: number) => {
+          // LazyForEach：只创建可视区 + cachedCount 窗口内的条目（千条媒体库不再首帧全建）
+          LazyForEach(this.dataSource, (item: MediaItem, index: number) => {
             ListItem() {
               MediaCard({
                 item: item,
@@ -382,7 +422,8 @@ export struct MediaCollectionView {
         // 同上：Refresh 直接包住可滚动组件（v1001047 实验已证伪并恢复）
         Refresh({ refreshing: this.refreshing }) {
           Grid() {
-            ForEach(this.items, (item: MediaItem, index: number) => {
+            // LazyForEach：网格视图同样只创建可视区条目
+            LazyForEach(this.dataSource, (item: MediaItem, index: number) => {
               GridItem() {
                 MediaCard({
                   item: item,
@@ -466,6 +507,7 @@ export struct LibraryShelf {
   @Prop title: ResourceStr = '';
   @Prop icon: string = '';
   @Prop items: MediaItem[] = [];
+
   @Prop showMore: boolean = false;
   onItemTap: (item: MediaItem) => void = (_item: MediaItem) => {};
   onMore: () => void = () => {};

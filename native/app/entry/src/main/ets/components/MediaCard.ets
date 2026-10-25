@@ -94,9 +94,22 @@ export struct MediaCard {
     return AppViewModel.getInstance().colors();
   }
 
+  /**
+   * 焦点环留白：内容比可聚焦盒子内缩这么多，让 4vp 的环落在封面外侧。
+   * 见 `TvMode.focusGutter` 的说明（美化前环直接压在封面上，像套了个画框）。
+   */
+  private gutter(): number {
+    return TvMode.focusGutter();
+  }
+
+  /** 内容宽度（= 卡片宽 - 两侧留白）；封面的宽高都比它算，保证不溢出盒子 */
+  private innerWidth(): number {
+    return this.cardWidth - this.gutter() * 2;
+  }
+
   /** 参考项目统一 0.7 宽高比（宽/高） */
   private posterHeight(): number {
-    return Math.floor(this.cardWidth / ThemeConstants.POSTER_RATIO);
+    return Math.floor(this.innerWidth() / ThemeConstants.POSTER_RATIO);
   }
 
   @Builder
@@ -110,7 +123,7 @@ export struct MediaCard {
       Stack({ alignContent: Alignment.TopEnd }) {
         JellyfinImage({
           url: this.item.imageUrl(300, 'Primary'),
-          imgWidth: this.cardWidth,
+          imgWidth: this.innerWidth(),
           imgHeight: this.posterHeight(),
           cornerRadius: ThemeConstants.COVER_RADIUS
         })
@@ -147,15 +160,18 @@ export struct MediaCard {
         .width('100%')
         .height('100%')
 
-        if (this.item.type.length > 0) {
+        if (this.item.hasTypeLabel()) {
+          // 类型徽标"降噪"：美化前是每张卡都挂一块高对比深色实底，
+          // 6 列铺满时整屏是小黑块，比封面还抢眼。现在收成细描边的半透明标签 ——
+          // 信息还在，但视觉权重退到封面之下。
           Text(this.item.typeLabel())
             .fontSize(ThemeConstants.BADGE_LABEL)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Color.White)
-            .padding({ left: 5, right: 5, top: 2, bottom: 2 })
+            .fontWeight(FontWeight.Regular)
+            .fontColor(this.colors().onOverlayMuted)
+            .padding({ left: 5, right: 5, top: 1, bottom: 1 })
             .backgroundColor(this.colors().badgeScrim)
-            .borderRadius(5)
-            .margin({ top: 5, right: 5 })
+            .borderRadius(4)
+            .margin({ top: 6, right: 6 })
         }
 
         // 快捷继续播放：叠在封面中央的圆形按钮（点它直接起播，点卡片其它区域仍进详情页）。
@@ -218,7 +234,7 @@ export struct MediaCard {
           // 引擎立刻夺走焦点（onFocus→onBlur 紧邻，1001040 时间线实锤）。先去动画验证。
         }
       }
-      .width(this.cardWidth)
+      .width(this.innerWidth())
       .height(this.posterHeight())
       .clip(true)
       .borderRadius(ThemeConstants.COVER_RADIUS)
@@ -227,7 +243,9 @@ export struct MediaCard {
       Text(this.item.displayTitle())
         .fontSize(ThemeConstants.BODY_MEDIUM)
         .fontWeight(FontWeight.Medium)
-        .fontColor(this.colors().textPrimary)
+        // 焦点态标题转为品牌色：电视上除了描边之外的第二个"光标在我这"的线索，
+        // 3 米观距下比单纯一圈描边更容易被扫到（只换颜色，不增删节点，不扰动焦点）
+        .fontColor(this.focusedRing ? this.colors().brandPrimary : this.colors().textPrimary)
         .lineHeight(titleLineHeight())
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -236,7 +254,7 @@ export struct MediaCard {
       if (this.item.metaLine().length > 0) {
         Text(this.item.metaLine())
           .fontSize(ThemeConstants.LABEL_SMALL)
-          // 元信息用次级文字色而不是三级：三级是 40% 透明度，电视 3 米观距下基本读不出来
+          // 元信息用次级文字色而不是三级：三级在电视 3 米观距下基本读不出来
           .fontColor(this.colors().textSecondary)
           .lineHeight(metaLineHeight())
           .maxLines(1)
@@ -244,7 +262,7 @@ export struct MediaCard {
           .width('100%')
       }
     }
-    .width(this.cardWidth)
+    .width(this.innerWidth())
     .height('100%')
     .justifyContent(FlexAlign.Start)
     .alignItems(HorizontalAlign.Start)
@@ -253,7 +271,8 @@ export struct MediaCard {
     // 填满 GridItem 的高度：GridItem 对**高度不足**的内容默认垂直居中，卡片会飘在格子中间、
     // 同行参差不齐（GridItemAttribute 没有垂直对齐方法，Grid.alignItems 也解决不了）。
     .height('100%')
-    .padding(0)
+    // 焦点环留白：环画在盒子的边框位置，这层 padding 让它落在封面之外（见 gutter 说明）
+    .padding(this.gutter())
     .backgroundColor(Color.Transparent)
     .borderRadius(ThemeConstants.CARD_RADIUS)
     .id(this.controlId)
@@ -273,17 +292,15 @@ export struct MediaCard {
       x: this.focusedRing ? TvMode.cardFocusScale() : 1,
       y: this.focusedRing ? TvMode.cardFocusScale() : 1
     })
-    // 焦点反馈强化（官方智慧屏设计规范：描边+放大+投影组合强化，动画 150~200ms；
-    // 3 米观距下只有单圈描边不够醒目，补一层柔和投影把焦点卡片"抬"起来）。
+    // 投影分两态（影院级深色的关键一层）：
+    // - 静止：`posterShadow` 轻投影，把封面从近纯黑底色上托起来，整排卡片才有厚度；
+    // - 焦点：品牌色外发光（电视），让光标在 6 列网格里一眼可辨。
     // 注意 .animation 只作用于它之前声明的属性（宽高/边框/缩放/投影），
     // 聚焦态依旧零节点增删 —— 不会触发 v1001052 那类焦点抖动。
-    .shadow({
-      radius: this.focusedRing ? TvMode.sz(16) : 0,
-      color: this.colors().shadowColor,
-      offsetX: 0,
-      offsetY: this.focusedRing ? TvMode.sz(6) : 0
-    })
-    .animation({ duration: 150, curve: Curve.EaseOut })
+    .shadow(this.focusedRing
+      ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor)
+      : TvMode.restingCardShadow(this.colors().posterShadow))
+    .animation({ duration: 180, curve: Curve.EaseOut })
     // 按下变暗：点卡片要有即时的手感反馈
     .stateStyles({
       pressed: {
@@ -391,6 +408,11 @@ export struct MediaCard {
       color: this.colors().brandPrimary,
       radius: ThemeConstants.CARD_RADIUS
     })
+    // 与网格卡片同一套两态投影：静止轻投影 / 焦点品牌外发光
+    .shadow(this.focusedRing
+      ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor)
+      : TvMode.restingCardShadow(this.colors().posterShadow))
+    .animation({ duration: 180, curve: Curve.EaseOut })
     .onClick(() => {
       this.onTap();
     })

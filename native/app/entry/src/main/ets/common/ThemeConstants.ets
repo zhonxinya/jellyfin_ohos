@@ -24,10 +24,22 @@ export type ThemeAccent = 'ocean' | 'jade' | 'amber' | 'coral';
  */
 export class ThemeColors {
   // ── 参考项目词汇（推荐使用）────────────────────────────────────────────
-  /** 页面底色：浅 #F1F3F5 / 深 #121417 */
-  pageBackground: string = '#121417';
-  /** 卡片与顶栏底色：浅 #FFFFFF / 深 #1C1F24 */
-  cardBackground: string = '#1C1F24';
+  /**
+   * 页面底色：浅 #F1F3F5 / 深 #0B0D11。
+   *
+   * 深色值在「影院级深色」这一轮压深了一档（原 #121417）：电视端整屏面积大、
+   * 观距 3 米，底色越接近纯黑，海报与剧照的发光感越强（Netflix / Jellyfin TV 同款做法）。
+   * 压深后必须靠 `elevatedSurface` / `cardBackground` 拉开层次，否则面板会糊成一片。
+   */
+  pageBackground: string = '#0B0D11';
+  /** 卡片与顶栏底色：浅 #FFFFFF / 深 #15181E */
+  cardBackground: string = '#15181E';
+  /**
+   * 抬升面（深色 #1B1F27 / 浅色 #FFFFFF）—— 压在 `cardBackground` 之上的第二层次：
+   * 抽屉、顶栏内的选中 pill、信息面板、卡片内嵌块。缺了它，深色主题只有「页面底」和
+   * 「卡片」两级，层级一深就显得平。
+   */
+  elevatedSurface: string = '#1B1F27';
   /** 品牌色（强调色）：浅 #007DFF / 深 #4DA3FF */
   brandPrimary: string = '#4DA3FF';
   /** 品牌色浅底（次级按钮/标签底）：浅 #E6F2FF / 深 #14324D */
@@ -37,13 +49,19 @@ export class ThemeColors {
   /** 品牌色浅底按下态 */
   brandPrimaryLightPressed: string = '#0F2438';
   /** 主文字 */
-  textPrimary: string = '#E8EAED';
-  /** 次级文字（标题副行、作者） */
-  textSecondary: string = '#99E8EAED';
+  textPrimary: string = '#F2F4F7';
+  /**
+   * 次级文字（标题副行、作者）。
+   *
+   * 深色值从 `#99E8EAED`（≈60% 白）改为**实色** `#AAB4C2`：半透明白叠在深底上，
+   * 电视 3 米观距 + 面板高频压缩后基本糊成灰色，元信息几乎读不出来（美化前的
+   * 媒体库截图实锤：`2013 · 6.8 分` 一行要凑近才看得清）。
+   */
+  textSecondary: string = '#AAB4C2';
   /** 三级文字（元信息、提示） */
-  textTertiary: string = '#66E8EAED';
+  textTertiary: string = '#79828F';
   /** 0.5vp 分隔线颜色 */
-  divider: string = '#33E8EAED';
+  divider: string = '#1FFFFFFF';
   /** 品牌色之上的文字：浅 #FFFFFF / 深 #0A0A0A */
   onBrand: string = '#0A0A0A';
   /** 卡片/行按下态底色 */
@@ -68,6 +86,14 @@ export class ThemeColors {
   buttonShadow: string = '#40000000';
   /** 卡片/抽屉/浮层投影（明暗两套强度不同，浅色下需要更淡才不脏） */
   shadowColor: string = '#66000000';
+  /**
+   * 海报/瓦片**常驻**抬升投影。
+   *
+   * 与 `shadowColor` 的区别：那是焦点态才挂的重投影；这一层是静止状态就有的轻投影，
+   * 作用是把卡片从近乎纯黑的页面底色上「托」起来。没有它，深色主题下海报是贴纸感，
+   * 一排卡片看起来像被裁进底色里。
+   */
+  posterShadow: string = '#B3000000';
   /** 海报占位色（首字块） */
   coverPlaceholder: string = '#4DA3FF';
   /** 海报占位底 */
@@ -203,7 +229,14 @@ export class ThemeConstants {
   /** 栅格列数（电视 6 列：1280vp 宽下每张 189vp，与主流电视端媒体库密度一致） */
   static get GRID_COLUMNS(): number { return ThemeConstants.px(3, 6); }
   static get GRID_COLUMN_GAP(): number { return ThemeConstants.px(10, 16); }
-  static get GRID_ROW_GAP(): number { return ThemeConstants.px(14, 20); }
+  /**
+   * 网格行间距（电视 28）。
+   *
+   * 电视上每格是「海报（≈258vp）+ 两行标题 + 元信息」的整块，行间只留 20vp 时
+   * 上一行的元信息几乎贴住下一行海报顶边（TCL 1080p 实机截图实锤）——
+   * 电视画布只有 720vp 高、观距 3 米，行间留白不足会让整屏显得拥挤。
+   */
+  static get GRID_ROW_GAP(): number { return ThemeConstants.px(14, 28); }
   /** 列表项间距 */
   static get LIST_SPACE(): number { return ThemeConstants.px(8, 12); }
   /** 卡片纵向堆叠间距 */
@@ -276,8 +309,13 @@ export class ThemeConstants {
   static readonly FORM_MAX_WIDTH: number = 420;
   /** 电视上表单放宽：手机宽度居中到 1280vp 屏幕里会显得很窄 */
   static readonly TV_FORM_MAX_WIDTH: number = 640;
-  /** 设置页最大宽度（电视放宽到 900：1280vp 下不至于缩成一条窄柱子） */
-  static get SETTINGS_MAX_WIDTH(): number { return ThemeConstants.px(720, 900); }
+  /**
+   * 设置页最大宽度（电视 1180：1280vp 画布减两侧 32vp 留白后基本铺满）。
+   *
+   * 原值 900 是照手机比例给的 —— 电视上左右各剩 190vp 空白，整页像"手机版居中摆放"，
+   * 与媒体库铺满全宽的观感割裂（TCL 实机截图实锤）。
+   */
+  static get SETTINGS_MAX_WIDTH(): number { return ThemeConstants.px(720, 1180); }
   static get DETAIL_POSTER_WIDTH_LEGACY(): number { return ThemeConstants.px(130, 170); }
   static get TITLE_SMALL(): number { return ThemeConstants.px(14, 19); }
 
@@ -354,19 +392,20 @@ export class ThemeConstants {
 
   static resolveDark(accent: string): ThemeColors {
     const c: ThemeColors = new ThemeColors();
-    c.pageBackground = '#121417';
-    c.cardBackground = '#1C1F24';
+    c.pageBackground = '#0B0D11';
+    c.cardBackground = '#15181E';
+    c.elevatedSurface = '#1B1F27';
     c.brandPrimary = ThemeConstants.accentDark(accent);
     c.brandPrimaryLight = ThemeConstants.accentLightDark(accent);
     c.brandPrimaryPressed = ThemeConstants.accentDark(accent);
     c.brandPrimaryLightPressed = '#0F2438';
-    c.textPrimary = '#E8EAED';
-    c.textSecondary = '#99E8EAED';
-    c.textTertiary = '#66E8EAED';
-    c.divider = '#33E8EAED';
+    c.textPrimary = '#F2F4F7';
+    c.textSecondary = '#AAB4C2';
+    c.textTertiary = '#79828F';
+    c.divider = '#1FFFFFFF';
     c.onBrand = '#0A0A0A';
-    c.surfacePressed = '#2A2E34';
-    c.chipBackgroundPressed = '#22262B';
+    c.surfacePressed = '#242932';
+    c.chipBackgroundPressed = '#1F242B';
     c.error = '#FF6B54';
     c.errorLight = '#3A1B14';
     c.errorLightPressed = '#4A231A';
@@ -375,11 +414,12 @@ export class ThemeConstants {
     c.warning = '#F0B860';
     c.warningLight = '#3A2E15';
     c.buttonShadow = '#40000000';
-    c.shadowColor = '#66000000';
+    c.shadowColor = '#73000000';
+    c.posterShadow = '#B3000000';
     c.coverPlaceholder = ThemeConstants.accentDark(accent);
-    c.coverPlaceholderBg = '#FF2A2D31';
+    c.coverPlaceholderBg = '#FF1E232B';
     c.unreadBackground = '#14324D';
-    c.brandGradientEnd = '#121417';
+    c.brandGradientEnd = '#0B0D11';
 
     c.background = c.pageBackground;
     c.surface = c.cardBackground;
@@ -410,6 +450,7 @@ export class ThemeConstants {
     const c: ThemeColors = new ThemeColors();
     c.pageBackground = '#F1F3F5';
     c.cardBackground = '#FFFFFF';
+    c.elevatedSurface = '#FFFFFF';
     c.brandPrimary = ThemeConstants.accentSeed(accent);
     c.brandPrimaryLight = ThemeConstants.accentLight(accent);
     c.brandPrimaryPressed = '#0062CC';
@@ -430,6 +471,8 @@ export class ThemeConstants {
     c.warningLight = '#FFF6E5';
     c.buttonShadow = '#40007DFF';
     c.shadowColor = '#33000000';
+    // 浅色下投影要更淡，否则卡片边缘会脏
+    c.posterShadow = '#1F000000';
     c.coverPlaceholder = ThemeConstants.accentSeed(accent);
     c.coverPlaceholderBg = '#FFE8E8E8';
     c.unreadBackground = '#E6F2FF';

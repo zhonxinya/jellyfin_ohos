@@ -18,8 +18,15 @@ import { AppViewModel } from '../viewmodel/AppViewModel';
 export struct ShellTab {
   /** 页签下标（外壳用它切换页面） */
   index: number = 0;
-  /** 是否是当前选中页签（决定图标/文字颜色） */
-  selected: boolean = false;
+  /**
+   * 是否是当前选中页签（决定图标/文字颜色与选中 pill）。
+   *
+   * **必须是 `@Prop`**：原先写成普通成员，父级 `selected: this.shellTabIndex === 0`
+   * 变化时组件不会重建 —— 页签切走了，高亮 pill 还停在旧页签上。
+   * 之前只靠文字变色，这个缺陷不容易被注意到；加上"选中 = 品牌浅底 pill"之后
+   * 一眼就能看出错位（模拟器实测：切到「视频」后 pill 仍亮在「媒体库」）。
+   */
+  @Prop selected: boolean = false;
   /** 供焦点控制器按 id 申请的键：外壳在装载后把光标放到当前页签上 */
   controlId: string = '';
   icon: Resource = $r('sys.symbol.square_grid_2x2');
@@ -88,23 +95,30 @@ export struct ShellTab {
     .id(this.controlId)
     .key(this.controlId)
     // 紧凑变体：固定宽、不均分（在顶栏中部按内容排布）；底部页签保持均分
-    .width(this.compact ? TvMode.sz(112) : '100%')
+    .width(this.compact ? TvMode.sz(104) : '100%')
     .layoutWeight(this.compact ? 0 : 1)
-    .height('100%')
-    .borderRadius(TvMode.sz(8))
+    // 紧凑页签不再撑满顶栏高度（76vp 高的整块 pill 在顶栏里显得笨重），
+    // 收成 44vp 的胶囊并由父 Row 垂直居中
+    .height(this.compact ? TvMode.sz(44) : '100%')
+    .borderRadius(TvMode.sz(this.compact ? 10 : 8))
     .padding(0)
-    .backgroundColor(this.focused ? this.colors().surfacePressed : Color.Transparent)
-    .shadow(this.focused ? {
-      radius: TvMode.sz(10),
-      color: this.colors().brandPrimary,
-      offsetX: 0,
-      offsetY: 0
-    } : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+    // 选中态给一层品牌浅底（pill）：原来只靠文字/图标变色，电视 3 米观距下
+    // 顶栏那一排里"当前在哪个页签"几乎看不出来。焦点态再叠一层按下底色。
+    .backgroundColor(this.focused
+      ? this.colors().surfacePressed
+      : (this.selected ? this.colors().brandPrimaryLight : Color.Transparent))
+    // 焦点光晕与卡片同源，但**半径收小**：紧凑页签只有 44vp 高，26vp 的强光晕会
+    // 在胶囊四周糊出一圈"双层边框"的观感（模拟器与 TCL 电视实机都观察到）
+    .shadow(this.focused
+      ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor,
+          this.compact ? 12 : TvMode.focusGlowRadius())
+      : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
     .border({
       width: this.focused ? TvMode.focusRingWidth() : 0,
       color: this.colors().brandPrimary,
-      radius: TvMode.sz(8)
+      radius: TvMode.sz(this.compact ? 10 : 8)
     })
+    .animation({ duration: 160, curve: Curve.EaseOut })
     .onFocus(() => {
       this.focused = true;
       this.onFocused();
