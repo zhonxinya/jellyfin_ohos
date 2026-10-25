@@ -927,14 +927,22 @@ struct PlayerPage {
 
   /**
    * 电视「待机焦点」：控制条自动隐藏后，原焦点节点随 `if (showControls)` 一并被卸载，
-   * 遥控器会失去导航起点（表现为按键完全无响应）。这里放一个不可见的 1vp 锚点接住焦点，
+   * 遥控器会失去导航起点（表现为按键完全无响应）。这里放一个不可见的锚点接住焦点，
    * 任意按键先唤回控制条 —— 与手机"点一下画面唤出控制条"等价。
+   *
+   * **必须是「文字标签 Button」，不能用 `Column().focusable(true)`。**
+   * 本平台（ArkUI-X on Android）只把文字标签 Button 登记为焦点目标：容器加
+   * `focusable(true)` 时 `requestFocus` 会"假性成功"但不生效，节点永远不触发 onFocus。
+   * v1001092 TCL 实测（原实现就是 Column）后果为：控制条自动隐藏后按「下/上」不唤出
+   * 控制条、按「确定」不暂停，遥控器除返回键外全部失灵 —— 用户只能退出播放页。
    */
   @Builder
   IdleFocusAnchor() {
-    Column()
-      .width(1)
-      .height(1)
+    Button(' ')
+      .width(TvMode.sz(2))
+      .height(TvMode.sz(2))
+      .padding(0)
+      .backgroundColor(Color.Transparent)
       .opacity(0.01)
       .position({ x: 0, y: 0 })
       .focusable(true)
@@ -2471,54 +2479,71 @@ struct PlayerPage {
    */
   @Builder
   TrackRow(label: string, selected: boolean, kind: string, value: number) {
-    Row() {
-      Text(label)
-        .fontSize(ThemeConstants.BODY_MEDIUM)
-        .fontWeight(selected ? FontWeight.Medium : FontWeight.Regular)
-        .fontColor(selected ? this.colors().brandPrimary : this.colors().textPrimary)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .layoutWeight(1)
-      if (selected) {
-        Text('✓')
-          .fontSize(ThemeConstants.TITLE_MEDIUM)
-          .fontColor(this.colors().brandPrimary)
-          .margin({ left: 8 })
+    /*
+     * 叠层结构：视觉层画「行」（不参与焦点）+ 透明标签按钮承担焦点/点击/确定键。
+     *
+     * 原来整行是 `Row().focusable(true)` —— 本平台只把「文字标签 Button」登记为焦点目标，
+     * 容器加 focusable 一律不登记：申请焦点不报错但永不生效。后果是整个音轨/字幕列表
+     * 都无法用遥控器选中（面板打开了却点不动），电视上等于功能不可用（v1001092 静态核对）。
+     */
+    Stack({ alignContent: Alignment.Center }) {
+      // ① 视觉层
+      Row() {
+        Text(label)
+          .fontSize(ThemeConstants.BODY_MEDIUM)
+          .fontWeight(selected ? FontWeight.Medium : FontWeight.Regular)
+          .fontColor(selected ? this.colors().brandPrimary : this.colors().textPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        if (selected) {
+          Text('✓')
+            .fontSize(ThemeConstants.TITLE_MEDIUM)
+            .fontColor(this.colors().brandPrimary)
+            .margin({ left: 8 })
+        }
       }
+      .width('100%')
+      .height(48)
+      .padding({ left: 12, right: 12 })
+      .borderRadius(ThemeConstants.CHIP_RADIUS)
+      .backgroundColor(selected ? this.colors().chipBackgroundPressed : '#00000000')
+
+      // ② 焦点层：透明标签按钮（高度写 48 而不是 '100%'：本平台 '100%' 会反向撑高父容器）
+      Button(' ')
+        .position({ x: 0, y: 0 })
+        .width('100%')
+        .height(48)
+        .padding(0)
+        .backgroundColor(Color.Transparent)
+        .borderRadius(ThemeConstants.CHIP_RADIUS)
+        // 焦点环显式驱动（stateStyles.focused 本平台只加不清），键按轨道区分
+        .border({
+          width: this.focusKey === `track-${kind}-${value}` ? TvMode.focusRingWidth() : 0,
+          color: this.focusKey === `track-${kind}-${value}`
+            ? this.colors().brandPrimary
+            : Color.Transparent,
+          radius: ThemeConstants.CHIP_RADIUS
+        })
+        .onFocus(() => {
+          this.focusKey = `track-${kind}-${value}`;
+        })
+        .onBlur(() => {
+          if (this.focusKey === `track-${kind}-${value}`) {
+            this.focusKey = '';
+          }
+        })
+        .onClick(() => {
+          this.onTrackRowTap(kind, value);
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleConfirmKey(event, () => { this.onTrackRowTap(kind, value); })) {
+            event.stopPropagation();
+          }
+        })
     }
     .width('100%')
     .height(48)
-    .padding({ left: 12, right: 12 })
-    .borderRadius(ThemeConstants.CHIP_RADIUS)
-    .backgroundColor(selected ? this.colors().chipBackgroundPressed : '#00000000')
-    .focusable(true)
-    .stateStyles({
-      // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清），键按轨道区分
-      .border({
-        width: this.focusKey === `track-${kind}-${value}` ? TvMode.focusRingWidth() : 0,
-        color: this.focusKey === `track-${kind}-${value}`
-          ? this.colors().brandPrimary
-          : Color.Transparent,
-        radius: ThemeConstants.CHIP_RADIUS
-      })
-      .onFocus(() => {
-        this.focusKey = `track-${kind}-${value}`;
-      })
-      .onBlur(() => {
-        if (this.focusKey === `track-${kind}-${value}`) {
-          this.focusKey = '';
-        }
-      })
-    .onClick(() => {
-      this.onTrackRowTap(kind, value);
-    })
-    .onKeyEvent((event: KeyEvent) => {
-      if (TvMode.handleConfirmKey(event, () => { this.onTrackRowTap(kind, value); })) {
-        event.stopPropagation();
-      }
-    })
   }
 
   /** 轨道行点击分发：kind 见 TrackSheet（av / jfaudio / sub / suboff / none） */
@@ -4213,58 +4238,79 @@ struct PlayerPage {
           this.skipBy(-kSkipStepMs);
         }
       })
-      Button({ type: ButtonType.Circle, stateEffect: false }) {
-        SymbolGlyph(this.isPlaying ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
-          .fontSize(34)
-          .fontColor([this.colors().onBrand])
+      /*
+       * 中央播放/暂停键 = 「视觉层 + 透明焦点层」叠层（与 AppIconButton 同一套做法）。
+       *
+       * 原来是 `Button({ type: Circle }) { SymbolGlyph }` 直接挂 focusable —— 本平台
+       * **不把这类"自定义子节点 Button"登记为焦点目标**，`requestFocus('player-play')`
+       * 不报错但永远不生效。后果：控制条显示后遥控器没有落点，左右键在控制条上走不动，
+       * 播放/暂停只能靠"控制条隐藏时按确定"这条替代路径（v1001092 TCL 实测）。
+       */
+      Stack({ alignContent: Alignment.Center }) {
+        // ① 视觉层（不参与焦点）：品牌色圆 + 图标 + 按下反馈
+        Button({ type: ButtonType.Circle, stateEffect: false }) {
+          SymbolGlyph(this.isPlaying ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
+            .fontSize(34)
+            .fontColor([this.colors().onBrand])
+        }
+        .width(76)
+        .height(76)
+        .padding(0)
+        .backgroundColor(this.colors().brandPrimary)
+        .shadow({
+          radius: 16,
+          color: this.colors().buttonShadow,
+          offsetX: 0,
+          offsetY: 6
+        })
+        .stateStyles({
+          pressed: {
+            .backgroundColor(this.colors().brandPrimaryPressed)
+          },
+        })
+        .focusable(false)
+
+        // ② 焦点层（文字标签 Button）：承担 id / 焦点 / 点击 / 确定键
+        Button(' ')
+          .id('player-play')
+          .width(76)
+          .height(76)
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .borderRadius(38)
+          // 焦点环显式驱动（stateStyles.focused 本平台只加不清）；播放主键用白色描边 + 品牌外发光
+          .border({
+            width: this.focusKey === 'player-play' ? TvMode.focusRingWidth() : 0,
+            color: this.focusKey === 'player-play' ? this.colors().onOverlay : Color.Transparent,
+            radius: 38
+          })
+          .shadow(this.focusKey === 'player-play'
+            ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor)
+            : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+          .animation({ duration: 160, curve: Curve.EaseOut })
+          .onFocus(() => {
+            this.focusKey = 'player-play';
+          })
+          .onBlur(() => {
+            if (this.focusKey === 'player-play') {
+              this.focusKey = '';
+            }
+          })
+          // 遥控器进入播放页/控制条重新出现时的落点：焦点必须有主，否则方向键找不到起点
+          .onAppear(() => {
+            TvMode.requestFocus(this.getUIContext(), 'player-play');
+          })
+          .onClick(() => {
+            this.onPlayPause();
+          })
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => { this.onPlayPause(); })) {
+              event.stopPropagation();
+            }
+          })
       }
       .width(76)
       .height(76)
-      .backgroundColor(this.colors().brandPrimary)
-      .shadow({
-        radius: 16,
-        color: this.colors().buttonShadow,
-        offsetX: 0,
-        offsetY: 6
-      })
-      .stateStyles({
-        pressed: {
-          .backgroundColor(this.colors().brandPrimaryPressed)
-        },
-        // 焦点环只在聚焦时画（原来无条件描一圈，电视上播放键会一直带着白框）
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清）；播放主键用白色描边 + 品牌外发光
-      .border({
-        width: this.focusKey === 'player-play' ? TvMode.focusRingWidth() : 0,
-        color: this.focusKey === 'player-play' ? this.colors().onOverlay : Color.Transparent,
-        radius: 38
-      })
-      .shadow(this.focusKey === 'player-play'
-        ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor)
-        : { radius: 16, color: this.colors().buttonShadow, offsetX: 0, offsetY: 6 })
-      .animation({ duration: 160, curve: Curve.EaseOut })
-      .onFocus(() => {
-        this.focusKey = 'player-play';
-      })
-      .onBlur(() => {
-        if (this.focusKey === 'player-play') {
-          this.focusKey = '';
-        }
-      })
-      // 遥控器进入播放页/控制条重新出现时的落点：焦点必须有主，否则方向键找不到起点
-      .id('player-play')
-      .focusable(true)
-      .onAppear(() => {
-        TvMode.requestFocus(this.getUIContext(), 'player-play');
-      })
-      .onClick(() => {
-        this.onPlayPause();
-      })
-      .onKeyEvent((event: KeyEvent) => {
-        if (TvMode.handleConfirmKey(event, () => { this.onPlayPause(); })) {
-          event.stopPropagation();
-        }
-      })
       AppIconButton({
         icon: $r('sys.symbol.goforward_10'),
         iconSize: 30,
@@ -4728,31 +4774,35 @@ struct PlayerPage {
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.colors().textPrimary)
               Blank()
-              Text('关闭')
+              /*
+               * 「关闭」用文字标签 Button 而不是 `Text().focusable(true)`：
+               * 本平台只把文字标签 Button 登记为焦点目标，Text 上的 focusable 不生效，
+               * 面板弹出后 `requestFocus('player-track-close')` 是空转 —— 遥控器既进不了
+               * 轨道行、也退不出面板（v1001092 静态核对，与 TrackRow 同一根因）。
+               */
+              Button('关闭')
                 .fontSize(ThemeConstants.META_MEDIUM)
                 .fontColor(this.colors().brandPrimary)
+                .backgroundColor(Color.Transparent)
                 .padding({ left: 12, right: 12, top: 8, bottom: 8 })
                 .id('player-track-close')
                 .focusable(true)
-                .stateStyles({
-                  // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
-      .border({
-        width: this.focusKey === 'player-track-close' ? TvMode.focusRingWidth() : 0,
-        color: this.focusKey === 'player-track-close'
-          ? this.colors().brandPrimary
-          : Color.Transparent,
-        radius: ThemeConstants.CHIP_RADIUS
-      })
-      .onFocus(() => {
-        this.focusKey = 'player-track-close';
-      })
-      .onBlur(() => {
-        if (this.focusKey === 'player-track-close') {
-          this.focusKey = '';
-        }
-      })
+                // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
+                .border({
+                  width: this.focusKey === 'player-track-close' ? TvMode.focusRingWidth() : 0,
+                  color: this.focusKey === 'player-track-close'
+                    ? this.colors().brandPrimary
+                    : Color.Transparent,
+                  radius: ThemeConstants.CHIP_RADIUS
+                })
+                .onFocus(() => {
+                  this.focusKey = 'player-track-close';
+                })
+                .onBlur(() => {
+                  if (this.focusKey === 'player-track-close') {
+                    this.focusKey = '';
+                  }
+                })
                 .onAppear(() => {
                   // 面板弹出后先落在"关闭"：遥控器不会被困在面板里找不到出口
                   TvMode.requestFocus(this.getUIContext(), 'player-track-close');

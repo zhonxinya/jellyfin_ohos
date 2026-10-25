@@ -43,6 +43,13 @@ const SHEET_GROUPED = 'grouped';
 struct HomeSettingsPage {
 
   @State private focusedRing: boolean = false;
+  /**
+   * 排序箭头的焦点键（`order-up-<viewId>` / `order-down-<viewId>`）。
+   *
+   * 不能再用共享的 `focusedRing`：那是"只加不清"的单布尔 —— 只要有一个节点聚焦，
+   * 同页所有绑它的节点会一起亮焦点环。排序行有 2×N 个箭头，共享状态必然错乱。
+   */
+  @State private focusKey: string = '';
   private base: LibraryOptionSet = new LibraryOptionSet(null);
 
   @State private status: string = UiState.LOADING;
@@ -338,27 +345,32 @@ struct HomeSettingsPage {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
 
-      // 上移/下移：系统符号里没有 chevron_up（只有 chevron_down），这里直接用箭头字形，
-      // 并用透明度表达"已经在头/尾，不能再移"
-      Text('▲')
+      /*
+       * 上移/下移用「文字标签 Button」而不是 `Text().focusable(true)`：
+       * 本平台只把文字标签 Button 登记为焦点目标，Text 上的 focusable 不生效
+       * （申请焦点不报错、onFocus 永不触发）→ 电视上首页区块的排序根本没有入口。
+       * 系统符号里没有 chevron_up（只有 chevron_down），所以直接用箭头字形。
+       */
+      Button('▲')
         .fontSize(ThemeConstants.META_SMALL)
         .fontColor(index === 0 ? this.colors().textTertiary : this.colors().brandPrimary)
+        .backgroundColor(Color.Transparent)
         .padding(8)
         .focusable(true)
-        .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
-        radius: 6
-      })
-      .onFocus(() => {
-        this.focusedRing = true;
-      })
-      .onBlur(() => {
-        this.focusedRing = false;
-      })
+        // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
+        .border({
+          width: this.focusKey === `order-up-${id}` ? TvMode.focusRingWidth() : 0,
+          color: this.focusKey === `order-up-${id}` ? this.colors().brandPrimary : Color.Transparent,
+          radius: 6
+        })
+        .onFocus(() => {
+          this.focusKey = `order-up-${id}`;
+        })
+        .onBlur(() => {
+          if (this.focusKey === `order-up-${id}`) {
+            this.focusKey = '';
+          }
+        })
         .onClick(() => {
           this.move(index, -1);
         })
@@ -369,27 +381,28 @@ struct HomeSettingsPage {
             event.stopPropagation();
           }
         })
-      Text('▼')
+      Button('▼')
         .fontSize(ThemeConstants.META_SMALL)
         .fontColor(index === this.ordered.length - 1
           ? this.colors().textTertiary : this.colors().brandPrimary)
+        .backgroundColor(Color.Transparent)
         .padding(8)
         .margin({ left: 4 })
         .focusable(true)
-        .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
-        radius: 6
-      })
-      .onFocus(() => {
-        this.focusedRing = true;
-      })
-      .onBlur(() => {
-        this.focusedRing = false;
-      })
+        // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
+        .border({
+          width: this.focusKey === `order-down-${id}` ? TvMode.focusRingWidth() : 0,
+          color: this.focusKey === `order-down-${id}` ? this.colors().brandPrimary : Color.Transparent,
+          radius: 6
+        })
+        .onFocus(() => {
+          this.focusKey = `order-down-${id}`;
+        })
+        .onBlur(() => {
+          if (this.focusKey === `order-down-${id}`) {
+            this.focusKey = '';
+          }
+        })
         .onClick(() => {
           this.move(index, 1);
         })
