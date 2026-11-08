@@ -281,6 +281,15 @@ DOWN 键交给下面的列表/按钮，否则遥控器会卡在输入框里。
    - **状态在页面数组里**：行内留 `@State checkedLocal` 镜像，`aboutToAppear` 从 `@Prop`
      初始化，确定键/点击走同一个 `flip()`（先改镜像→立即重绘，再把新值交给页面）。
      弹层关闭即销毁、重开重建，不会积累脏镜像。
+3. **"内容 + 焦点"的组件，根节点形态也要逐个复查**。`SettingRadioRow` 原本根是
+   `Button({ type: ButtonType.Normal }) { Row{...} }`，注释还写着"同 SettingCell" —— 但
+   `SettingCell` 实际用的是透明 `Button(' ')` 焦点层。实测主题页方向键停在「返回」上不动，
+   所有单选行都没进焦点树。改成同一套叠层（视觉层 + 透明标签按钮）后单选行才可达；
+   ForEach 的 key 里带选中态（`${value}-${selected}`）让选中后重画，并在 120ms 后
+   `requestFocus` 回同一行 —— 否则旧焦点节点随旧行销毁，焦点会掉回返回按钮。
+   开关行同理：`ControlsSettingsPage` 的 `@Builder SwitchRow(..., isOn, ...)` 实测连按两次
+   开关图形不动，改成 `@Component + @Prop` 后正常。多个管理页共用的是
+   `components/SettingsToggleRow.ets`（标题 + 说明 + `@Prop isOn` + `controlId`）。
 
 配套的两条确定键结论（v1001118 起）：`TvMode.handleConfirmKey` **只认 `KeyType.Down`** ——
 一次 `DPAD_CENTER` 会依次送来 `2016/0`、`2016/3`、`2016/1`，按 `type !== Up` 判断会执行两次
@@ -288,9 +297,13 @@ DOWN 键交给下面的列表/按钮，否则遥控器会卡在输入框里。
 走 `onClick`，`DPAD_CENTER` 不会走 `onClick`，所以焦点层的两条路径都要接、且不能互相重复。
 滚动容器用 `.layoutWeight(1)` 而不是 `.height('100%')`，否则焦点自动滚动会把行对齐到视口外。
 
-已上机验证（TCL m7642，v1001136，adb 键值）：插件仓库开关一次一档
+已上机验证（TCL m7642，adb 键值）：v1001136 插件仓库开关一次一档
 （开→关并出现"有未保存的修改"→开并回到"与服务器一致"），首页多选弹层勾选/取消各一次生效、
 焦点与"完成"回焦均正常；字幕 PickerRow 在 v1001134 验证为每次一格、开关行单次切换。
+v1001137：主题页单选行可聚焦，选「浅色」「深色」各一次生效、焦点留在原行，强调色切换同步；
+控制页「启用游戏手柄」「启用平滑滚动」各连按两次，开关图形与状态一一对应。
+v1001138：网络页「自动创建端口映射」关→开（出现未保存）→关（回到与服务器一致），
+`SettingsToggleRow` 的 `@Prop isOn` 链路正常。
 
 
 
@@ -347,10 +360,12 @@ DOWN 键交给下面的列表/按钮，否则遥控器会卡在输入框里。
   `PluginRepositoriesPage`、`SubtitleSettingsPage`、`HomeSettingsPage` 的卡片/设置行统一走
   `SettingCell` 或同款"视觉层 + 透明 `Button(' ')`"结构；上机验证了焦点环、确定键、
   Picker 循环与多选勾选。
-- **同类的 `@Builder` 取值行还没审计完**：`ControlsSettingsPage.SwitchRow(isOn)` 与
-  `UsersPage.SwitchRowBody(label, on)` 仍按值接收状态（见上文「值改了画面不变」）。
-  `UsersPage` 的行在 ForEach 里、`ControlsSettingsPage` 在条件块里，都可能出现开关图形不刷新；
-  迁移到 `@Component + @Prop`（或 `@Observed/@ObjectLink`）后需逐页上机确认。
+- **同类的 `@Builder` 取值行还没审计完**：`TranscodingSettingsPage.ToggleRow(on)`、
+  `LibraryOptionsPage.ToggleCell(on)` 仍是按值接收状态（见上文「值改了画面不变」），
+  应直接换用 `components/SettingsToggleRow.ets`；`UsersPage.SwitchRowBody(label, on)`
+  的行在 ForEach 里，且当前登录管理员受保护、开关禁用，暂无法上机验证，需换普通账号复测。
+  `ShortVideoSettingsPage` 的媒体库开关用"key 带选中态"规避了陈旧值，但选中后会重建行，
+  焦点可能丢失，需确认是否要补 `requestFocus` 回焦。
 - **输入框之间仍偶发失败**：软键盘打开时 `requestFocus` 另一个 `TextInput` 在 ArkUI-X Android 上
   会抛 `150003` 或返回 false，`handOffFromInput` 的 40/220/600ms 重试只能缓解；
   真机上表现为"新输入框要再按一次 DOWN 才进得去"。属平台限制，未找到稳定规避手段。

@@ -6,7 +6,7 @@ import { ThemeColors, ThemeConstants } from '../../common/ThemeConstants';
 import { AppViewModel } from '../../viewmodel/AppViewModel';
 import { PageHeader } from '../../components/PageHeader';
 import { SectionCard } from '../../components/SectionCard';
-import { SettingCell } from '../../components/SettingCell';
+import { SettingsToggleRow } from '../../components/SettingsToggleRow';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
 import { PrimaryButton } from '../../components/PrimaryButton';
@@ -325,22 +325,6 @@ struct NetworkSettingsPage {
     .padding(ThemeConstants.PAGE_PADDING)
   }
 
-  @Builder
-  ToggleRow(title: string, hint: string, on: boolean, onChange: (value: boolean) => void,
-            controlId: string = '') {
-    SettingCell({
-      title: title,
-      subtitle: hint,
-      showToggle: true,
-      toggleOn: on,
-      controlId: controlId,
-      onToggle: (value: boolean) => {
-        onChange(value);
-        this.touch();
-      }
-    })
-  }
-
   build() {
     Stack() {
       Column() {
@@ -387,20 +371,36 @@ struct NetworkSettingsPage {
             Column() {
               SectionCard({ title: '远程访问', icon: $r('sys.symbol.wifi'), showHeaderIcon: true }) {
                 Column() {
-                  this.ToggleRow('允许远程连接', '关闭后只有同一局域网能连上（服务端会拒绝公网来源）',
-                    this.remoteAccess, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '允许远程连接',
+                    subtitle: '关闭后只有同一局域网能连上（服务端会拒绝公网来源）',
+                    isOn: this.remoteAccess,
+                    onChange: (value: boolean) => {
                       this.remoteAccess = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('启用 UPnP', '让路由器自动把端口开放到公网',
-                    this.enableUpnp, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '启用 UPnP',
+                    subtitle: '让路由器自动把端口开放到公网',
+                    isOn: this.enableUpnp,
+                    onChange: (value: boolean) => {
                       this.enableUpnp = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('自动创建端口映射', '通过 UPnP 请求路由器建立映射（要求路由器支持）',
-                    this.upnpPortMap, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '自动创建端口映射',
+                    subtitle: '通过 UPnP 请求路由器建立映射（要求路由器支持）',
+                    isOn: this.upnpPortMap,
+                    controlId: 'net-toggle-portmap',
+                    onChange: (value: boolean) => {
                       this.upnpPortMap = value;
-                    }, 'net-toggle-portmap')
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('公网 HTTP 端口', '路由器上对外开放的 HTTP 端口',
                     this.publicPort, 'net-public-http', 'net-toggle-portmap', 'net-public-https',
@@ -439,15 +439,27 @@ struct NetworkSettingsPage {
                       this.httpsPort = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('启用 HTTPS', '监听 HTTPS 端口（需要在下面配置证书）',
-                    this.enableHttps, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '启用 HTTPS',
+                    subtitle: '监听 HTTPS 端口（需要在下面配置证书）',
+                    isOn: this.enableHttps,
+                    controlId: 'net-toggle-https',
+                    onChange: (value: boolean) => {
                       this.enableHttps = value;
-                    }, 'net-toggle-https')
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('强制 HTTPS', 'HTTP 请求一律重定向到 HTTPS',
-                    this.requireHttps, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '强制 HTTPS',
+                    subtitle: 'HTTP 请求一律重定向到 HTTPS',
+                    isOn: this.requireHttps,
+                    controlId: 'net-toggle-force-https',
+                    onChange: (value: boolean) => {
                       this.requireHttps = value;
-                    }, 'net-toggle-force-https')
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.TextRow('Base URL', '反向代理下的子路径（例如 /jellyfin）；留空表示根路径',
                     this.baseUrl, '/jellyfin', 'net-base-url', 'net-toggle-force-https',
@@ -473,20 +485,37 @@ struct NetworkSettingsPage {
               SectionCard({ title: '协议与发现', icon: $r('sys.symbol.square_grid_2x2'),
                 showHeaderIcon: true }) {
                 Column() {
-                  this.ToggleRow('启用 IPv4', '监听 IPv4 地址',
-                    this.enableIpv4, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '启用 IPv4',
+                    subtitle: '监听 IPv4 地址',
+                    isOn: this.enableIpv4,
+                    controlId: 'net-toggle-ipv4',
+                    onChange: (value: boolean) => {
                       this.enableIpv4 = value;
-                    }, 'net-toggle-ipv4')
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('启用 IPv6', '监听 IPv6 地址（局域网没有 IPv6 时可以关掉）',
-                    this.enableIpv6, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '启用 IPv6',
+                    subtitle: '监听 IPv6 地址（局域网没有 IPv6 时可以关掉）',
+                    isOn: this.enableIpv6,
+                    onChange: (value: boolean) => {
                       this.enableIpv6 = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('自动发现', '允许局域网内的客户端通过 UDP 广播发现这台服务器',
-                    this.autoDiscovery, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '自动发现',
+                    subtitle: '允许局域网内的客户端通过 UDP 广播发现这台服务器',
+                    isOn: this.autoDiscovery,
+                    controlId: 'net-toggle-discovery',
+                    onChange: (value: boolean) => {
                       this.autoDiscovery = value;
-                    }, 'net-toggle-discovery')
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.TextRow('UDP 端口范围', '自动发现用的 UDP 端口范围；留空用系统默认（例如 5000-5020）',
                     this.udpPortRange, '5000-5020', 'net-udp-range', 'net-toggle-discovery',
@@ -525,15 +554,27 @@ struct NetworkSettingsPage {
                       this.remoteIpFilter = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('上面的列表是黑名单', '打开 = 拒绝列表中的地址；关闭 = 只允许列表中的地址',
-                    this.filterIsBlacklist, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '上面的列表是黑名单',
+                    subtitle: '打开 = 拒绝列表中的地址；关闭 = 只允许列表中的地址',
+                    isOn: this.filterIsBlacklist,
+                    controlId: 'net-toggle-blacklist',
+                    onChange: (value: boolean) => {
                       this.filterIsBlacklist = value;
-                    }, 'net-toggle-blacklist')
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('忽略虚拟网卡', '绑定地址时跳过 Docker/虚拟机的虚拟接口',
-                    this.ignoreVirtualInterfaces, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '忽略虚拟网卡',
+                    subtitle: '绑定地址时跳过 Docker/虚拟机的虚拟接口',
+                    isOn: this.ignoreVirtualInterfaces,
+                    controlId: 'net-toggle-ignore-virtual',
+                    onChange: (value: boolean) => {
                       this.ignoreVirtualInterfaces = value;
-                    }, 'net-toggle-ignore-virtual')
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.TextRow('虚拟网卡名匹配', '按通配符匹配要忽略的接口名（分号分隔）',
                     this.virtualInterfaceNames, 'vEthernet*', 'net-virtual-names',

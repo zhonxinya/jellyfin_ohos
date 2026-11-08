@@ -59,29 +59,6 @@ export struct ControlsSettingsPage {
     this.messageError = false;
   }
 
-  /**
-   * Flutter SwitchListTile：secondary 图标 + 标题 + 副标题 + 尾部开关。
-   *
-   * 走 `SettingCell`：本平台不把 `Row().focusable(true)` 登记为焦点目标，遥控器进不来；
-   * `SettingCell` 的透明标签按钮焦点层才是可达形态。
-   */
-  @Builder
-  SwitchRow(iconRes: Resource, title: string, subtitle: string, isOn: boolean,
-    onChange: (v: boolean) => void) {
-    SettingCell({
-      title: title,
-      subtitle: subtitle,
-      icon: iconRes,
-      showIcon: true,
-      showToggle: true,
-      toggleOn: isOn,
-      controlId: `controls-${title}`,
-      onToggle: (v: boolean) => {
-        onChange(v);
-      }
-    })
-  }
-
   build() {
     Column() {
       PageHeader({
@@ -113,17 +90,25 @@ export struct ControlsSettingsPage {
               .width('100%')
               .padding({ left: 16, right: 16, top: 12, bottom: 4 })
 
-              this.SwitchRow($r('sys.symbol.gamecontroller'), '\u542f\u7528\u6e38\u620f\u624b\u67c4',
-                '\u76d1\u542c\u6765\u81ea\u4efb\u4f55\u8fde\u63a5\u7684\u63a7\u5236\u5668\u7684\u8f93\u5165\n\u6539\u52a8\u5c06\u5728\u624b\u52a8\u91cd\u542f\u5ba2\u6237\u7aef\u540e\u751f\u6548',
-                this.gamepad, (v: boolean) => {
+              ControlsSwitchRow({
+                iconRes: $r('sys.symbol.gamecontroller'),
+                title: '\u542f\u7528\u6e38\u620f\u624b\u67c4',
+                subtitle: '\u76d1\u542c\u6765\u81ea\u4efb\u4f55\u8fde\u63a5\u7684\u63a7\u5236\u5668\u7684\u8f93\u5165\n\u6539\u52a8\u5c06\u5728\u624b\u52a8\u91cd\u542f\u5ba2\u6237\u7aef\u540e\u751f\u6548',
+                isOn: this.gamepad,
+                onChange: (v: boolean) => {
                   this.gamepad = v;
-                })
+                }
+              })
               Divider().color(this.colors().divider).strokeWidth(1)
-              this.SwitchRow($r('sys.symbol.swipe'), '\u542f\u7528\u5e73\u6ed1\u6eda\u52a8',
-                '\u5728\u5a92\u4f53\u5217\u8868\u4e2d\u4f7f\u7528\u5e73\u6ed1\u6eda\u52a8\u6548\u679c',
-                this.smoothScroll, (v: boolean) => {
+              ControlsSwitchRow({
+                iconRes: $r('sys.symbol.swipe'),
+                title: '\u542f\u7528\u5e73\u6ed1\u6eda\u52a8',
+                subtitle: '\u5728\u5a92\u4f53\u5217\u8868\u4e2d\u4f7f\u7528\u5e73\u6ed1\u6eda\u52a8\u6548\u679c',
+                isOn: this.smoothScroll,
+                onChange: (v: boolean) => {
                   this.smoothScroll = v;
-                })
+                }
+              })
 
               // 自定义子节点的 Button 在本平台进不了焦点树，主操作统一走 PrimaryButton
               PrimaryButton({
@@ -166,5 +151,37 @@ export struct ControlsSettingsPage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.colors().pageBackground)
+  }
+}
+
+/**
+ * 开关行（图标 + 标题 + 副标题 + 尾部开关）。
+ *
+ * 必须是 `@Component` 而不是 `@Builder`：本平台 `@Builder` 的参数按值传入、只在首次
+ * 构建时求值，父级改了 `gamepad`/`smoothScroll` 后开关图形不刷新 —— 实测连按两次
+ * 确定键，状态改了两轮、开关仍停在初始图形。`@Prop` 随父级重渲染同步，`SettingCell`
+ * 再按当前值重画开关。
+ */
+@Component
+struct ControlsSwitchRow {
+  iconRes: Resource = $r('sys.symbol.gamecontroller');
+  @Prop title: string = '';
+  @Prop subtitle: string = '';
+  @Prop isOn: boolean = false;
+  onChange: (value: boolean) => void = () => {};
+
+  build() {
+    SettingCell({
+      title: this.title,
+      subtitle: this.subtitle,
+      icon: this.iconRes,
+      showIcon: true,
+      showToggle: true,
+      toggleOn: this.isOn,
+      controlId: `controls-${this.title}`,
+      onToggle: (value: boolean) => {
+        this.onChange(value);
+      }
+    })
   }
 }

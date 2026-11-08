@@ -19,8 +19,12 @@ export struct SettingRadioRow {
   @Prop title: string = '';
   @Prop subtitle: string = '';
   onTap: () => void = () => {};
+  /** 供焦点控制器 requestFocus 使用的组件 id */
+  @Prop controlId: string = '';
   /** 是否持有遥控器焦点（`stateStyles.focused` 在本平台只加不清，改用显式状态） */
   @State private focused: boolean = false;
+  /** 行内容实测高度：焦点层写 '100%' 会反向撑高父容器（同 SettingCell.bodyHeight） */
+  @State private bodyHeight: number = 0;
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
@@ -32,68 +36,91 @@ export struct SettingRadioRow {
   }
 
   build() {
-    // 根用 `Button`（同 SettingCell）：可聚焦容器在 ArkUI-X 上不登记焦点
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
-    Row({ space: 16 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        Circle()
-          .width(20)
-          .height(20)
-          .fill(Color.Transparent)
-          .stroke(this.strokeColor())
-          .strokeWidth(2)
-        if (this.selected) {
+    Stack({ alignContent: Alignment.TopStart }) {
+      // 视觉层：不参与焦点
+      Row({ space: 16 }) {
+        Stack({ alignContent: Alignment.Center }) {
           Circle()
-            .width(10)
-            .height(10)
-            .fill(this.colors().brandPrimary)
+            .width(20)
+            .height(20)
+            .fill(Color.Transparent)
+            .stroke(this.strokeColor())
+            .strokeWidth(2)
+          if (this.selected) {
+            Circle()
+              .width(10)
+              .height(10)
+              .fill(this.colors().brandPrimary)
+          }
         }
-      }
-      .width(40)
-      .height(40)
+        .width(40)
+        .height(40)
 
-      Column({ space: 2 }) {
-        Text(this.title)
-          .fontSize(ThemeConstants.BODY_MEDIUM)
-          .fontColor(this.colors().textPrimary)
-        if (this.subtitle.length > 0) {
-          Text(this.subtitle)
-            .fontSize(ThemeConstants.LABEL_SMALL)
-            .fontColor(this.colors().textSecondary)
-            .maxLines(2)
+        Column({ space: 2 }) {
+          Text(this.title)
+            .fontSize(ThemeConstants.BODY_MEDIUM)
+            .fontColor(this.colors().textPrimary)
+          if (this.subtitle.length > 0) {
+            Text(this.subtitle)
+              .fontSize(ThemeConstants.LABEL_SMALL)
+              .fontColor(this.colors().textSecondary)
+              .maxLines(2)
+          }
         }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
       }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+      .backgroundColor(this.focused ? this.colors().surfacePressed : Color.Transparent)
+      .borderRadius(8)
+      .onAreaChange((_old: Area, now: Area) => {
+        const h: number = Number(now.height);
+        if (h > 0 && Math.abs(h - this.bodyHeight) > 1) {
+          this.bodyHeight = h;
+        }
+      })
+
+      if (TvMode.isTv()) {
+        // 焦点层：本平台只登记「文字标签 Button」，`Button({type}){子节点}` 拿不到焦点
+        // （实测：主题页方向键停在返回按钮上，单选项全部不可达）
+        Button(' ')
+          .id(this.controlId)
+          .width('100%')
+          .height(this.bodyHeight)
+          .backgroundColor(Color.Transparent)
+          .borderRadius(8)
+          .focusable(true)
+          .border({
+            width: this.focused ? TvMode.focusRingWidth() : 0,
+            color: this.colors().brandPrimary,
+            radius: 8
+          })
+          .onFocus(() => {
+            this.focused = true;
+          })
+          .onBlur(() => {
+            this.focused = false;
+          })
+          .onClick(() => {
+            this.onTap();
+          })
+          // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => {
+              this.onTap();
+            })) {
+              event.stopPropagation();
+            }
+          })
+      }
     }
     .width('100%')
-    }
-    .width('100%')
-    .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-    .backgroundColor(this.focused ? this.colors().surfacePressed : Color.Transparent)
     .borderRadius(8)
-    // 可聚焦：主题/清晰度等单选行要能被遥控器选中
-    .focusable(true)
-    .border({
-      width: this.focused ? TvMode.focusRingWidth() : 0,
-      color: this.colors().brandPrimary,
-      radius: 8
-    })
-    .onFocus(() => {
-      this.focused = true;
-    })
-    .onBlur(() => {
-      this.focused = false;
-    })
+    // 手机端整行可点（电视由透明焦点层接管）
     .onClick(() => {
-      this.onTap();
-    })
-    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
-    .onKeyEvent((event: KeyEvent) => {
-      if (TvMode.handleConfirmKey(event, () => {
+      if (!TvMode.isTv()) {
         this.onTap();
-      })) {
-        event.stopPropagation();
       }
     })
   }
