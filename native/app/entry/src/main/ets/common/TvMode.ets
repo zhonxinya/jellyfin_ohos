@@ -238,32 +238,24 @@ export class TvMode {
                                 nextIsButton: boolean = false,
                                 prevIsButton: boolean = false): boolean {
     if (!TvMode.isTv()) {
-      TvMode.trace('nav:notTv');
       return false;
     }
     if (!TvMode.isKeyPress(event)) {
-      TvMode.trace('nav:notDown');
       return false;
     }
     let target: string = '';
-    let targetIsButton: boolean = false;
     if (event.keyCode === TvMode.KEY_DPAD_UP) {
       target = prevId;
-      targetIsButton = prevIsButton;
     } else if (event.keyCode === TvMode.KEY_DPAD_DOWN) {
       target = nextId;
-      targetIsButton = nextIsButton;
     }
     if (target.length === 0) {
-      TvMode.trace(`nav:noTarget k${event.keyCode}`);
       return false;
     }
-    TvMode.trace(`nav:${target}:${targetIsButton ? 'btn' : 'txt'}`);
-    if (targetIsButton) {
-      TvMode.handOffFromInput(uiContext, target);
-    } else {
-      TvMode.requestFocus(uiContext, target);
-    }
+    // Android/ArkUI-X 实测：源输入框还在编辑态（软键盘窗口在屏上）时，
+    // 对另一个 TextInput 直接 requestFocus 会返回 false，遥控器看起来"没反应"。
+    // 所以文本→文本也必须先 clearFocus 结束编辑会话，下一拍再回焦（与文本→按钮同一路径）。
+    TvMode.handOffFromInput(uiContext, target);
     return true;
   }
 
@@ -289,12 +281,10 @@ export class TvMode {
     }
     try {
       uiContext.getFocusController().clearFocus();
-      TvMode.trace('clear ok');
     } catch (error) {
       TvMode.logFocus(`clearFocus 失败：${JSON.stringify(error)}`);
-      TvMode.trace('clear FAIL');
     }
-    const delays: number[] = [40, 220];
+    const delays: number[] = [40, 220, 600];
     for (let i = 0; i < delays.length; i++) {
       const delay: number = delays[i];
       setTimeout(() => {
@@ -320,10 +310,8 @@ export class TvMode {
     }
     try {
       uiContext.getFocusController().clearFocus();
-      TvMode.trace('dismiss ok');
     } catch (error) {
       TvMode.logFocus(`clearFocus 失败：${JSON.stringify(error)}`);
-      TvMode.trace('dismiss FAIL');
     }
   }
 
@@ -348,7 +336,6 @@ export class TvMode {
         editors[i].stopEditing();
       } catch (error) {
         TvMode.logFocus(`stopEditing 失败：${JSON.stringify(error)}`);
-        TvMode.trace('stopEditing FAIL');
       }
     }
     // **这里不能先 clearFocus**：页面刚装载时清焦点会让焦点管理器进入"无主"状态，
@@ -428,20 +415,6 @@ export class TvMode {
   }
 
   /**
-   * 焦点操作轨迹（**排障用**，直接画在页面上）。
-   *
-   * TCL 电视把 hilog 的 sink 裁掉了、`console.log` 也不进 logcat，排障期没有任何日志通道，
-   * 只能把关键步骤攒成字符串渲染到界面上看。正式版本保留空转（不调 trace 就没有内容）。
-   */
-  static focusTrace: string = '';
-
-  /** 追加一条轨迹（只留最近若干条，避免无限增长）。 */
-  static trace(message: string): void {
-    const line: string = `${message}@${Date.now() % 100000} | `; // TEMP-DIAG：带毫秒戳
-    TvMode.focusTrace = (TvMode.focusTrace + line).slice(-400);
-  }
-
-  /**
    * 把光标放到指定 id 的组件上 —— 只在电视形态生效。
    *
    * 为什么必须显式调用：ArkUI 的 D-pad 导航从"当前焦点节点"出发，一个节点都没聚焦时
@@ -458,25 +431,20 @@ export class TvMode {
     // 表面症状是"焦点怎么也落不下去"，而日志里只有一句笼统的"不可用"。
     // 电视没有触摸：ArkUI 默认可能在 touch-mode 下把焦点系统置为非激活，
     // 此时节点虽标记 focused，方向键/确认键却不会触发导航与点击 —— 每次要焦点前重新激活。
-    let activeOk: boolean = false;
     try {
       // activate(true, false)：**autoInactive 必须关掉**。
       // 默认 true 表示"一碰触摸就退出焦点激活态"—— 电视上没有触摸，但
       // 模拟器/触屏机型上一次点击就会把焦点系统置为非激活，之后所有方向键静默失效
       // （表现为 requestFocus 报 HIT、焦点环不出现、遥控器彻底没反应）。
       uiContext.getFocusController().activate(true, false);
-      activeOk = true;
     } catch (error) {
       TvMode.logFocus(`activate 失败：${JSON.stringify(error)}`);
     }
-    let reqOk: boolean = false;
     try {
       uiContext.getFocusController().requestFocus(id);
-      reqOk = true;
     } catch (error) {
       TvMode.logFocus(`requestFocus(${id}) 失败：${TvMode.focusErrorMeaning(error)}`);
     }
-    TvMode.trace(`focus(${id}) act=${activeOk ? 1 : 0} req=${reqOk ? 1 : 0}`);
     // v1001043：移除尾部的 probeFocus 二次申请。它曾是返回值判据的遗留，
     // 现在返回值被丢弃、纯冗余；且「同一帧内对同一节点连续两次 requestFocus」
     // 在卡片路径上疑似触发 onFocus→onBlur 连锁（1001040/1042 时间线），先摘掉验证。
@@ -505,13 +473,11 @@ export class TvMode {
     } catch (error) {
       TvMode.logFocus(`activate 失败：${JSON.stringify(error)}`);
     }
-    let hit: boolean = false;
-    try {
-      uiContext.getFocusController().requestFocus(id);
-      hit = true;
-    } catch (error) {
-      TvMode.logFocus(`requestFocus(${id}) 失败：${TvMode.focusErrorMeaning(error)}`);
-    }
+    // 返回值必须接住：节点尚未登记进焦点树时申请会返回 false 而不抛异常，
+    // 只按异常判失败会直接放弃，弹层刚打开时回焦就落空。
+    // 用全局 probeFocus 取布尔结果：UIContext 的 requestFocus 在类型上声明为 void，
+    // 无法拿返回值；这里刚用同一 UIContext activate 过，全局通道可命中。
+    const hit: boolean = TvMode.probeFocus(id);
     TvMode.logFocus(`activateRetry#${attempt} ${id} -> ${hit ? 'HIT' : 'MISS'}`);
     if (hit || attempt >= 6) {
       if (!hit) {
@@ -560,14 +526,6 @@ export class TvMode {
   static logFocus(message: string): void {
     hilog.warn(0x0000, 'TvFocus', '%{public}s', message);
     console.log(`[TvFocus] ${message}`);
-    // 排障期上屏通道：TCL 的 hilog/console 都进不了 logcat 时，把日志写进 AppStorage，
-    // 由页面用 @StorageProp 显示（见 ContinueWatchingPage 的调试 overlay）。验证完移除。
-    try {
-      const prev: string = (AppStorage.get<string>('tvFocusDebugLog') ?? '');
-      AppStorage.setOrCreate('tvFocusDebugLog', (prev + '\n' + message).slice(-700));
-    } catch (_) {
-      // 忽略：非 UI 环境下 AppStorage 可能不可用
-    }
   }
 
   /**

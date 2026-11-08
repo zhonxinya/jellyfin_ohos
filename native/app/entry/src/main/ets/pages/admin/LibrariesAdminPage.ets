@@ -1054,6 +1054,16 @@ struct LibrariesAdminPage {
     .width('100%')
   }
 
+  /** 电视返回键：先关弹层，再让路由出栈。 */
+  onBackPress(): boolean {
+    if (this.showAddForm || this.showRenameForm || this.showDeleteConfirm
+      || this.showScanSheet || this.showCoverSheet) {
+      this.closeDialogs();
+      return true;
+    }
+    return false;
+  }
+
   build() {
     Stack() {
       Column() {

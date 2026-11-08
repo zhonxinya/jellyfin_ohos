@@ -68,11 +68,9 @@ export struct PrimaryButton {
         radius: ThemeConstants.BUTTON_RADIUS
       })
       .onFocus(() => {
-        TvMode.trace(`focus:${this.controlId}`); // TEMP-DIAG
         this.focusedRing = true;
       })
       .onBlur(() => {
-        TvMode.trace(`blur:${this.controlId}`); // TEMP-DIAG
         this.focusedRing = false;
       })
       .onClick(() => {

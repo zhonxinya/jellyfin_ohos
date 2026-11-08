@@ -52,6 +52,8 @@ export class SessionStore {
       return true;
     } catch (error) {
       hilog.error(DOMAIN, TAG, 'init failed: %{public}s', JSON.stringify(error));
+      SessionStore.lastWriteError =
+        ('ssInitFail ' + JSON.stringify(error)).substring(0, 160);
       SessionStore.pref = null;
       SessionStore.initPromise = null;
       return false;

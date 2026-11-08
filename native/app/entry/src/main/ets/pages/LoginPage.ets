@@ -52,16 +52,9 @@ struct LoginPage {
   private passwordCtl: TextInputController = new TextInputController();
   /** 本页是否还在前台（失焦兜底定时器据此放弃申请，理由见 ServerPage 同名字段） */
   private pageAlive: boolean = true;
-  // TEMP-DIAG：焦点排障轨迹（TCL 上没有日志通道，只能画到界面上看）。修好后删掉。
-  @State private traceText: string = '';
-  private traceTimer: number = -1;
 
   aboutToAppear(): void {
     this.pageAlive = true;
-    // TEMP-DIAG
-    this.traceTimer = setInterval(() => {
-      this.traceText = TvMode.focusTrace;
-    }, 400);
     // 页面级兜底：ArkUI-X 切换页面可能重建 UIContext 并重置键盘避让，
     // 一旦退回默认 OFFSET，电视上弹键盘又会把整页顶出屏幕（见 TvMode）
     TvMode.applyKeyboardAvoidMode(this.getUIContext());
@@ -95,7 +88,6 @@ struct LoginPage {
    * 抖回原位。记住"是谁在编辑"就能忽略掉前一个框的 blur。
    */
   private onFieldFocusChange(id: string, focused: boolean): void {
-    TvMode.trace(`${id}:${focused ? 'on' : 'off'}`); // TEMP-DIAG
     if (focused) {
       this.activeField = id;
     } else if (this.activeField === id) {
@@ -126,7 +118,6 @@ struct LoginPage {
       if (!this.pageAlive || this.activeField.length > 0 || this.status === UiState.SUCCESS) {
         return;
       }
-      TvMode.trace('rescue'); // TEMP-DIAG
       TvMode.requestFocus(this.getUIContext(), 'login-submit');
     }, 180);
   }
@@ -205,15 +196,6 @@ struct LoginPage {
 
   build() {
     Column() {
-      // TEMP-DIAG：焦点轨迹（只看尾部）
-      Text(this.traceText.length > 190 ? '…' + this.traceText.slice(-190) : this.traceText)
-        .fontSize(13)
-        .fontColor('#FFFFFF')
-        .backgroundColor('#000000')
-        .width('100%')
-        .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-        .position({ x: 0, y: 0 })
-        .zIndex(99)
       PageHeader({
         title: $r('app.string.login_title'),
         showBack: false
@@ -323,19 +305,10 @@ struct LoginPage {
     .onAppear(() => {
       TvMode.enterPageFocus(this.getUIContext(), 'login-submit', [this.usernameCtl, this.passwordCtl]);
     })
-    // TEMP-DIAG：看键事件到底能到哪一层
-    .onKeyEvent((event: KeyEvent) => {
-      TvMode.trace(`root key ${event.keyCode}/${event.type}`);
-    })
   }
 
   aboutToDisappear(): void {
     this.pageAlive = false;
-    // TEMP-DIAG
-    if (this.traceTimer >= 0) {
-      clearInterval(this.traceTimer);
-      this.traceTimer = -1;
-    }
   }
 }
 

@@ -164,6 +164,12 @@ PLUGIN_LIBS=(
   "arkui/liboverlay.so"
   # 设备类型（TvMode 判定电视形态用）：Kit 形式导入时同样会被 ace 漏拷
   "device_info/libdeviceinfo.so"
+  # SecureStore 的 AES-GCM 底座。漏拷时 import 得到 undefined，
+  # 登录后报 "Cannot read property createSymKeyGenerator of undefined"（会话无法落盘）
+  "security/libsecurity_cryptoframework.so"
+  "security/libsecurity_cert.so"
+  # AES 密钥/密文的 base64 编解码走 @ohos.buffer；漏拷时 "Cannot read property from of undefined"
+  "buffer/libbuffer.so"
 )
 for rel in "${PLUGIN_LIBS[@]}"; do
   src="$ARKUI_X_SDK/24/arkui-x/plugins/api/lib/$rel"

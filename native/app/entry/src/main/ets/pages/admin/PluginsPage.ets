@@ -343,6 +343,15 @@ struct PluginsPage {
     })
   }
 
+  /** 电视返回键：先关弹层，再让路由出栈。 */
+  onBackPress(): boolean {
+    if (this.showInstallConfirm || this.showCancelConfirm) {
+      this.closeConfirm();
+      return true;
+    }
+    return false;
+  }
+
   build() {
     Stack() {
       Column() {

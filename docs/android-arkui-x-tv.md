@@ -42,6 +42,14 @@ ArkUI-X 工程目录 `native/app/.arkui-x/` 整体不入库（gradle/ios 工程�
   注意 hilog 真实签名是 `(类型, 级别, domain, tag, fmt, ...)`——第 3 参是 domain，别当 tag 用。
 - **网络排查日志**：`native/core/{http_client,api_client}.cpp` 与 NAPI 桥在 `__ANDROID__` 分支
   直连 liblog，**只输出长度与状态码**（服务器地址、口令、令牌、响应体内容一律不落日志）。
+- **ArkUI-X 插件库漏拷 → Kit 能力静默失效**：`ace` 只拷它识别到的插件 `.so`，用 Kit 形式
+  `import` 的模块会漏。缺 `@ohos.security.cryptoFramework` / `@ohos.security.cert` 时
+  `import` 得到 `undefined`，登录能成功但会话落盘报
+  `Cannot read property createSymKeyGenerator of undefined`；再缺 `@ohos.buffer` 时报
+  `Cannot read property from of undefined`（AES 密钥/密文走 base64）。修法：在
+  `scripts/build-apk.sh` 的 `PLUGIN_LIBS` 里补 `security/libsecurity_cryptoframework.so`、
+  `security/libsecurity_cert.so`、`buffer/libbuffer.so`，脚本结尾的 APK 内 `.so` 校验会兜底。
+  这类故障表现为"功能不可用但没有任何异常栈"，只能靠逐个补库定位。
 
 ## 3. 电视形态判定：`common/TvMode.ets`
 
@@ -69,6 +77,7 @@ TV 专属 UI 开关只有两个，集中在这一个类里，避免各页面散�
 | `defaultFocus(true)` | 对**异步判断后才渲染**的组件（隐私弹窗）不生效，只能在自身 `onAppear` 里主动要焦点 |
 | 一个焦点节点都没有时 | 遥控器方向键与确认键**完全无响应**（实测连隐私弹窗都过不去），所以入口页必须主动要焦点 |
 | D-pad 几何焦点移动 | **可用**（`DPAD_UP` 能从「继续」按钮挪到它上面的输入框，`DPAD_DOWN` 能从「登录」挪到「更换服务器」）。但**输入框会把方向键吃掉做光标移动**，焦点停在输入框里就再也走不出去 |
+| 软键盘打开时 `requestFocus` 另一个 `TextInput` | **经常失败**：抛 `150003`「节点不在树上或不存在」或静默返回 false，输入框的 DOWN 看起来"没反应"。故 `TvMode.handleInputVerticalNav` 一律走 `handOffFromInput`（先 `clearFocus` 让输入框退出编辑态，再延时 40/220/600ms 重试），不直接调 `requestFocus`；实测输入框 → 按钮最稳，输入框 → 输入框仍有偶发失败（平台限制，见「仍待补」） |
 | 遥控器确定键 | 遥控器上报 **`KEYCODE_DPAD_CENTER`(23 → ArkTS 2016)**，**不触发 `onClick`**；`KEYCODE_ENTER`(66 → 2054)、`KEYCODE_NUMPAD_ENTER`(160 → 2055)、`KEYCODE_SPACE`(62 → 2050) 都**能**触发 `onClick` |
 | `stateStyles.focused` 焦点环 | **正常**（模拟器强制 TV 模式目视确认） |
 | `napi_get_value_string_utf8` 的"先传 nullptr 查长度"形式 | **不可靠**：Android 上把 41 字节的服务器地址报成 3，URL 被截成头几个字符。改成一次给足固定缓冲区、按实际拷贝长度构造，两端都稳 |
@@ -192,6 +201,8 @@ UP/DOWN 落在下一个输入框时直接 `requestFocus`，落在设置行/按�
 诊断手段：release 包不可 `run-as`、TCL 的 hilog 又不进 logcat，排障期临时在页面根
 `.overlay()` 一个显示 `focusControl` 探针结果的 HUD（查得到/查不到直接上屏），
 比猜快得多；验证完记得删掉。日志用 `TvMode.logFocus`（hilog + console 双写）。
+**v1001114 已移除**登陆/服务器页的轨迹 HUD、`TvMode.trace` 与 EntryAbility 的延后 CA 重跑，
+正式包里不再有排障代码；需要时按本节方法临时加回。
 
 ### 弹层关闭后焦点失效
 
@@ -211,6 +222,41 @@ UP/DOWN 落在下一个输入框时直接 `requestFocus`，落在设置行/按�
 弹层内的 Toggle / Checkbox / Select 本身设为 `.focusable(false)`，焦点交给整行，
 由整行的 `onKeyEvent` 响应确定键完成切换；`TextInput` 用 `handleInputVerticalNav` 把
 DOWN 键交给下面的列表/按钮，否则遥控器会卡在输入框里。
+
+`@Entry` 页面还要实现 `onBackPress(): boolean`：**弹出层打开时返回键必须先收弹层**，
+否则 ArkUI 直接把整页出栈，用户以为"按返回没生效"却已经被弹回上一页。
+写法统一为"有弹层就 close 并 return true，否则 return false"：
+`UsersPage`、`LibrariesAdminPage`、`LibraryPathsPage`、`PluginsPage`、`ApiKeysPage`、
+`DevicesPage`、`TasksPage` 已接。自绘筛选面板另有遮罩层 `onKeyEvent` 接管 BACK，
+两者不冲突（面板打开时页面根仍会收到按键，但 `closeFilterPanel()` 幂等）。
+
+弹层进入时的回焦 id 必须和弹层里控件**实际登记的 id 完全一致**。`UsersPage` 编辑用户弹层
+曾把「管理员」行的 id 写成 `user-edit-cfg-IsAdministrator`，但用户策略行用的是 `ToggleRow`
+（登记 `user-edit-row-<key>`），`user-edit-cfg-*` 只属于「用户偏好」区的
+`ConfigurationToggleRow`。`requestFocus` 报 `150003`，光标落到弹层末尾的「取消」上，
+表现为"弹层出来了但方向键乱跳、管理员开关进不去"。改 id 前先 grep 实际的 `.id(...)`，
+并注意同页同名前缀的两套行模板。
+
+### 弹层里的"整行开关"：焦点层与滚动（2026-11 真机）
+
+两个叠加问题，只有上机走查才会暴露：
+
+1. **`Button({ type }) { 自定义子节点 }` 在弹层里登记不进焦点树**。同样写法在普通页面
+   （`MediaCard`）能聚焦，但放进 `if` 条件渲染的自绘弹层后，`requestFocus` 不报错、
+   `onFocus` 永不触发，`uiautomator dump` 里该节点 `focusable="false"`。这是平台限制
+   （`SettingCell` 顶部注释记录过同一现象），不是 `.focusable(true)` 写错。
+   修法同 `SettingCell`：内容层不参与焦点，电视上叠一个透明的**标签按钮**
+   `Button(' ')` 作焦点层，id / 焦点环 / 确定键都挂在这一层。
+   焦点层高度不能写 `'100%'`——在 `Scroll` 里会解析成整块视口，焦点环糊满全屏；
+   用内容行 `onAreaChange` 实测高度（`UsersPage.switchRowHeight`），和 `SettingCell.bodyHeight` 同理。
+2. **弹层内容超过一屏时没有滚动**。`UsersPage` 编辑用户弹层有 8 个策略开关 + 2 个输入框 +
+   4 个偏好开关 + 按钮，1080p 下「保存/取消」在屏幕外（`uiautomator` 里 bounds 为 `[0,0][0,0]`），
+   触摸和遥控器都够不到。内容必须套 `Scroll` + `constraintSize({ maxHeight: '92%' })`；
+   焦点移动时 `Scroll` 会自动把目标滚进视口（实测从「管理员」一路 DOWN 到「取消」全程跟焦）。
+
+已上机验证（TCL m7642，v1001118）：编辑用户弹层打开即落焦「管理员」；DOWN 逐行走完
+两段开关与输入框，焦点环与滚动跟随；BACK 关闭弹层、页面不弹出、光标回到「编辑」。
+`LibrariesAdminPage` 的重命名弹层同样验证了 BACK 收弹层 + 回焦「重命名」。
 
 ### 从压栈页返回后的焦点恢复
 
@@ -255,6 +301,19 @@ DOWN 键交给下面的列表/按钮，否则遥控器会卡在输入框里。
   `LibraryOptionsPage`、`PluginRepositoriesPage`、`TranscodingSettingsPage` 等页的「保存/创建/删除」
   与确认弹层已统一换成 `PrimaryButton` / `SecondaryButton` / `DangerButton` / `ChipButton`
   （焦点环 + 确定键），弹层关闭时用各页的 `focusReturnId` + `refocus()` 把光标还给触发控件；
+- **管理端表单（2026-11 已接）**：`NetworkSettingsPage`、`TranscodingSettingsPage`、
+  `ResumeSettingsPage`、`PlaybackSettingsPage`、`LibraryDisplaySettingsPage`、
+  `PluginRepositoriesPage`、`LibraryOptionsPage`、`BrandingSettingsPage`、`UsersPage` 的输入框
+  逐个 `.id(...)` + `onKeyEvent`，按真实的从上到下顺序串成 `handleInputVerticalNav(prev, next)`，
+  最后一环落到页面「保存」按钮。`prevIsButton/nextIsButton` 现在只用于标注两侧控件类型；
+  实现上文本→文本与文本→按钮都走 `handOffFromInput`（软键盘未收时直接 `requestFocus` 会失败）。
+- **仍有 `Button({type}) { 子节点 }` 整行未换成焦点层**：`AdminHubPage`、`PluginRepositoriesPage`、
+  `SubtitleSettingsPage`、`HomeSettingsPage` 的卡片/设置行还是这种根节点（弹层内的 `UsersPage`
+  两处已改）。按 `SettingCell` / `UsersPage.ToggleRow` 的透明标签按钮方案迁移前，不要假定它们
+  在电视上可聚焦；后续逐页 `uiautomator dump` 看 `focused` 归属再决定。
+- **输入框之间仍偶发失败**：软键盘打开时 `requestFocus` 另一个 `TextInput` 在 ArkUI-X Android 上
+  会抛 `150003` 或返回 false，`handOffFromInput` 的 40/220/600ms 重试只能缓解；
+  真机上表现为"新输入框要再按一次 DOWN 才进得去"。属平台限制，未找到稳定规避手段。
 - **`ItemMetadataPage` 仍是表单盲区**：名称/简介/评分/外部 ID 等 20 多个输入框尚未接
   `handleInputVerticalNav`（该页行按条目类型条件渲染，邻接关系不稳定，未盲改），
   电视上进入后仍只有软键盘「完成」一条出路；

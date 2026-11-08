@@ -84,6 +84,8 @@ struct UsersPage {
   private focusReturnId: string = 'user-create';
   /** 当前获得焦点的设置行（焦点环显式状态；stateStyles.focused 本平台只加不清） */
   @State private focusedRow: string = '';
+  /** 开关行内容实测高度（电视焦点层要对齐行高，见 SwitchRowBody） */
+  @State private switchRowHeight: number = 0;
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
@@ -277,9 +279,24 @@ struct UsersPage {
     this.refocus('user-edit-row-IsAdministrator');
   }
 
-  /** 弹层关闭后把光标还给触发它的控件（空串表示用打开时记下的那个）。 */
+  /** 弹层关闭/打开时把光标放到目标控件（空串表示用打开时记下的那个）。 */
   private refocus(id: string = ''): void {
-    TvMode.requestFocusRetry(id.length > 0 ? id : this.focusReturnId);
+    const target: string = id.length > 0 ? id : this.focusReturnId;
+    if (target.length === 0) {
+      return;
+    }
+    // 必须走 UIContext 通道：全局 focusControl 对**弹层内**新建的节点返回 false
+    // （实测编辑弹层打开后光标停在遮罩后的「编辑」上，整层按键无响应）；
+    // 同一 id 走 getFocusController().requestFocus 能命中。弹层节点登记略晚，
+    // 连补两拍防止 onAppear 时还没进焦点树。
+    const uiContext: UIContext = this.getUIContext();
+    TvMode.requestFocus(uiContext, target);
+    setTimeout(() => {
+      TvMode.requestFocus(uiContext, target);
+    }, 150);
+    setTimeout(() => {
+      TvMode.requestFocus(uiContext, target);
+    }, 400);
   }
 
   /** 设置行被确定键/点击触发：整行切换（Toggle 自身不可聚焦，见 ToggleRow）。 */
@@ -460,204 +477,247 @@ struct UsersPage {
     .borderRadius(10)
   }
 
+  /** 开关行内容（不参与焦点，电视上由透明标签按钮覆盖）。 */
+  @Builder
+  SwitchRowBody(label: string, on: boolean) {
+    Row() {
+      Text(label)
+        .fontSize(ThemeConstants.TITLE_MEDIUM)
+        .fontColor(this.colors().textPrimary)
+        .layoutWeight(1)
+      Toggle({ type: ToggleType.Switch, isOn: on })
+        .selectedColor(this.colors().brandPrimary)
+        .enabled(!this.actionBusy && this.editingUser !== null && !this.isCurrentLoggedInAdmin(this.editingUser))
+        .focusable(false)
+        .hitTestBehavior(HitTestMode.None)
+    }
+    .width('100%')
+    .padding({ top: 8, bottom: 8 })
+    // 只用于电视焦点层的高度：Button(' ') 的 100% 会撑满外层 Scroll 视口，
+    // 必须取内容实测高度（同 SettingCell.bodyHeight 的处理）。
+    .onAreaChange((_old: Area, now: Area) => {
+      const h: number = Number(now.height);
+      if (h > 0 && Math.abs(h - this.switchRowHeight) > 1) {
+        this.switchRowHeight = h;
+      }
+    })
+  }
+
   /**
    * 策略开关行。
    *
    * 值**不**当参数传（`@Builder` 参数按值传递，状态变了不会重算 —— 见 ShortVideoPage.RailButton
    * 的踩坑记录），一律在函数体里按 key 读当前状态。
    *
-   * 电视可达性：`Toggle` 设为不可聚焦、不参与命中测试，焦点与确定键都交给整行 —— 裸 Toggle
-   * 在遥控器上按确定键不会切换。
+   * 电视可达性：本平台只把「文字标签 Button」登记为焦点目标，
+   * `Button({type}) { 自定义子节点 }` 拿不到焦点（见 SettingCell 顶部注释）。
+   * 所以电视上内容层不聚焦，上面盖一个透明 `Button(' ')` 焦点层；
+   * `Toggle` 本身也不可聚焦、不参与命中测试，确定键由焦点层切换整行。
    */
   @Builder
   ToggleRow(label: string, key: string) {
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Row() {
-        Text(label)
-          .fontSize(ThemeConstants.TITLE_MEDIUM)
-          .fontColor(this.colors().textPrimary)
-          .layoutWeight(1)
-        Toggle({ type: ToggleType.Switch, isOn: this.policyBoolean(key) })
-          .selectedColor(this.colors().brandPrimary)
-          .enabled(!this.actionBusy && this.editingUser !== null && !this.isCurrentLoggedInAdmin(this.editingUser))
-          .focusable(false)
-          .hitTestBehavior(HitTestMode.None)
+    if (TvMode.isTv()) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        this.SwitchRowBody(label, this.policyBoolean(key))
+        Button(' ')
+          .id(`user-edit-row-${key}`)
+          .width('100%')
+          .height(this.switchRowHeight > 0 ? this.switchRowHeight : TvMode.sz(44))
+          .backgroundColor(Color.Transparent)
+          .border({
+            width: this.focusedRow === `user-edit-row-${key}` ? TvMode.focusRingWidth() : 0,
+            color: this.colors().brandPrimary,
+            radius: 8
+          })
+          .focusable(true)
+          .onFocus(() => {
+            this.focusedRow = `user-edit-row-${key}`;
+          })
+          .onBlur(() => {
+            if (this.focusedRow === `user-edit-row-${key}`) {
+              this.focusedRow = '';
+            }
+          })
+          .onClick(() => {
+            this.togglePolicyRow(key);
+          })
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => { this.togglePolicyRow(key); })) {
+              event.stopPropagation();
+            }
+          })
       }
       .width('100%')
-      .padding({ top: 8, bottom: 8 })
+    } else {
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        this.SwitchRowBody(label, this.policyBoolean(key))
+      }
+      .width('100%')
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .onClick(() => {
+        this.togglePolicyRow(key);
+      })
     }
-    .id(`user-edit-row-${key}`)
-    .width('100%')
-    .padding(0)
-    .backgroundColor(Color.Transparent)
-    .border({
-      width: this.focusedRow === `user-edit-row-${key}` ? TvMode.focusRingWidth() : 0,
-      color: this.colors().brandPrimary,
-      radius: 8
-    })
-    .focusable(true)
-    .onFocus(() => {
-      this.focusedRow = `user-edit-row-${key}`;
-    })
-    .onBlur(() => {
-      if (this.focusedRow === `user-edit-row-${key}`) {
-        this.focusedRow = '';
-      }
-    })
-    .onClick(() => {
-      this.togglePolicyRow(key);
-    })
-    .onKeyEvent((event: KeyEvent) => {
-      if (TvMode.handleConfirmKey(event, () => { this.togglePolicyRow(key); })) {
-        event.stopPropagation();
-      }
-    })
   }
 
   /** 用户偏好开关行 —— 同上，值在函数体内读取。 */
   @Builder
   ConfigurationToggleRow(label: string, key: string) {
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Row() {
-        Text(label)
-          .fontSize(ThemeConstants.TITLE_MEDIUM)
-          .fontColor(this.colors().textPrimary)
-          .layoutWeight(1)
-        Toggle({ type: ToggleType.Switch, isOn: this.configurationBoolean(key) })
-          .selectedColor(this.colors().brandPrimary)
-          .enabled(!this.actionBusy && this.editingUser !== null && !this.isCurrentLoggedInAdmin(this.editingUser))
-          .focusable(false)
-          .hitTestBehavior(HitTestMode.None)
+    if (TvMode.isTv()) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        this.SwitchRowBody(label, this.configurationBoolean(key))
+        Button(' ')
+          .id(`user-edit-cfg-${key}`)
+          .width('100%')
+          .height(this.switchRowHeight > 0 ? this.switchRowHeight : TvMode.sz(44))
+          .backgroundColor(Color.Transparent)
+          .border({
+            width: this.focusedRow === `user-edit-cfg-${key}` ? TvMode.focusRingWidth() : 0,
+            color: this.colors().brandPrimary,
+            radius: 8
+          })
+          .focusable(true)
+          .onFocus(() => {
+            this.focusedRow = `user-edit-cfg-${key}`;
+          })
+          .onBlur(() => {
+            if (this.focusedRow === `user-edit-cfg-${key}`) {
+              this.focusedRow = '';
+            }
+          })
+          .onClick(() => {
+            this.toggleConfigurationRow(key);
+          })
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => { this.toggleConfigurationRow(key); })) {
+              event.stopPropagation();
+            }
+          })
       }
       .width('100%')
-      .padding({ top: 8, bottom: 8 })
+    } else {
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        this.SwitchRowBody(label, this.configurationBoolean(key))
+      }
+      .width('100%')
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .onClick(() => {
+        this.toggleConfigurationRow(key);
+      })
     }
-    .id(`user-edit-cfg-${key}`)
-    .width('100%')
-    .padding(0)
-    .backgroundColor(Color.Transparent)
-    .border({
-      width: this.focusedRow === `user-edit-cfg-${key}` ? TvMode.focusRingWidth() : 0,
-      color: this.colors().brandPrimary,
-      radius: 8
-    })
-    .focusable(true)
-    .onFocus(() => {
-      this.focusedRow = `user-edit-cfg-${key}`;
-    })
-    .onBlur(() => {
-      if (this.focusedRow === `user-edit-cfg-${key}`) {
-        this.focusedRow = '';
-      }
-    })
-    .onClick(() => {
-      this.toggleConfigurationRow(key);
-    })
-    .onKeyEvent((event: KeyEvent) => {
-      if (TvMode.handleConfirmKey(event, () => { this.toggleConfigurationRow(key); })) {
-        event.stopPropagation();
-      }
-    })
   }
 
   @Builder
   EditForm() {
     if (this.editingUser !== null) {
       Column() {
-        Column({ space: 10 }) {
-          Text(`编辑用户：${this.editingUser.name}`)
-            .fontSize(ThemeConstants.TITLE_MEDIUM)
-            .fontColor(this.colors().textPrimary)
-            .width('100%')
-          if (this.isCurrentLoggedInAdmin(this.editingUser)) {
-            Text('当前登录管理员受保护，不能删除或修改。')
-              .fontSize(ThemeConstants.LABEL_SMALL)
-              .fontColor(this.colors().error)
+        // 用户策略 + 用户偏好 + 按钮在 1080p 电视上超过一屏，不套 Scroll 时
+        // 「保存/取消」落在屏幕外、焦点申请后也看不见（实测 bounds=[0,0][0,0]）。
+        Scroll() {
+          Column({ space: 10 }) {
+            Text(`编辑用户：${this.editingUser.name}`)
+              .fontSize(ThemeConstants.TITLE_MEDIUM)
+              .fontColor(this.colors().textPrimary)
               .width('100%')
-          }
-          Text('用户策略')
-            .fontSize(ThemeConstants.META_SMALL)
-            .fontColor(this.colors().textSecondary)
-            .width('100%')
-          this.ToggleRow('管理员', 'IsAdministrator')
-          this.ToggleRow('禁用登录', 'IsDisabled')
-          this.ToggleRow('隐藏用户', 'IsHidden')
-          this.ToggleRow('允许媒体播放', 'EnableMediaPlayback')
-          this.ToggleRow('允许远程访问', 'EnableRemoteAccess')
-          this.ToggleRow('允许视频转码', 'EnableVideoPlaybackTranscoding')
-          this.ToggleRow('允许音频转码', 'EnableAudioPlaybackTranscoding')
-          this.ToggleRow('允许下载', 'EnableContentDownloading')
-          Text('用户偏好')
-            .fontSize(ThemeConstants.META_SMALL)
-            .fontColor(this.colors().textSecondary)
-            .width('100%')
-          TextInput({ text: this.configurationText('AudioLanguagePreference'), placeholder: '音频语言偏好（可选）' })
-            .id('user-edit-audio-lang')
-            .width('100%')
-            .enabled(!this.actionBusy && !this.isCurrentLoggedInAdmin(this.editingUser))
-            .onChange((value: string) => {
-              this.editConfiguration = this.updateObjectText(this.editConfiguration, 'AudioLanguagePreference', value);
-            })
-            // 输入框会吞掉方向键做光标移动：UP 回最后一个开关行、DOWN 到下一个输入框
-            .onKeyEvent((event: KeyEvent) => {
-              if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
-                'user-edit-row-EnableContentDownloading', 'user-edit-subtitle-lang')) {
-                event.stopPropagation();
-              }
-            })
-          TextInput({ text: this.configurationText('SubtitleLanguagePreference'), placeholder: '字幕语言偏好（可选）' })
-            .id('user-edit-subtitle-lang')
-            .width('100%')
-            .enabled(!this.actionBusy && !this.isCurrentLoggedInAdmin(this.editingUser))
-            .onChange((value: string) => {
-              this.editConfiguration = this.updateObjectText(this.editConfiguration, 'SubtitleLanguagePreference', value);
-            })
-            // DOWN 去向是开关行（按钮）→ nextIsButton=true，走 handOffFromInput（见 TvMode）
-            .onKeyEvent((event: KeyEvent) => {
-              if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
-                'user-edit-audio-lang', 'user-edit-cfg-EnableNextEpisodeAutoPlay', true)) {
-                event.stopPropagation();
-              }
-            })
-          this.ConfigurationToggleRow('自动播放下一集', 'EnableNextEpisodeAutoPlay')
-          this.ConfigurationToggleRow('播放默认音轨', 'PlayDefaultAudioTrack')
-          this.ConfigurationToggleRow('记住音轨选择', 'RememberAudioSelections')
-          this.ConfigurationToggleRow('记住字幕选择', 'RememberSubtitleSelections')
-          if (this.actionMessage.length > 0) {
-            Text(this.actionMessage)
-              .fontSize(ThemeConstants.LABEL_SMALL)
-              .fontColor(this.colors().error)
+            if (this.isCurrentLoggedInAdmin(this.editingUser)) {
+              Text('当前登录管理员受保护，不能删除或修改。')
+                .fontSize(ThemeConstants.LABEL_SMALL)
+                .fontColor(this.colors().error)
+                .width('100%')
+            }
+            Text('用户策略')
+              .fontSize(ThemeConstants.META_SMALL)
+              .fontColor(this.colors().textSecondary)
               .width('100%')
+            this.ToggleRow('管理员', 'IsAdministrator')
+            this.ToggleRow('禁用登录', 'IsDisabled')
+            this.ToggleRow('隐藏用户', 'IsHidden')
+            this.ToggleRow('允许媒体播放', 'EnableMediaPlayback')
+            this.ToggleRow('允许远程访问', 'EnableRemoteAccess')
+            this.ToggleRow('允许视频转码', 'EnableVideoPlaybackTranscoding')
+            this.ToggleRow('允许音频转码', 'EnableAudioPlaybackTranscoding')
+            this.ToggleRow('允许下载', 'EnableContentDownloading')
+            Text('用户偏好')
+              .fontSize(ThemeConstants.META_SMALL)
+              .fontColor(this.colors().textSecondary)
+              .width('100%')
+            TextInput({ text: this.configurationText('AudioLanguagePreference'), placeholder: '音频语言偏好（可选）' })
+              .id('user-edit-audio-lang')
+              .width('100%')
+              .enabled(!this.actionBusy && !this.isCurrentLoggedInAdmin(this.editingUser))
+              .onChange((value: string) => {
+                this.editConfiguration = this.updateObjectText(this.editConfiguration, 'AudioLanguagePreference', value);
+              })
+              // 输入框会吞掉方向键做光标移动：UP 回最后一个开关行、DOWN 到下一个输入框
+              .onKeyEvent((event: KeyEvent) => {
+                if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+                  'user-edit-row-EnableContentDownloading', 'user-edit-subtitle-lang')) {
+                  event.stopPropagation();
+                }
+              })
+            TextInput({ text: this.configurationText('SubtitleLanguagePreference'), placeholder: '字幕语言偏好（可选）' })
+              .id('user-edit-subtitle-lang')
+              .width('100%')
+              .enabled(!this.actionBusy && !this.isCurrentLoggedInAdmin(this.editingUser))
+              .onChange((value: string) => {
+                this.editConfiguration = this.updateObjectText(this.editConfiguration, 'SubtitleLanguagePreference', value);
+              })
+              // DOWN 去向是开关行（按钮）→ nextIsButton=true，走 handOffFromInput（见 TvMode）
+              .onKeyEvent((event: KeyEvent) => {
+                if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+                  'user-edit-audio-lang', 'user-edit-cfg-EnableNextEpisodeAutoPlay', true)) {
+                  event.stopPropagation();
+                }
+              })
+            this.ConfigurationToggleRow('自动播放下一集', 'EnableNextEpisodeAutoPlay')
+            this.ConfigurationToggleRow('播放默认音轨', 'PlayDefaultAudioTrack')
+            this.ConfigurationToggleRow('记住音轨选择', 'RememberAudioSelections')
+            this.ConfigurationToggleRow('记住字幕选择', 'RememberSubtitleSelections')
+            if (this.actionMessage.length > 0) {
+              Text(this.actionMessage)
+                .fontSize(ThemeConstants.LABEL_SMALL)
+                .fontColor(this.colors().error)
+                .width('100%')
+            }
+            Row({ space: 8 }) {
+              SecondaryButton({
+                label: '取消',
+                fullWidth: false,
+                busy: this.actionBusy,
+                controlId: 'user-edit-cancel',
+                onTap: () => {
+                  this.closeEdit();
+                }
+              })
+                .layoutWeight(1)
+              PrimaryButton({
+                label: this.actionBusy ? '保存中...' : '保存',
+                fullWidth: false,
+                busy: this.actionBusy,
+                buttonEnabled: !this.isCurrentLoggedInAdmin(this.editingUser),
+                controlId: 'user-edit-save',
+                onTap: () => {
+                  this.saveUser();
+                }
+              })
+                .layoutWeight(1)
+            }
+            .width('100%')
           }
-          Row({ space: 8 }) {
-            SecondaryButton({
-              label: '取消',
-              fullWidth: false,
-              busy: this.actionBusy,
-              controlId: 'user-edit-cancel',
-              onTap: () => {
-                this.closeEdit();
-              }
-            })
-              .layoutWeight(1)
-            PrimaryButton({
-              label: this.actionBusy ? '保存中...' : '保存',
-              fullWidth: false,
-              busy: this.actionBusy,
-              buttonEnabled: !this.isCurrentLoggedInAdmin(this.editingUser),
-              controlId: 'user-edit-save',
-              onTap: () => {
-                this.saveUser();
-              }
-            })
-              .layoutWeight(1)
-          }
+          .padding(20)
+          .backgroundColor(this.colors().cardBackground)
+          .borderRadius(12)
           .width('100%')
+          .onClick(() => {
+            // Keep dialog content clicks from dismissing the scrim.
+          })
         }
-        .padding(20)
-        .backgroundColor(this.colors().cardBackground)
-        .borderRadius(12)
         .width('90%')
+        .constraintSize({ maxHeight: '92%' })
+        .scrollBar(BarState.Auto)
+        .borderRadius(12)
         .onClick(() => {
           // Keep dialog content clicks from dismissing the scrim.
         })
@@ -668,6 +728,8 @@ struct UsersPage {
       .backgroundColor(this.colors().scrim)
       // 弹层内的节点是新建的，焦点不会自己落进来（电视上需显式申请）
       .onAppear(() => {
+        // 用户策略行是 ToggleRow → `user-edit-row-*`；
+        // 用户偏好行才是 ConfigurationToggleRow → `user-edit-cfg-*`。
         this.refocus('user-edit-row-IsAdministrator');
       })
       // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
@@ -676,6 +738,30 @@ struct UsersPage {
         this.closeEdit();
       })
     }
+  }
+
+  /**
+   * 电视返回键：先关最上层弹层，再让路由出栈。
+   * 之前弹层开着按返回会直接把整页弹掉，用户体感像"对话框把我踢出去了"。
+   */
+  onBackPress(): boolean {
+    if (this.showAdminConfirm) {
+      this.closeAdminConfirm();
+      return true;
+    }
+    if (this.showDeleteConfirm) {
+      this.closeDelete();
+      return true;
+    }
+    if (this.editingUser !== null) {
+      this.closeEdit();
+      return true;
+    }
+    if (this.showCreateForm) {
+      this.closeCreate();
+      return true;
+    }
+    return false;
   }
 
   build() {

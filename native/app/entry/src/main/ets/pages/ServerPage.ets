@@ -47,19 +47,12 @@ struct ServerPage {
    * （TCL 实测）。页面销毁后定时器不再申请焦点。
    */
   private pageAlive: boolean = true;
-  // TEMP-DIAG：焦点排障轨迹（TCL 上没有日志通道，只能画到界面上看）。修好后删掉。
-  @State private traceText: string = '';
-  private traceTimer: number = -1;
 
   aboutToAppear(): void {
     this.pageAlive = true;
     // 页面级兜底：ArkUI-X 切换页面可能重建 UIContext 并重置键盘避让，
     // 一旦退回默认 OFFSET，电视上弹键盘又会把整页顶出屏幕（见 TvMode）
     TvMode.applyKeyboardAvoidMode(this.getUIContext());
-    // TEMP-DIAG
-    this.traceTimer = setInterval(() => {
-      this.traceText = TvMode.focusTrace;
-    }, 400);
     const vm: AppViewModel = AppViewModel.getInstance();
     if (vm.serverUrl.length > 0) {
       // ArkUI-X 的 TextInputController 不支持设置文本（无 insertText/setText），
@@ -98,7 +91,6 @@ struct ServerPage {
       if (!this.pageAlive || this.inputActive || this.status === UiState.SUCCESS) {
         return;
       }
-      TvMode.trace('rescue');
       TvMode.requestFocus(this.getUIContext(), 'server-continue');
     }, 180);
   }
@@ -139,15 +131,6 @@ struct ServerPage {
     // 外层铺满整屏只管底色与居中：内层表单有 maxWidth，若把背景色/宽度约束放在同一层，
     // 电视上（1280vp 宽）页面底色只会画到 640vp，右侧留白就是系统窗口色。
     Column() {
-      // TEMP-DIAG：焦点轨迹（只显示最近一段，且左对齐会把尾巴裁掉，所以取尾部）
-      Text(this.traceText.length > 190 ? '…' + this.traceText.slice(-190) : this.traceText)
-        .fontSize(13)
-        .fontColor('#FFFFFF')
-        .backgroundColor('#000000')
-        .width('100%')
-        .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-        .position({ x: 0, y: 0 })
-        .zIndex(99)
       Column({ space: 16 }) {
         Text($r('app.string.server_title'))
           .fontSize(ThemeConstants.TITLE_LARGE)
@@ -193,19 +176,16 @@ struct ServerPage {
       .onFocus(() => {
         this.focusedRing = true;
         this.inputActive = true;
-        TvMode.trace('in focus');
       })
       .onBlur(() => {
         this.focusedRing = false;
         this.inputActive = false;
-        TvMode.trace('in blur');
         this.scheduleFocusRescue();
       })
           // 输入框会吞掉方向键做光标移动，DOWN 要能走到「继续」。
           // **必须走 handOffFromInput**（nextIsButton=true）：文本→按钮的焦点转移
           // 不能直接 requestFocus，否则整页会掉进"焦点真空"（见 TvMode 的说明）。
           .onKeyEvent((event: KeyEvent) => {
-            TvMode.trace(`in key ${event.keyCode}/${event.type}`);
             if (TvMode.handleInputVerticalNav(this.getUIContext(), event, '', 'server-continue', true)) {
               event.stopPropagation();
               return;
@@ -257,18 +237,9 @@ struct ServerPage {
     .onAppear(() => {
       TvMode.enterPageFocus(this.getUIContext(), 'server-continue', [this.urlCtl]);
     })
-    // TEMP-DIAG：看键事件到底能到哪一层
-    .onKeyEvent((event: KeyEvent) => {
-      TvMode.trace(`root key ${event.keyCode}/${event.type}`);
-    })
   }
 
   aboutToDisappear(): void {
     this.pageAlive = false;
-    // TEMP-DIAG
-    if (this.traceTimer >= 0) {
-      clearInterval(this.traceTimer);
-      this.traceTimer = -1;
-    }
   }
 }
