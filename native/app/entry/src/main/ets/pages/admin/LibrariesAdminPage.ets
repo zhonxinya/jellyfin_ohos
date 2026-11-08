@@ -17,6 +17,13 @@ import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
 import { JellyfinImage } from '../../components/JellyfinImage';
 import { ChipButton } from '../../components/ChipButton';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SecondaryButton } from '../../components/SecondaryButton';
+import { DangerButton } from '../../components/DangerButton';
+import { TextButton } from '../../components/TextButton';
+import { AppIconButton } from '../../components/AppIconButton';
+import { TvMode } from '../../common/TvMode';
+import { SettingCell } from '../../components/SettingCell';
 
 /** 每个媒体库卡片上的操作（对应服务端 LibraryStructureController 的各个端点） */
 class LibraryAction {
@@ -113,6 +120,47 @@ struct LibrariesAdminPage {
     return AppViewModel.getInstance().colors();
   }
 
+  /**
+   * 弹层关闭后要把光标还给谁（打开弹层的那个 chip / 「+」）。
+   * 弹层里的节点随 `if` 一起卸载，焦点不会自动回收 —— 电视上弹一次再关掉，整页遥控器失效。
+   */
+  private focusReturnId: string = 'library-create';
+
+  /** 当前弹层的初始焦点锚点：都先落在「取消」上（危险操作不预置到确认键） */
+  private dialogEntryId(): string {
+    if (this.showAddForm) {
+      return 'library-add-cancel';
+    }
+    if (this.showRenameForm) {
+      return 'library-rename-cancel';
+    }
+    if (this.showScanSheet) {
+      return 'library-scan-cancel';
+    }
+    if (this.showCoverSheet) {
+      return 'library-cover-cancel';
+    }
+    return 'library-delete-cancel';
+  }
+
+  private refocus(id: string = ''): void {
+    TvMode.requestFocusRetry(id.length > 0 ? id : this.focusReturnId);
+  }
+
+  /** 关闭全部弹层并回焦（取消按钮与点遮罩共用）。 */
+  private closeDialogs(): void {
+    this.showAddForm = false;
+    this.showRenameForm = false;
+    this.showDeleteConfirm = false;
+    this.showScanSheet = false;
+    this.showCoverSheet = false;
+    this.scanTarget = null;
+    this.deleteTarget = null;
+    this.coverTarget = null;
+    this.notice('', true);
+    this.refocus();
+  }
+
   aboutToAppear(): void {
     this.reload();
   }
@@ -183,6 +231,7 @@ struct LibrariesAdminPage {
     this.showAddForm = false;
     this.newName = '';
     this.newPath = '';
+    this.refocus('library-create');
     this.notice(`已添加「${name}」，可在卡片上继续配置选项`, true);
     this.reload();
   }
@@ -195,6 +244,7 @@ struct LibrariesAdminPage {
     }
     this.renameTarget = folder.name;
     this.renameValue = folder.name;
+    this.focusReturnId = `library-action-${folder.key()}-rename`;
     this.notice('', true);
     this.showRenameForm = true;
   }
@@ -205,7 +255,7 @@ struct LibrariesAdminPage {
     }
     const newName: string = this.renameValue.trim();
     if (newName.length === 0 || newName === this.renameTarget) {
-      this.showRenameForm = false;
+      this.closeDialogs();
       return;
     }
     const oldName: string = this.renameTarget;
@@ -217,7 +267,7 @@ struct LibrariesAdminPage {
       this.notice(message, false);
       return;
     }
-    this.showRenameForm = false;
+    this.closeDialogs();
     this.notice(`「${oldName}」已重命名为「${newName}」`, true);
     this.reload();
   }
@@ -233,6 +283,7 @@ struct LibrariesAdminPage {
       return;
     }
     this.scanTarget = folder;
+    this.focusReturnId = `library-action-${folder.key()}-scan`;
     this.notice('', true);
     this.showScanSheet = true;
   }
@@ -248,6 +299,7 @@ struct LibrariesAdminPage {
       return;
     }
     this.showScanSheet = false;
+    this.refocus();
     this.actionBusy = true;
     const mode: string = full ? 'FullRefresh' : 'ValidationOnly';
     const raw: string = await JellyfinNative.libraryScanFolder(
@@ -286,6 +338,7 @@ struct LibrariesAdminPage {
       return;
     }
     this.deleteTarget = folder;
+    this.focusReturnId = `library-action-${folder.key()}-delete`;
     this.notice('', true);
     this.showDeleteConfirm = true;
   }
@@ -301,6 +354,8 @@ struct LibrariesAdminPage {
     this.actionBusy = false;
     this.showDeleteConfirm = false;
     this.deleteTarget = null;
+    // 被删的卡片连同它的 chip 一起消失，光标回到「+」
+    this.refocus('library-create');
     if (message.length > 0) {
       this.notice(message, false);
       return;
@@ -359,6 +414,7 @@ struct LibrariesAdminPage {
     this.coverTarget = folder;
     this.coverUrl = '';
     this.coverInfo = '';
+    this.focusReturnId = `library-action-${folder.key()}-cover`;
     this.notice('', true);
     this.showCoverSheet = true;
     const raw: string = await JellyfinNative.libraryCoverInfo(folder.itemId);
@@ -406,6 +462,7 @@ struct LibrariesAdminPage {
     }
     this.showCoverSheet = false;
     this.coverTarget = null;
+    this.refocus();
     this.notice('封面已更新（由服务器抓取该地址）', true);
     this.reload();
   }
@@ -425,6 +482,7 @@ struct LibrariesAdminPage {
     }
     this.showCoverSheet = false;
     this.coverTarget = null;
+    this.refocus();
     this.notice('封面已删除，卡片会显示首字占位块', true);
     this.reload();
   }
@@ -437,6 +495,8 @@ struct LibrariesAdminPage {
       label: action.label,
       icon: action.icon,
       tone: action.danger ? 'danger' : 'neutral',
+      // 供弹层关闭后回焦（见 focusReturnId）
+      controlId: `library-action-${folder.key()}-${action.key}`,
       onTap: () => {
         this.handleAction(action.key, folder);
       }
@@ -615,9 +675,17 @@ struct LibrariesAdminPage {
         .fontColor(this.colors().textPrimary)
         .width('100%')
       TextInput({ text: this.newName, placeholder: '媒体库名称（例如：电影）' })
+        .id('library-add-name')
         .width('100%')
         .onChange((value: string) => {
           this.newName = value;
+        })
+        // DOWN 去向是 chip（Button）→ nextIsButton=true，走 handOffFromInput（见 TvMode）
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(this.getUIContext(), event, '',
+            'library-add-type-0', true)) {
+            event.stopPropagation();
+          }
         })
       Text('内容类型')
         .fontSize(ThemeConstants.META_SMALL)
@@ -625,37 +693,42 @@ struct LibrariesAdminPage {
         .width('100%')
       Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
         ForEach(LIBRARY_COLLECTION_TYPES, (item: LibraryCollectionType, index: number) => {
-          Text(item.label)
-            .fontSize(ThemeConstants.LABEL_SMALL)
-            .fontColor(index === this.newTypeIndex ? this.colors().onBrand : this.colors().textPrimary)
-            .backgroundColor(index === this.newTypeIndex
-              ? this.colors().brandPrimary : this.colors().surfacePressed)
-            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-            .borderRadius(ThemeConstants.BADGE_RADIUS)
-            .margin({ right: 8, bottom: 8 })
-            .onClick(() => {
-              this.newTypeIndex = index;
+          Column() {
+            // ChipButton 自带焦点环与确定键处理；裸 Text 在电视上既不可聚焦也点不动
+            ChipButton({
+              label: item.label,
+              selected: index === this.newTypeIndex,
+              controlId: `library-add-type-${index}`,
+              onTap: () => {
+                this.newTypeIndex = index;
+              }
             })
+          }
+          .margin({ right: 8, bottom: 8 })
         }, (item: LibraryCollectionType) => item.value)
       }
       .width('100%')
       TextInput({ text: this.newPath, placeholder: '媒体路径（服务器上的绝对路径，可留空稍后添加）' })
+        .id('library-add-path')
         .width('100%')
         .onChange((value: string) => {
           this.newPath = value;
         })
-      Row({ space: 8 }) {
-        Text('添加后立即扫描')
-          .fontSize(ThemeConstants.LABEL_SMALL)
-          .fontColor(this.colors().textPrimary)
-          .layoutWeight(1)
-        Toggle({ type: ToggleType.Switch, isOn: this.newRefresh })
-          .selectedColor(this.colors().brandPrimary)
-          .onChange((value: boolean) => {
-            this.newRefresh = value;
-          })
-      }
-      .width('100%')
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+            'library-add-type-0', 'library-add-cancel', true)) {
+            event.stopPropagation();
+          }
+        })
+      SettingCell({
+        title: '添加后立即扫描',
+        showToggle: true,
+        toggleOn: this.newRefresh,
+        controlId: 'library-add-refresh',
+        onToggle: (value: boolean) => {
+          this.newRefresh = value;
+        }
+      })
       Text('路径必须是 Jellyfin 服务器本机能访问到的目录；不符合时服务端会直接拒绝。')
         .fontSize(ThemeConstants.META_SMALL)
         .fontColor(this.colors().textSecondary)
@@ -667,22 +740,24 @@ struct LibrariesAdminPage {
           .width('100%')
       }
       Row({ space: 8 }) {
-        Button('取消')
+        SecondaryButton({
+          label: '取消',
+          fullWidth: false,
+          busy: this.actionBusy,
+          controlId: 'library-add-cancel',
+          onTap: () => { this.closeDialogs(); }
+        })
           .layoutWeight(1)
-          .backgroundColor(this.colors().surfacePressed)
-          .fontColor(this.colors().textPrimary)
-          .onClick(() => {
-            this.showAddForm = false;
-            this.notice('', true);
-          })
-        Button(this.actionBusy ? '提交中...' : '添加')
-          .layoutWeight(1)
-          .backgroundColor(this.colors().brandPrimary)
-          .fontColor(this.colors().onBrand)
-          .enabled(!this.actionBusy)
-          .onClick(() => {
+        PrimaryButton({
+          label: this.actionBusy ? '提交中...' : '添加',
+          fullWidth: false,
+          busy: this.actionBusy,
+          controlId: 'library-add-submit',
+          onTap: () => {
             this.addLibrary();
-          })
+          }
+        })
+          .layoutWeight(1)
       }
       .width('100%')
     }
@@ -707,9 +782,16 @@ struct LibrariesAdminPage {
         .fontColor(this.colors().textSecondary)
         .width('100%')
       TextInput({ text: this.renameValue, placeholder: '新名称' })
+        .id('library-rename-value')
         .width('100%')
         .onChange((value: string) => {
           this.renameValue = value;
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+            '', 'library-rename-cancel', true)) {
+            event.stopPropagation();
+          }
         })
       if (this.actionMessage.length > 0) {
         Text(this.actionMessage)
@@ -718,22 +800,24 @@ struct LibrariesAdminPage {
           .width('100%')
       }
       Row({ space: 8 }) {
-        Button('取消')
+        SecondaryButton({
+          label: '取消',
+          fullWidth: false,
+          busy: this.actionBusy,
+          controlId: 'library-rename-cancel',
+          onTap: () => { this.closeDialogs(); }
+        })
           .layoutWeight(1)
-          .backgroundColor(this.colors().surfacePressed)
-          .fontColor(this.colors().textPrimary)
-          .onClick(() => {
-            this.showRenameForm = false;
-            this.notice('', true);
-          })
-        Button(this.actionBusy ? '提交中...' : '重命名')
-          .layoutWeight(1)
-          .backgroundColor(this.colors().brandPrimary)
-          .fontColor(this.colors().onBrand)
-          .enabled(!this.actionBusy)
-          .onClick(() => {
+        PrimaryButton({
+          label: this.actionBusy ? '提交中...' : '重命名',
+          fullWidth: false,
+          busy: this.actionBusy,
+          controlId: 'library-rename-submit',
+          onTap: () => {
             this.renameLibrary();
-          })
+          }
+        })
+          .layoutWeight(1)
       }
       .width('100%')
     }
@@ -756,43 +840,42 @@ struct LibrariesAdminPage {
         .fontSize(ThemeConstants.META_SMALL)
         .fontColor(this.colors().textSecondary)
         .width('100%')
-      Button('扫描新增与变更')
-        .width('100%')
-        .backgroundColor(this.colors().brandPrimary)
-        .fontColor(this.colors().onBrand)
-        .onClick(() => {
+      PrimaryButton({
+        label: '扫描新增与变更',
+        controlId: 'library-scan-validation',
+        onTap: () => {
           this.scanFolder(false, false, false);
-        })
+        }
+      })
       Text('完整刷新：重新抓取元数据，但保留服务器上已经存在的字段与图片。')
         .fontSize(ThemeConstants.META_SMALL)
         .fontColor(this.colors().textSecondary)
         .width('100%')
-      Button('完整刷新（保留已有）')
-        .width('100%')
-        .backgroundColor(this.colors().surfacePressed)
-        .fontColor(this.colors().textPrimary)
-        .onClick(() => {
+      SecondaryButton({
+        label: '完整刷新（保留已有）',
+        controlId: 'library-scan-full',
+        onTap: () => {
           this.scanFolder(true, false, false);
-        })
+        }
+      })
       Text('覆盖刷新：用抓取结果覆盖已有元数据与图片。')
         .fontSize(ThemeConstants.META_SMALL)
         .fontColor(this.colors().textSecondary)
         .width('100%')
-      Button('覆盖元数据与图片')
-        .width('100%')
-        .backgroundColor(this.colors().surfacePressed)
-        .fontColor(this.colors().textPrimary)
-        .onClick(() => {
+      SecondaryButton({
+        label: '覆盖元数据与图片',
+        controlId: 'library-scan-replace',
+        onTap: () => {
           this.scanFolder(true, true, true);
-        })
-      Button('取消')
-        .width('100%')
-        .backgroundColor(this.colors().surfacePressed)
-        .fontColor(this.colors().textSecondary)
-        .onClick(() => {
-          this.showScanSheet = false;
-          this.scanTarget = null;
-        })
+        }
+      })
+      SecondaryButton({
+        label: '取消',
+        controlId: 'library-scan-cancel',
+        onTap: () => {
+          this.closeDialogs();
+        }
+      })
     }
     .padding(20)
     .backgroundColor(this.colors().cardBackground)
@@ -814,9 +897,16 @@ struct LibrariesAdminPage {
         .fontColor(this.colors().textSecondary)
         .width('100%')
       TextInput({ text: this.coverUrl, placeholder: '图片地址（http:// 或 https://）' })
+        .id('library-cover-url')
         .width('100%')
         .onChange((value: string) => {
           this.coverUrl = value;
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+            '', 'library-cover-submit', true)) {
+            event.stopPropagation();
+          }
         })
       Text('图片由服务器去抓取并保存，客户端只发送地址，不会让图片经过手机中转。')
         .fontSize(ThemeConstants.META_SMALL)
@@ -829,34 +919,29 @@ struct LibrariesAdminPage {
           .width('100%')
           .maxLines(3)
       }
-      Button(this.actionBusy ? '处理中...' : '从该地址设置封面')
-        .width('100%')
-        .height(44)
-        .backgroundColor(this.colors().brandPrimary)
-        .fontColor(this.colors().onBrand)
-        .enabled(!this.actionBusy)
-        .onClick(() => {
+      PrimaryButton({
+        label: this.actionBusy ? '处理中...' : '从该地址设置封面',
+        busy: this.actionBusy,
+        controlId: 'library-cover-submit',
+        onTap: () => {
           this.setCover();
-        })
-      Button('删除现有封面')
-        .width('100%')
-        .height(44)
-        .backgroundColor(this.colors().errorLight)
-        .fontColor(this.colors().onBrand)
-        .enabled(!this.actionBusy)
-        .onClick(() => {
+        }
+      })
+      DangerButton({
+        label: '删除现有封面',
+        busy: this.actionBusy,
+        controlId: 'library-cover-remove',
+        onTap: () => {
           this.removeCover();
-        })
-      Button('取消')
-        .width('100%')
-        .height(44)
-        .backgroundColor(this.colors().surfacePressed)
-        .fontColor(this.colors().textSecondary)
-        .onClick(() => {
-          this.showCoverSheet = false;
-          this.coverTarget = null;
-          this.notice('', true);
-        })
+        }
+      })
+      SecondaryButton({
+        label: '取消',
+        controlId: 'library-cover-cancel',
+        onTap: () => {
+          this.closeDialogs();
+        }
+      })
     }
     .padding(20)
     .backgroundColor(this.colors().cardBackground)
@@ -878,18 +963,15 @@ struct LibrariesAdminPage {
         .fontSize(ThemeConstants.BODY_MEDIUM)
         .fontColor(this.colors().textSecondary)
         .width('100%')
-      Row({ space: 8 }) {
-        Text('删除后立即扫描（清理媒体条目）')
-          .fontSize(ThemeConstants.LABEL_SMALL)
-          .fontColor(this.colors().textPrimary)
-          .layoutWeight(1)
-        Toggle({ type: ToggleType.Switch, isOn: this.deleteRefresh })
-          .selectedColor(this.colors().brandPrimary)
-          .onChange((value: boolean) => {
-            this.deleteRefresh = value;
-          })
-      }
-      .width('100%')
+      SettingCell({
+        title: '删除后立即扫描（清理媒体条目）',
+        showToggle: true,
+        toggleOn: this.deleteRefresh,
+        controlId: 'library-delete-refresh',
+        onToggle: (value: boolean) => {
+          this.deleteRefresh = value;
+        }
+      })
       if (this.actionMessage.length > 0) {
         Text(this.actionMessage)
           .fontSize(ThemeConstants.LABEL_SMALL)
@@ -897,23 +979,24 @@ struct LibrariesAdminPage {
           .width('100%')
       }
       Row({ space: 8 }) {
-        Button('取消')
+        SecondaryButton({
+          label: '取消',
+          fullWidth: false,
+          busy: this.actionBusy,
+          controlId: 'library-delete-cancel',
+          onTap: () => { this.closeDialogs(); }
+        })
           .layoutWeight(1)
-          .backgroundColor(this.colors().surfacePressed)
-          .fontColor(this.colors().textPrimary)
-          .onClick(() => {
-            this.showDeleteConfirm = false;
-            this.deleteTarget = null;
-            this.notice('', true);
-          })
-        Button(this.actionBusy ? '处理中...' : '删除')
-          .layoutWeight(1)
-          .backgroundColor(this.colors().errorLight)
-          .fontColor(this.colors().onBrand)
-          .enabled(!this.actionBusy)
-          .onClick(() => {
+        DangerButton({
+          label: this.actionBusy ? '处理中...' : '删除',
+          fullWidth: false,
+          busy: this.actionBusy,
+          controlId: 'library-delete-submit',
+          onTap: () => {
             this.deleteLibrary();
-          })
+          }
+        })
+          .layoutWeight(1)
       }
       .width('100%')
     }
@@ -940,26 +1023,20 @@ struct LibrariesAdminPage {
             .fontSize(ThemeConstants.META_SMALL)
             .fontColor(this.colors().textSecondary)
             .layoutWeight(1)
-          Button(this.actionBusy ? '处理中...' : '扫描全部')
-            .height(30)
-            .fontSize(ThemeConstants.META_SMALL)
-            .padding({ left: 12, right: 12 })
-            .backgroundColor(this.colors().surfacePressed)
-            .fontColor(this.colors().textPrimary)
-            .enabled(!this.actionBusy)
-            .onClick(() => {
+          TextButton({
+            label: this.actionBusy ? '处理中...' : '扫描全部',
+            controlId: 'library-scan-all',
+            onTap: () => {
               this.scanAll();
-            })
-          Button('刷新列表')
-            .height(30)
-            .fontSize(ThemeConstants.META_SMALL)
-            .padding({ left: 12, right: 12 })
-            .backgroundColor(this.colors().surfacePressed)
-            .fontColor(this.colors().textPrimary)
-            .enabled(!this.actionBusy)
-            .onClick(() => {
+            }
+          })
+          TextButton({
+            label: '刷新列表',
+            controlId: 'library-reload',
+            onTap: () => {
               this.reload();
-            })
+            }
+          })
         }
         .width('100%')
         .padding({ left: 16, right: 16, bottom: 4 })
@@ -1015,19 +1092,22 @@ struct LibrariesAdminPage {
       .backgroundColor(this.colors().pageBackground)
 
       if (!this.showAddForm && !this.showRenameForm && !this.showDeleteConfirm && !this.showScanSheet) {
-        Button('+')
-          .width(56)
-          .height(56)
-          .fontSize(ThemeConstants.ICON_XXL)
-          .fontColor(this.colors().onBrand)
-          .backgroundColor(this.colors().brandPrimary)
-          .borderRadius(28)
-          .position({ x: '90%', y: '85%' })
-          .enabled(!this.actionBusy)
-          .onClick(() => {
+        // AppIconButton 自带焦点环与确定键处理（裸 Button 在电视上按确定键没反应）
+        AppIconButton({
+          icon: $r('sys.symbol.plus_circle'),
+          variant: 'primary',
+          buttonSize: 56,
+          iconSize: ThemeConstants.ICON_XXL,
+          controlId: 'library-create',
+          onTap: () => {
+            if (this.actionBusy) {
+              return;
+            }
             this.notice('', true);
             this.showAddForm = true;
-          })
+          }
+        })
+          .position({ x: '90%', y: '85%' })
       }
 
       if (this.showAddForm || this.showRenameForm || this.showDeleteConfirm || this.showScanSheet
@@ -1051,16 +1131,12 @@ struct LibrariesAdminPage {
         .backgroundColor(this.colors().scrim)
         // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
         .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
+        // 弹层节点随 if 新建，焦点不会自己落进来 —— 不申请的话遥控器在弹层里完全不动
+        .onAppear(() => {
+          this.refocus(this.dialogEntryId());
+        })
         .onClick(() => {
-          this.showAddForm = false;
-          this.showRenameForm = false;
-          this.showDeleteConfirm = false;
-          this.showScanSheet = false;
-          this.showCoverSheet = false;
-          this.scanTarget = null;
-          this.deleteTarget = null;
-          this.coverTarget = null;
-          this.notice('', true);
+          this.closeDialogs();
         })
       }
     }

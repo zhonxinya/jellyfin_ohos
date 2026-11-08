@@ -33,7 +33,7 @@ import { TvMode } from '../common/TvMode';
 @Component
 struct PlaylistPage {
 
-  @State private focusedRing: boolean = false;
+  @State private focusKey: string = '';
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private title: string = '播放列表';
@@ -226,6 +226,8 @@ struct PlaylistPage {
   /** 列表条目：序号 + 封面 + 标题/元信息 + 操作入口 */
   @Builder
   PlaylistRow(item: MediaItem, index: number) {
+    // 根用 `Button`：行容器 `.focusable(true)` 在本平台登记不进焦点树（同 MediaCard）
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
     Row({ space: 12 }) {
       Text(`${index + 1}`)
         .fontSize(ThemeConstants.META_MEDIUM)
@@ -268,6 +270,8 @@ struct PlaylistPage {
       })
     }
     .width('100%')
+    }
+    .width('100%')
     .padding(ThemeConstants.CARD_PADDING)
     .backgroundColor(this.colors().cardBackground)
     .borderRadius(ThemeConstants.CARD_RADIUS)
@@ -275,19 +279,20 @@ struct PlaylistPage {
     .focusable(true)
     .stateStyles({
       // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
-        radius: ThemeConstants.CARD_RADIUS
-      })
-      .onFocus(() => {
-        this.focusedRing = true;
-      })
-      .onBlur(() => {
-        this.focusedRing = false;
-      })
+    })
+    .border({
+      width: this.focusKey === `playlist-row-${index}` ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: ThemeConstants.CARD_RADIUS
+    })
+    .onFocus(() => {
+      this.focusKey = `playlist-row-${index}`;
+    })
+    .onBlur(() => {
+      if (this.focusKey === `playlist-row-${index}`) {
+        this.focusKey = '';
+      }
+    })
     .onAppear(() => {
       if (index === 0 && !this.firstFocusApplied) {
         this.firstFocusApplied = true;

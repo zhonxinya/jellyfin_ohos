@@ -7,6 +7,11 @@ import { AppViewModel } from '../../viewmodel/AppViewModel';
 import { PageHeader } from '../../components/PageHeader';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SecondaryButton } from '../../components/SecondaryButton';
+import { DangerButton } from '../../components/DangerButton';
+import { AppIconButton } from '../../components/AppIconButton';
+import { TvMode } from '../../common/TvMode';
 
 interface UserInfo {
   id: string;
@@ -71,6 +76,14 @@ struct UsersPage {
   @State private showAdminConfirm: boolean = false;
   @State private pendingAdminValue: boolean = false;
   @State private adminChangeConfirmed: boolean = false;
+
+  /**
+   * 弹层关闭后要把光标还给谁（打开弹层的那个按钮/行）。
+   * 弹层里的节点随 `if` 一起卸载，焦点不会自动回收 —— 电视上弹一次再关掉，整页遥控器失效。
+   */
+  private focusReturnId: string = 'user-create';
+  /** 当前获得焦点的设置行（焦点环显式状态；stateStyles.focused 本平台只加不清） */
+  @State private focusedRow: string = '';
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
@@ -173,9 +186,10 @@ struct UsersPage {
     this.createPassword = '';
     this.actionMessage = '用户已创建';
     this.reload();
+    this.refocus('user-create');
   }
 
-  private requestDelete(user: UserInfo): void {
+  private requestDelete(user: UserInfo, index: number): void {
     if (this.actionBusy) {
       return;
     }
@@ -184,6 +198,7 @@ struct UsersPage {
       return;
     }
     this.pendingDelete = user;
+    this.focusReturnId = `user-del-${index}`;
     this.showDeleteConfirm = true;
   }
 
@@ -192,11 +207,11 @@ struct UsersPage {
       return;
     }
     if (this.isCurrentLoggedInAdmin(this.pendingDelete)) {
-      this.showDeleteConfirm = false;
+      this.closeDelete();
       this.actionMessage = '为避免锁定当前会话，不能删除当前登录管理员';
       return;
     }
-    this.showDeleteConfirm = false;
+    this.closeDelete();
     this.actionBusy = true;
     this.actionMessage = '';
     const path: string = `/Users/${this.encoded(this.pendingDelete.id)}`;
@@ -209,12 +224,15 @@ struct UsersPage {
     this.actionMessage = `用户“${this.pendingDelete.name}”已删除`;
     this.pendingDelete = EMPTY_USER;
     this.reload();
+    // 被删的卡片连同它的「删除」按钮一起消失，光标回到「+」
+    this.refocus('user-create');
   }
 
-  private async openEdit(user: UserInfo): Promise<void> {
+  private async openEdit(user: UserInfo, index: number): Promise<void> {
     if (this.actionBusy) {
       return;
     }
+    this.focusReturnId = `user-edit-${index}`;
     this.actionMessage = '';
     const detailResult: NativeResult = JellyfinNative.parseResult(
       await JellyfinNative.adminGenericGet(`/Users/${this.encoded(user.id)}`));
@@ -236,6 +254,52 @@ struct UsersPage {
     this.editingUser = null;
     this.editPolicy = null;
     this.editConfiguration = null;
+    // 弹层节点随 if 卸载，焦点不会自动回收 —— 不还给「编辑」按钮，整页遥控器就哑了
+    this.refocus();
+  }
+
+  private closeCreate(): void {
+    this.showCreateForm = false;
+    this.createName = '';
+    this.createPassword = '';
+    this.actionMessage = '';
+    this.refocus('user-create');
+  }
+
+  private closeDelete(): void {
+    this.showDeleteConfirm = false;
+    this.refocus();
+  }
+
+  private closeAdminConfirm(): void {
+    this.showAdminConfirm = false;
+    // 光标回到「管理员」那一行，用户能立刻看到结果、继续改别的
+    this.refocus('user-edit-row-IsAdministrator');
+  }
+
+  /** 弹层关闭后把光标还给触发它的控件（空串表示用打开时记下的那个）。 */
+  private refocus(id: string = ''): void {
+    TvMode.requestFocusRetry(id.length > 0 ? id : this.focusReturnId);
+  }
+
+  /** 设置行被确定键/点击触发：整行切换（Toggle 自身不可聚焦，见 ToggleRow）。 */
+  private togglePolicyRow(key: string): void {
+    if (this.actionBusy || this.editingUser === null || this.isCurrentLoggedInAdmin(this.editingUser)) {
+      return;
+    }
+    const next: boolean = !this.policyBoolean(key);
+    if (key === 'IsAdministrator') {
+      this.requestAdminChange(next);
+      return;
+    }
+    this.editPolicy = this.updateObjectBoolean(this.editPolicy, key, next);
+  }
+
+  private toggleConfigurationRow(key: string): void {
+    if (this.actionBusy || this.editingUser === null || this.isCurrentLoggedInAdmin(this.editingUser)) {
+      return;
+    }
+    this.editConfiguration = this.updateObjectBoolean(this.editConfiguration, key, !this.configurationBoolean(key));
   }
 
   private policyBoolean(key: string): boolean {
@@ -282,13 +346,13 @@ struct UsersPage {
       return;
     }
     if (this.isCurrentLoggedInAdmin(this.editingUser)) {
-      this.showAdminConfirm = false;
+      this.closeAdminConfirm();
       this.actionMessage = '为避免锁定当前会话，不能修改当前登录管理员';
       return;
     }
     this.editPolicy = this.updateObjectBoolean(this.editPolicy, 'IsAdministrator', this.pendingAdminValue);
     this.adminChangeConfirmed = true;
-    this.showAdminConfirm = false;
+    this.closeAdminConfirm();
   }
 
   private async saveUser(): Promise<void> {
@@ -330,7 +394,7 @@ struct UsersPage {
   }
 
   @Builder
-  UserCard(user: UserInfo) {
+  UserCard(user: UserInfo, index: number) {
     Row({ space: 10 }) {
       Column({ space: 5 }) {
         Row({ space: 8 }) {
@@ -367,24 +431,28 @@ struct UsersPage {
         }
       }
       .layoutWeight(1)
-      Button('编辑')
-        .height(36)
-        .padding({ left: 12, right: 12 })
-        .backgroundColor(this.colors().surfacePressed)
-        .fontColor(this.colors().textPrimary)
-        .enabled(!this.actionBusy)
-        .onClick(() => {
-          this.openEdit(user);
-        })
-      Button('删除')
-        .height(36)
-        .padding({ left: 12, right: 12 })
-        .backgroundColor(this.colors().errorLight)
-        .fontColor(this.colors().onBrand)
-        .enabled(!this.actionBusy && !this.isCurrentLoggedInAdmin(user))
-        .onClick(() => {
-          this.requestDelete(user);
-        })
+      // 行内小按钮用 Modal 组件（自带焦点环 + 确定键处理），裸 Button 在电视上按确定键没反应
+      SecondaryButton({
+        label: '编辑',
+        fullWidth: false,
+        compact: true,
+        busy: this.actionBusy,
+        controlId: `user-edit-${index}`,
+        onTap: () => {
+          this.openEdit(user, index);
+        }
+      })
+      DangerButton({
+        label: '删除',
+        fullWidth: false,
+        compact: true,
+        busy: this.actionBusy,
+        buttonEnabled: !this.isCurrentLoggedInAdmin(user),
+        controlId: `user-del-${index}`,
+        onTap: () => {
+          this.requestDelete(user, index);
+        }
+      })
     }
     .width('100%')
     .padding(14)
@@ -392,44 +460,104 @@ struct UsersPage {
     .borderRadius(10)
   }
 
+  /**
+   * 策略开关行。
+   *
+   * 值**不**当参数传（`@Builder` 参数按值传递，状态变了不会重算 —— 见 ShortVideoPage.RailButton
+   * 的踩坑记录），一律在函数体里按 key 读当前状态。
+   *
+   * 电视可达性：`Toggle` 设为不可聚焦、不参与命中测试，焦点与确定键都交给整行 —— 裸 Toggle
+   * 在遥控器上按确定键不会切换。
+   */
   @Builder
-  ToggleRow(label: string, key: string, policy: boolean) {
-    Row() {
-      Text(label)
-        .fontSize(ThemeConstants.TITLE_MEDIUM)
-        .fontColor(this.colors().textPrimary)
-        .layoutWeight(1)
-      Toggle({ type: ToggleType.Switch, isOn: policy })
-        .selectedColor(this.colors().brandPrimary)
-        .enabled(!this.actionBusy && this.editingUser !== null && !this.isCurrentLoggedInAdmin(this.editingUser))
-        .onChange((value: boolean) => {
-          if (key === 'IsAdministrator') {
-            this.requestAdminChange(value);
-          } else {
-            this.editPolicy = this.updateObjectBoolean(this.editPolicy, key, value);
-          }
-        })
+  ToggleRow(label: string, key: string) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Row() {
+        Text(label)
+          .fontSize(ThemeConstants.TITLE_MEDIUM)
+          .fontColor(this.colors().textPrimary)
+          .layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.policyBoolean(key) })
+          .selectedColor(this.colors().brandPrimary)
+          .enabled(!this.actionBusy && this.editingUser !== null && !this.isCurrentLoggedInAdmin(this.editingUser))
+          .focusable(false)
+          .hitTestBehavior(HitTestMode.None)
+      }
+      .width('100%')
+      .padding({ top: 8, bottom: 8 })
     }
+    .id(`user-edit-row-${key}`)
     .width('100%')
-    .padding({ top: 8, bottom: 8 })
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .border({
+      width: this.focusedRow === `user-edit-row-${key}` ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: 8
+    })
+    .focusable(true)
+    .onFocus(() => {
+      this.focusedRow = `user-edit-row-${key}`;
+    })
+    .onBlur(() => {
+      if (this.focusedRow === `user-edit-row-${key}`) {
+        this.focusedRow = '';
+      }
+    })
+    .onClick(() => {
+      this.togglePolicyRow(key);
+    })
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => { this.togglePolicyRow(key); })) {
+        event.stopPropagation();
+      }
+    })
   }
 
+  /** 用户偏好开关行 —— 同上，值在函数体内读取。 */
   @Builder
   ConfigurationToggleRow(label: string, key: string) {
-    Row() {
-      Text(label)
-        .fontSize(ThemeConstants.TITLE_MEDIUM)
-        .fontColor(this.colors().textPrimary)
-        .layoutWeight(1)
-      Toggle({ type: ToggleType.Switch, isOn: this.configurationBoolean(key) })
-        .selectedColor(this.colors().brandPrimary)
-        .enabled(!this.actionBusy && this.editingUser !== null && !this.isCurrentLoggedInAdmin(this.editingUser))
-        .onChange((value: boolean) => {
-          this.editConfiguration = this.updateObjectBoolean(this.editConfiguration, key, value);
-        })
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Row() {
+        Text(label)
+          .fontSize(ThemeConstants.TITLE_MEDIUM)
+          .fontColor(this.colors().textPrimary)
+          .layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.configurationBoolean(key) })
+          .selectedColor(this.colors().brandPrimary)
+          .enabled(!this.actionBusy && this.editingUser !== null && !this.isCurrentLoggedInAdmin(this.editingUser))
+          .focusable(false)
+          .hitTestBehavior(HitTestMode.None)
+      }
+      .width('100%')
+      .padding({ top: 8, bottom: 8 })
     }
+    .id(`user-edit-cfg-${key}`)
     .width('100%')
-    .padding({ top: 8, bottom: 8 })
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .border({
+      width: this.focusedRow === `user-edit-cfg-${key}` ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: 8
+    })
+    .focusable(true)
+    .onFocus(() => {
+      this.focusedRow = `user-edit-cfg-${key}`;
+    })
+    .onBlur(() => {
+      if (this.focusedRow === `user-edit-cfg-${key}`) {
+        this.focusedRow = '';
+      }
+    })
+    .onClick(() => {
+      this.toggleConfigurationRow(key);
+    })
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => { this.toggleConfigurationRow(key); })) {
+        event.stopPropagation();
+      }
+    })
   }
 
   @Builder
@@ -451,29 +579,45 @@ struct UsersPage {
             .fontSize(ThemeConstants.META_SMALL)
             .fontColor(this.colors().textSecondary)
             .width('100%')
-          this.ToggleRow('管理员', 'IsAdministrator', this.policyBoolean('IsAdministrator'))
-          this.ToggleRow('禁用登录', 'IsDisabled', this.policyBoolean('IsDisabled'))
-          this.ToggleRow('隐藏用户', 'IsHidden', this.policyBoolean('IsHidden'))
-          this.ToggleRow('允许媒体播放', 'EnableMediaPlayback', this.policyBoolean('EnableMediaPlayback'))
-          this.ToggleRow('允许远程访问', 'EnableRemoteAccess', this.policyBoolean('EnableRemoteAccess'))
-          this.ToggleRow('允许视频转码', 'EnableVideoPlaybackTranscoding', this.policyBoolean('EnableVideoPlaybackTranscoding'))
-          this.ToggleRow('允许音频转码', 'EnableAudioPlaybackTranscoding', this.policyBoolean('EnableAudioPlaybackTranscoding'))
-          this.ToggleRow('允许下载', 'EnableContentDownloading', this.policyBoolean('EnableContentDownloading'))
+          this.ToggleRow('管理员', 'IsAdministrator')
+          this.ToggleRow('禁用登录', 'IsDisabled')
+          this.ToggleRow('隐藏用户', 'IsHidden')
+          this.ToggleRow('允许媒体播放', 'EnableMediaPlayback')
+          this.ToggleRow('允许远程访问', 'EnableRemoteAccess')
+          this.ToggleRow('允许视频转码', 'EnableVideoPlaybackTranscoding')
+          this.ToggleRow('允许音频转码', 'EnableAudioPlaybackTranscoding')
+          this.ToggleRow('允许下载', 'EnableContentDownloading')
           Text('用户偏好')
             .fontSize(ThemeConstants.META_SMALL)
             .fontColor(this.colors().textSecondary)
             .width('100%')
           TextInput({ text: this.configurationText('AudioLanguagePreference'), placeholder: '音频语言偏好（可选）' })
+            .id('user-edit-audio-lang')
             .width('100%')
             .enabled(!this.actionBusy && !this.isCurrentLoggedInAdmin(this.editingUser))
             .onChange((value: string) => {
               this.editConfiguration = this.updateObjectText(this.editConfiguration, 'AudioLanguagePreference', value);
             })
+            // 输入框会吞掉方向键做光标移动：UP 回最后一个开关行、DOWN 到下一个输入框
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+                'user-edit-row-EnableContentDownloading', 'user-edit-subtitle-lang')) {
+                event.stopPropagation();
+              }
+            })
           TextInput({ text: this.configurationText('SubtitleLanguagePreference'), placeholder: '字幕语言偏好（可选）' })
+            .id('user-edit-subtitle-lang')
             .width('100%')
             .enabled(!this.actionBusy && !this.isCurrentLoggedInAdmin(this.editingUser))
             .onChange((value: string) => {
               this.editConfiguration = this.updateObjectText(this.editConfiguration, 'SubtitleLanguagePreference', value);
+            })
+            // DOWN 去向是开关行（按钮）→ nextIsButton=true，走 handOffFromInput（见 TvMode）
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+                'user-edit-audio-lang', 'user-edit-cfg-EnableNextEpisodeAutoPlay', true)) {
+                event.stopPropagation();
+              }
             })
           this.ConfigurationToggleRow('自动播放下一集', 'EnableNextEpisodeAutoPlay')
           this.ConfigurationToggleRow('播放默认音轨', 'PlayDefaultAudioTrack')
@@ -486,22 +630,27 @@ struct UsersPage {
               .width('100%')
           }
           Row({ space: 8 }) {
-            Button('取消')
-              .layoutWeight(1)
-              .backgroundColor(this.colors().surfacePressed)
-              .fontColor(this.colors().textPrimary)
-              .enabled(!this.actionBusy)
-              .onClick(() => {
+            SecondaryButton({
+              label: '取消',
+              fullWidth: false,
+              busy: this.actionBusy,
+              controlId: 'user-edit-cancel',
+              onTap: () => {
                 this.closeEdit();
-              })
-            Button(this.actionBusy ? '保存中...' : '保存')
+              }
+            })
               .layoutWeight(1)
-              .backgroundColor(this.colors().brandPrimary)
-              .fontColor(this.colors().onBrand)
-              .enabled(!this.actionBusy && !this.isCurrentLoggedInAdmin(this.editingUser))
-              .onClick(() => {
+            PrimaryButton({
+              label: this.actionBusy ? '保存中...' : '保存',
+              fullWidth: false,
+              busy: this.actionBusy,
+              buttonEnabled: !this.isCurrentLoggedInAdmin(this.editingUser),
+              controlId: 'user-edit-save',
+              onTap: () => {
                 this.saveUser();
-              })
+              }
+            })
+              .layoutWeight(1)
           }
           .width('100%')
         }
@@ -517,6 +666,10 @@ struct UsersPage {
       .height('100%')
       .justifyContent(FlexAlign.Center)
       .backgroundColor(this.colors().scrim)
+      // 弹层内的节点是新建的，焦点不会自己落进来（电视上需显式申请）
+      .onAppear(() => {
+        this.refocus('user-edit-row-IsAdministrator');
+      })
       // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
       .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
       .onClick(() => {
@@ -550,8 +703,8 @@ struct UsersPage {
           }
         } else {
           List({ space: 8 }) {
-            ForEach(this.users, (user: UserInfo) => {
-              ListItem() { this.UserCard(user) }
+            ForEach(this.users, (user: UserInfo, index: number) => {
+              ListItem() { this.UserCard(user, index) }
             }, (user: UserInfo) => user.id)
           }
           .layoutWeight(1)
@@ -565,19 +718,22 @@ struct UsersPage {
       .backgroundColor(this.colors().pageBackground)
 
       if (!this.showCreateForm && this.editingUser === null && !this.showDeleteConfirm && !this.showAdminConfirm) {
-        Button('+')
-          .width(56)
-          .height(56)
-          .fontSize(ThemeConstants.ICON_XXL)
-          .fontColor(this.colors().onBrand)
-          .backgroundColor(this.colors().brandPrimary)
-          .borderRadius(28)
-          .position({ x: '90%', y: '85%' })
-          .enabled(!this.actionBusy)
-          .onClick(() => {
+        // 用 AppIconButton 而不是裸 Button：自带焦点环 + 确定键处理（裸 Button 在电视上按确定键没反应）
+        AppIconButton({
+          icon: $r('sys.symbol.plus_circle'),
+          variant: 'primary',
+          buttonSize: 56,
+          iconSize: ThemeConstants.ICON_XXL,
+          controlId: 'user-create',
+          onTap: () => {
+            if (this.actionBusy) {
+              return;
+            }
             this.actionMessage = '';
             this.showCreateForm = true;
-          })
+          }
+        })
+          .position({ x: '90%', y: '85%' })
       }
 
       if (this.showCreateForm) {
@@ -588,14 +744,28 @@ struct UsersPage {
               .fontColor(this.colors().textPrimary)
               .width('100%')
             TextInput({ text: this.createName, placeholder: '用户名' })
+              .id('user-create-name')
               .width('100%')
               .enabled(!this.actionBusy)
               .onChange((value: string) => { this.createName = value; })
+              .onKeyEvent((event: KeyEvent) => {
+                if (TvMode.handleInputVerticalNav(this.getUIContext(), event, '', 'user-create-pass')) {
+                  event.stopPropagation();
+                }
+              })
             TextInput({ text: this.createPassword, placeholder: '密码（可选）' })
+              .id('user-create-pass')
               .width('100%')
               .type(InputType.Password)
               .enabled(!this.actionBusy)
               .onChange((value: string) => { this.createPassword = value; })
+              // DOWN 去向是按钮 → nextIsButton=true（见 TvMode.handleInputVerticalNav）
+              .onKeyEvent((event: KeyEvent) => {
+                if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+                  'user-create-name', 'user-create-cancel', true)) {
+                  event.stopPropagation();
+                }
+              })
             if (this.actionMessage.length > 0) {
               Text(this.actionMessage)
                 .fontSize(ThemeConstants.LABEL_SMALL)
@@ -603,23 +773,24 @@ struct UsersPage {
                 .width('100%')
             }
             Row({ space: 8 }) {
-              Button('取消')
+              SecondaryButton({
+                label: '取消',
+                fullWidth: false,
+                busy: this.actionBusy,
+                controlId: 'user-create-cancel',
+                onTap: () => {
+                  this.closeCreate();
+                }
+              })
                 .layoutWeight(1)
-                .backgroundColor(this.colors().surfacePressed)
-                .fontColor(this.colors().textPrimary)
-                .enabled(!this.actionBusy)
-                .onClick(() => {
-                  this.showCreateForm = false;
-                  this.createName = '';
-                  this.createPassword = '';
-                  this.actionMessage = '';
-                })
-              Button(this.actionBusy ? '创建中...' : '创建')
+              PrimaryButton({
+                label: this.actionBusy ? '创建中...' : '创建',
+                fullWidth: false,
+                busy: this.actionBusy,
+                controlId: 'user-create-submit',
+                onTap: () => { this.createUser(); }
+              })
                 .layoutWeight(1)
-                .backgroundColor(this.colors().brandPrimary)
-                .fontColor(this.colors().onBrand)
-                .enabled(!this.actionBusy)
-                .onClick(() => { this.createUser(); })
             }
             .width('100%')
           }
@@ -635,12 +806,15 @@ struct UsersPage {
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .backgroundColor(this.colors().scrim)
+        // 光标直接落在用户名框上：本弹层就是来输入名字的
+        .onAppear(() => {
+          this.refocus('user-create-name');
+        })
         // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
         .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
         .onClick(() => {
           if (!this.actionBusy) {
-            this.showCreateForm = false;
-            this.actionMessage = '';
+            this.closeCreate();
           }
         })
       }
@@ -657,18 +831,22 @@ struct UsersPage {
               .fontColor(this.colors().textSecondary)
               .width('100%')
             Row({ space: 8 }) {
-              Button('取消')
+              SecondaryButton({
+                label: '取消',
+                fullWidth: false,
+                busy: this.actionBusy,
+                controlId: 'user-delete-cancel',
+                onTap: () => { this.closeDelete(); }
+              })
                 .layoutWeight(1)
-                .backgroundColor(this.colors().surfacePressed)
-                .fontColor(this.colors().textPrimary)
-                .enabled(!this.actionBusy)
-                .onClick(() => { this.showDeleteConfirm = false; })
-              Button(this.actionBusy ? '处理中...' : '删除')
+              DangerButton({
+                label: this.actionBusy ? '处理中...' : '删除',
+                fullWidth: false,
+                busy: this.actionBusy,
+                controlId: 'user-delete-submit',
+                onTap: () => { this.deleteUser(); }
+              })
                 .layoutWeight(1)
-                .backgroundColor(this.colors().errorLight)
-                .fontColor(this.colors().onBrand)
-                .enabled(!this.actionBusy)
-                .onClick(() => { this.deleteUser(); })
             }
             .width('100%')
           }
@@ -684,9 +862,13 @@ struct UsersPage {
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .backgroundColor(this.colors().scrim)
+        // 光标落在「取消」上：删除是危险操作，默认不把光标停到确认键
+        .onAppear(() => {
+          this.refocus('user-delete-cancel');
+        })
         // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
         .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
-        .onClick(() => { this.showDeleteConfirm = false; })
+        .onClick(() => { this.closeDelete(); })
       }
 
       if (this.showAdminConfirm) {
@@ -701,18 +883,22 @@ struct UsersPage {
               .fontColor(this.colors().textSecondary)
               .width('100%')
             Row({ space: 8 }) {
-              Button('取消')
+              SecondaryButton({
+                label: '取消',
+                fullWidth: false,
+                busy: this.actionBusy,
+                controlId: 'user-admin-cancel',
+                onTap: () => { this.closeAdminConfirm(); }
+              })
                 .layoutWeight(1)
-                .backgroundColor(this.colors().surfacePressed)
-                .fontColor(this.colors().textPrimary)
-                .enabled(!this.actionBusy)
-                .onClick(() => { this.showAdminConfirm = false; })
-              Button(this.actionBusy ? '处理中...' : '确认')
+              PrimaryButton({
+                label: this.actionBusy ? '处理中...' : '确认',
+                fullWidth: false,
+                busy: this.actionBusy,
+                controlId: 'user-admin-submit',
+                onTap: () => { this.confirmAdminChange(); }
+              })
                 .layoutWeight(1)
-                .backgroundColor(this.colors().brandPrimary)
-                .fontColor(this.colors().onBrand)
-                .enabled(!this.actionBusy)
-                .onClick(() => { this.confirmAdminChange(); })
             }
             .width('100%')
           }
@@ -728,9 +914,13 @@ struct UsersPage {
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .backgroundColor(this.colors().scrim)
+        // 光标落在「取消」上：改管理员权限需要明确的二次确认
+        .onAppear(() => {
+          this.refocus('user-admin-cancel');
+        })
         // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
         .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
-        .onClick(() => { this.showAdminConfirm = false; })
+        .onClick(() => { this.closeAdminConfirm(); })
       }
 
       if (this.editingUser !== null && !this.showAdminConfirm) {

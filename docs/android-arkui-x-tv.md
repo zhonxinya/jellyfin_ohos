@@ -148,8 +148,18 @@ bounds 变成 `[0,0][0,0]`）。
 **结论**：D-pad 几何导航本身可用（不需要自建焦点路由），缺的只是「确定」键的激活意图 ——
 所以修法就是在可点击组件上补一次 `onKeyEvent` 响应（`TvMode.handleConfirmKey`）。
 输入框仍是特殊区域：焦点进去后方向键被 `TextInput` 吃掉，只能在 `onKeyEvent` 里用
-`handleInputVerticalNav` 把 DOWN 改写成"聚焦下方控件"。登录页、服务器页、搜索页已接
-（搜索框 DOWN → 类型筛选第一个 chip）；管理端表单里的输入框仍只有软键盘「完成」一条出路。
+`handleInputVerticalNav` 把上下键改写成"聚焦相邻控件"。登录页、服务器页、搜索页已接
+（搜索框 DOWN → 类型筛选第一个 chip）。
+
+管理端设置页的表单（2026-11 补齐）：`NetworkSettingsPage` / `TranscodingSettingsPage` /
+`ResumeSettingsPage` / `PlaybackSettingsPage` / `LibraryDisplaySettingsPage` /
+`PluginRepositoriesPage` / `LibraryOptionsPage` / `BrandingSettingsPage` 的每个
+`TextInput` / `TextArea` 都挂了 `.id()` + `onKeyEvent`，相邻控件按页面里真实的上下顺序接成链：
+UP/DOWN 落在下一个输入框时直接 `requestFocus`，落在设置行/按钮时走 `handOffFromInput`
+（先结束编辑会话再回焦）。`handleInputVerticalNav` 的第 5/6 个参数分别是
+`nextIsButton` / `prevIsButton` —— 两侧控件类型不同时（例如 UP 是设置行、DOWN 是下一个
+输入框）必须分开声明，否则会走错转移路径。每条链的最后一环都落在保存按钮上，
+遥控器进了表单也能一路走到保存。
 
 ### 焦点树登记的三条平台限制（2026-10 实测，v1001025 已修）
 
@@ -241,10 +251,13 @@ DOWN 键交给下面的列表/按钮，否则遥控器会卡在输入框里。
 
 ### 仍待补的电视可达项
 
-- **管理端裸按钮**：`UsersPage`、`LibrariesAdminPage`、`LibraryPathsPage` 等页的「保存/创建/删除」以及
-  各确认弹层仍是裸 `Button`（含 `AdminHubPage` 之外的入口页）。只补开关不补按钮没有意义，
-  需要按页成组处理（或抽一个带焦点环/确定键的管理端按钮组件后统一替换）；
-- 管理端表单里仍有大量 `TextInput`，电视上进入后方向键被输入法吃掉，只能靠软键盘「完成」离开；
+- **管理端裸按钮（2026-11 已处理）**：`UsersPage`、`LibrariesAdminPage`、`LibraryPathsPage`、
+  `LibraryOptionsPage`、`PluginRepositoriesPage`、`TranscodingSettingsPage` 等页的「保存/创建/删除」
+  与确认弹层已统一换成 `PrimaryButton` / `SecondaryButton` / `DangerButton` / `ChipButton`
+  （焦点环 + 确定键），弹层关闭时用各页的 `focusReturnId` + `refocus()` 把光标还给触发控件；
+- **`ItemMetadataPage` 仍是表单盲区**：名称/简介/评分/外部 ID 等 20 多个输入框尚未接
+  `handleInputVerticalNav`（该页行按条目类型条件渲染，邻接关系不稳定，未盲改），
+  电视上进入后仍只有软键盘「完成」一条出路；
 - **从压栈页返回后的焦点恢复**：已改为 `restoreTick` 机制（见上文「从压栈页返回后的焦点恢复」），
   **尚未上机确认**；若设备上 `onPageShow` 早于焦点节点可用，可能需要延后一帧再 `requestFocus`；
 - **自绘筛选面板不限制焦点越界**：面板打开时焦点已能进入，但从底部 chip 按 DOWN 仍可能落到

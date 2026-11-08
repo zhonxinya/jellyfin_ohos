@@ -24,7 +24,7 @@ interface AdminGroup {
 @Component
 struct AdminHubPage {
 
-  @State private focusedRing: boolean = false;
+  @State private focusKey: string = '';
   private groups: AdminGroup[] = [
 
     {
@@ -172,50 +172,56 @@ struct AdminHubPage {
    */
   @Builder
   AdminLinkTile(link: AdminLink) {
-    Row({ space: 12 }) {
-      SymbolGlyph(this.iconResource(link.icon))
-        .fontSize(ThemeConstants.ICON_LARGE)
-        .fontColor([this.colors().brandPrimary])
-        .width(28)
-      Column({ space: 4 }) {
-        Text(link.title)
-          .fontSize(ThemeConstants.TITLE_MEDIUM)
-          .fontColor(this.colors().textPrimary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(link.subtitle)
-          .fontSize(ThemeConstants.META_SMALL)
-          .fontColor(this.colors().textSecondary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+    // 外层必须是 Button：本平台不把 Row/Column 登记为焦点目标，可聚焦容器遥控器进不来
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Row({ space: 12 }) {
+        SymbolGlyph(this.iconResource(link.icon))
+          .fontSize(ThemeConstants.ICON_LARGE)
+          .fontColor([this.colors().brandPrimary])
+          .width(28)
+        Column({ space: 4 }) {
+          Text(link.title)
+            .fontSize(ThemeConstants.TITLE_MEDIUM)
+            .fontColor(this.colors().textPrimary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(link.subtitle)
+            .fontSize(ThemeConstants.META_SMALL)
+            .fontColor(this.colors().textSecondary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(ThemeConstants.ICON_SMALL)
+          .fontColor([this.colors().textTertiary])
       }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(ThemeConstants.ICON_SMALL)
-        .fontColor([this.colors().textTertiary])
+      .width('100%')
     }
     .width('100%')
     .padding(ThemeConstants.PAGE_PADDING)
+    .backgroundColor(Color.Transparent)
     // 可聚焦：控制台首页整页都是入口行，不可聚焦则遥控器进不去
     .focusable(true)
     .stateStyles({
       pressed: {
         .backgroundColor(this.colors().surfacePressed)
       }
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
-        radius: 8
-      })
-      .onFocus(() => {
-        this.focusedRing = true;
-      })
-      .onBlur(() => {
-        this.focusedRing = false;
-      })
+    })
+    .border({
+      width: this.focusKey === link.title ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: 8
+    })
+    .onFocus(() => {
+      this.focusKey = link.title;
+    })
+    .onBlur(() => {
+      if (this.focusKey === link.title) {
+        this.focusKey = '';
+      }
+    })
     .onClick(() => {
       this.openLink(link);
     })

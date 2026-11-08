@@ -21,6 +21,7 @@ import {
 } from '../common/ItemMetadataModels';
 import { PageHeader } from '../components/PageHeader';
 import { SectionCard } from '../components/SectionCard';
+import { SettingCell } from '../components/SettingCell';
 import { ChipButton } from '../components/ChipButton';
 import { PrimaryButton } from '../components/PrimaryButton';
 import { TvMode } from '../common/TvMode';
@@ -49,7 +50,7 @@ const UNSET_LABEL: string = '不设置';
 @Component
 struct ItemMetadataPage {
 
-  @State private focusedRing: boolean = false;
+  @State private focusKey: string = '';
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private actionMessage: string = '';
@@ -128,6 +129,8 @@ struct ItemMetadataPage {
 
   // ── 二次确认弹层 ──────────────────────────────────────────────────────
   @State private confirmKind: string = '';
+  /** 打开确认框的控件 id：弹层卸载会带走焦点，关闭后要还给它 */
+  @State private confirmReturnId: string = '';
   @State private pendingCandidate: RemoteSearchCandidate | null = null;
   @State private pendingDeleteType: string = '';
   @State private pendingDeleteIndex: number = 0;
@@ -540,7 +543,20 @@ struct ItemMetadataPage {
 
   private askApply(candidate: RemoteSearchCandidate): void {
     this.pendingCandidate = candidate;
+    this.confirmReturnId = `meta-apply-${candidate.name}`;
     this.confirmKind = 'apply';
+  }
+
+  /**
+   * 关闭确认框并把焦点还给打开它的控件。
+   *
+   * 确认框由 `if` 渲染，关闭时焦点所在的按钮直接卸载 —— 不补一次申请，
+   * 遥控器就停在"没有焦点的页面"上（方向键与确定键全无响应）。
+   */
+  private closeConfirm(): void {
+    this.confirmKind = '';
+    this.pendingCandidate = null;
+    TvMode.requestFocusActivateRetry(this.getUIContext(), this.confirmReturnId);
   }
 
   /** 「应用识别结果」确认文案（`@Builder` 里不好做可空收窄，文案在这里拼好） */
@@ -562,8 +578,7 @@ struct ItemMetadataPage {
 
   private async applyCandidate(): Promise<void> {
     const candidate: RemoteSearchCandidate | null = this.pendingCandidate;
-    this.confirmKind = '';
-    this.pendingCandidate = null;
+    this.closeConfirm();
     if (candidate === null) {
       return;
     }
@@ -633,13 +648,14 @@ struct ItemMetadataPage {
   private askDeleteImage(image: ItemImage): void {
     this.pendingDeleteType = image.type;
     this.pendingDeleteIndex = image.index;
+    this.confirmReturnId = `meta-delete-${image.type}-${image.index}`;
     this.confirmKind = 'deleteImage';
   }
 
   private async deleteImage(): Promise<void> {
     const type: string = this.pendingDeleteType;
     const index: number = this.pendingDeleteIndex;
-    this.confirmKind = '';
+    this.closeConfirm();
     if (type.length === 0) {
       return;
     }
@@ -802,37 +818,42 @@ struct ItemMetadataPage {
           .fontColor(this.colors().textSecondary)
           .width('100%')
       }
-      Row() {
-        Select(this.selectOptions(options, UNSET_LABEL))
-          .value(this.selectLabel(options, current, UNSET_LABEL))
-          .selected(this.selectIndex(options, current))
-          .width('100%')
-          .height(ThemeConstants.INPUT_HEIGHT)
-          .backgroundColor(this.colors().surfacePressed)
-          .fontColor(this.colors().textPrimary)
-          .border({ width: 1, color: this.colors().divider, radius: 8 })
-          // 遥控器确定键打不开 Select 的弹层（DPAD_CENTER 不转点击），焦点交给外层行，
-          // 电视上确定键循环切换选项（首项「不设置」也参与循环）
-          .focusable(false)
-          .onSelect((index: number, _value: string) => {
-            onPick(index === 0 ? '' : options[index - 1].value);
-          })
+      // 行容器登记不进焦点树 → 外裹 Button 承接焦点（同 SettingCell）
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        Row() {
+          Select(this.selectOptions(options, UNSET_LABEL))
+            .value(this.selectLabel(options, current, UNSET_LABEL))
+            .selected(this.selectIndex(options, current))
+            .width('100%')
+            .height(ThemeConstants.INPUT_HEIGHT)
+            .backgroundColor(this.colors().surfacePressed)
+            .fontColor(this.colors().textPrimary)
+            .border({ width: 1, color: this.colors().divider, radius: 8 })
+            // 遥控器确定键打不开 Select 的弹层（DPAD_CENTER 不转点击），焦点交给外层行，
+            // 电视上确定键循环切换选项（首项「不设置」也参与循环）
+            .focusable(false)
+            .onSelect((index: number, _value: string) => {
+              onPick(index === 0 ? '' : options[index - 1].value);
+            })
+        }
+        .width('100%')
       }
       .width('100%')
+      .padding(0)
+      .backgroundColor(Color.Transparent)
       .focusable(true)
-      .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        width: this.focusKey === `sel-${title}` ? TvMode.focusRingWidth() : 0,
+        color: this.colors().brandPrimary,
         radius: 8
       })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = `sel-${title}`;
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === `sel-${title}`) {
+          this.focusKey = '';
+        }
       })
       .onKeyEvent((event: KeyEvent) => {
         if (TvMode.handleConfirmKey(event, () => {
@@ -852,52 +873,23 @@ struct ItemMetadataPage {
       bottom: 8 })
   }
 
+  /**
+   * 开关行统一走 `SettingCell`。
+   *
+   * 原来这里是 `Row().focusable(true)` —— 本平台不把容器登记为焦点目标，遥控器根本进不来
+   * （`Button({type}) { 自定义子节点 }` 同样拿不到焦点）。`SettingCell` 用「内容层 + 透明
+   * 标签按钮焦点层」的叠层实现，是设置类页面的既有解法。
+   */
   @Builder
   ToggleRow(title: string, hint: string, value: boolean, onToggle: (value: boolean) => void) {
-    Row({ space: 12 }) {
-      Column({ space: 4 }) {
-        Text(title)
-          .fontSize(ThemeConstants.TITLE_MEDIUM)
-          .fontColor(this.colors().textPrimary)
-        if (hint.length > 0) {
-          Text(hint)
-            .fontSize(ThemeConstants.META_SMALL)
-            .fontColor(this.colors().textSecondary)
-        }
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      Toggle({ type: ToggleType.Switch, isOn: value })
-        .selectedColor(this.colors().brandPrimary)
-        // 焦点由整行承担：Toggle 处理不了遥控器确定键
-        .focusable(false)
-        .onChange((isOn: boolean) => {
-          onToggle(isOn);
-        })
-    }
-    .width('100%')
-    .padding(ThemeConstants.PAGE_PADDING)
-    .alignItems(VerticalAlign.Center)
-    .focusable(true)
-    .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
-        radius: 8
-      })
-      .onFocus(() => {
-        this.focusedRing = true;
-      })
-      .onBlur(() => {
-        this.focusedRing = false;
-      })
-    .onKeyEvent((event: KeyEvent) => {
-      if (TvMode.handleConfirmKey(event, () => {
-        onToggle(!value);
-      })) {
-        event.stopPropagation();
+    SettingCell({
+      title: title,
+      subtitle: hint,
+      showToggle: true,
+      toggleOn: value,
+      controlId: `meta-toggle-${title}`,
+      onToggle: (isOn: boolean) => {
+        onToggle(isOn);
       }
     })
   }
@@ -1253,6 +1245,7 @@ struct ItemMetadataPage {
       .layoutWeight(1)
       TextButton({
         label: '应用',
+        controlId: `meta-apply-${candidate.name}`,
         onTap: () => {
           this.askApply(candidate);
         }
@@ -1309,8 +1302,10 @@ struct ItemMetadataPage {
             label: this.refreshing ? '已请求…' : '刷新这个条目',
             fullWidth: false,
             buttonEnabled: !this.refreshing,
+            controlId: 'meta-refresh',
             onTap: () => {
               if (this.refreshMode === 'FullRefresh' && this.replaceAllMetadata) {
+                this.confirmReturnId = 'meta-refresh';
                 this.confirmKind = 'refreshFull';
               } else {
                 this.refresh();
@@ -1359,6 +1354,7 @@ struct ItemMetadataPage {
             TextButton({
               label: '删除',
               tone: 'danger',
+              controlId: `meta-delete-${image.type}-${image.index}`,
               onTap: () => {
                 this.askDeleteImage(image);
               }
@@ -1423,8 +1419,7 @@ struct ItemMetadataPage {
           TextButton({
             label: '取消',
             onTap: () => {
-              this.confirmKind = '';
-              this.pendingCandidate = null;
+              this.closeConfirm();
             }
           })
           Button(confirmLabel)
@@ -1439,15 +1434,17 @@ struct ItemMetadataPage {
       })
       // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        width: this.focusKey === 'meta-confirm' ? TvMode.focusRingWidth() : 0,
+        color: this.colors().textPrimary,
         radius: 8
       })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = 'meta-confirm';
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === 'meta-confirm') {
+          this.focusKey = '';
+        }
       })
             .onAppear(() => {
               TvMode.requestFocus(this.getUIContext(), 'meta-confirm');
@@ -1479,8 +1476,7 @@ struct ItemMetadataPage {
     // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
     .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
     .onClick(() => {
-      this.confirmKind = '';
-      this.pendingCandidate = null;
+      this.closeConfirm();
     })
   }
 
@@ -1596,7 +1592,7 @@ struct ItemMetadataPage {
         this.ConfirmOverlay('完全刷新并替换元数据',
           '「完全刷新」+「替换全部元数据」会重新抓取并覆盖当前所有字段，包括你手改过的内容。',
           '继续', () => {
-            this.confirmKind = '';
+            this.closeConfirm();
             this.refresh();
           })
       }

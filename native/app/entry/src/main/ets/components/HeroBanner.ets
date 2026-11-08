@@ -266,6 +266,8 @@ struct BannerSlide {
     .height(this.bannerHeight)
     .padding(0)
     .backgroundColor(Color.Transparent)
+    // 自定义子节点的 Button 需要显式 focusable,否则遥控器进不了横幅(同 MediaCard)
+    .focusable(true)
     // 横幅是**全宽**元素：在它四周画 4vp 焦点描边会贴着屏幕边沿绕一整圈，
     // 观感像给整屏套了个蓝框（TCL 实机截图实锤）。改用"品牌外发光 + 极轻放大"：
     // 光标在横幅上时画面整体亮一档，既有反馈又不切割画面。
@@ -284,7 +286,7 @@ struct BannerSlide {
       this.onOpenDetail(this.item);
     })
     .onKeyEvent((event: KeyEvent) => {
-      if (event.type !== KeyType.Down) {
+      if (!TvMode.isKeyPress(event)) {
         return;
       }
       if (TvMode.handleConfirmKey(event, () => {

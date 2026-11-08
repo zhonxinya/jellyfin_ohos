@@ -5,6 +5,7 @@ import { AppViewModel } from '../../viewmodel/AppViewModel';
 import { ThemeColors, ThemeConstants } from '../../common/ThemeConstants';
 import { TvMode } from '../../common/TvMode';
 import { PageHeader } from '../../components/PageHeader';
+import { SettingCell } from '../../components/SettingCell';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
 import { JsonUtil } from '../../common/JsonUtil';
@@ -116,7 +117,8 @@ function indexOfValue(entries: SelectEntry[], value: string): number {
 @Component
 export struct SubtitleSettingsPage {
 
-  @State private focusedRing: boolean = false;
+  /** 哪一行持有焦点（单 bool 会让所有行同时亮焦点环） */
+  @State private focusKey: string = '';
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private saving: boolean = false;
@@ -225,49 +227,52 @@ export struct SubtitleSettingsPage {
   @Builder
   PickerRow(title: string, displayValue: string, options: SelectEntry[],
     selectedIndex: number, onPick: (entry: SelectEntry) => void) {
-    Row() {
-      Column({ space: 2 }) {
-        Text(title)
-          .fontSize(ThemeConstants.BODY_MEDIUM)
+    // 根用 `Button`：行容器 `.focusable(true)` 在本平台登记不进焦点树（同 SettingCell）
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Row() {
+        Column({ space: 2 }) {
+          Text(title)
+            .fontSize(ThemeConstants.BODY_MEDIUM)
+            .fontColor(this.colors().textPrimary)
+          Text(displayValue)
+            .fontSize(ThemeConstants.LABEL_SMALL)
+            .fontColor(this.colors().textSecondary)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        Select([{ value: displayValue }] as SelectOption[])
           .fontColor(this.colors().textPrimary)
-        Text(displayValue)
-          .fontSize(ThemeConstants.LABEL_SMALL)
-          .fontColor(this.colors().textSecondary)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .height(36)
+          // 遥控器确定键打不开 Select 的弹层（ArkUI-X 不把 DPAD_CENTER 转成点击），
+          // 焦点交给整行，确定键改为循环切换取值（电视上最直接的单值选择方式）
+          .focusable(false)
+          .onSelect((index: number, _v: string) => {
+            if (index >= 0 && index < options.length) {
+              onPick(options[index]);
+            }
+          })
       }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      Select([{ value: displayValue }] as SelectOption[])
-        .fontColor(this.colors().textPrimary)
-        .height(36)
-        // 遥控器确定键打不开 Select 的弹层（ArkUI-X 不把 DPAD_CENTER 转成点击），
-        // 焦点交给整行，确定键改为循环切换取值（电视上最直接的单值选择方式）
-        .focusable(false)
-        .onSelect((index: number, _v: string) => {
-          if (index >= 0 && index < options.length) {
-            onPick(options[index]);
-          }
-        })
+      .width('100%')
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-    .alignItems(VerticalAlign.Center)
+    .backgroundColor(Color.Transparent)
     .focusable(true)
-    .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
-        radius: 8
-      })
-      .onFocus(() => {
-        this.focusedRing = true;
-      })
-      .onBlur(() => {
-        this.focusedRing = false;
-      })
+    .border({
+      width: this.focusKey === `picker-${title}` ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: 8
+    })
+    .onFocus(() => {
+      this.focusKey = `picker-${title}`;
+    })
+    .onBlur(() => {
+      if (this.focusKey === `picker-${title}`) {
+        this.focusKey = '';
+      }
+    })
     .onKeyEvent((event: KeyEvent) => {
       if (TvMode.handleConfirmKey(event, () => {
         if (options.length > 0) {
@@ -279,50 +284,17 @@ export struct SubtitleSettingsPage {
     })
   }
 
+  /** 开关行走 `SettingCell`：`Row().focusable(true)` 在本平台进不了焦点树。 */
   @Builder
   SwitchRow(title: string, subtitle: string, isOn: boolean, onChange: (v: boolean) => void) {
-    Row({ space: 12 }) {
-      Column({ space: 2 }) {
-        Text(title)
-          .fontSize(ThemeConstants.BODY_MEDIUM)
-          .fontColor(this.colors().textPrimary)
-        if (subtitle.length > 0) {
-          Text(subtitle)
-            .fontSize(ThemeConstants.LABEL_SMALL)
-            .fontColor(this.colors().textSecondary)
-        }
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      Toggle({ type: ToggleType.Switch, isOn: isOn })
-        .selectedColor(this.colors().brandPrimary)
-        .focusable(false)
-        .onChange((v: boolean) => {
-          onChange(v);
-        })
-    }
-    .width('100%')
-    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-    .focusable(true)
-    .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
-        radius: 8
-      })
-      .onFocus(() => {
-        this.focusedRing = true;
-      })
-      .onBlur(() => {
-        this.focusedRing = false;
-      })
-    .onKeyEvent((event: KeyEvent) => {
-      if (TvMode.handleConfirmKey(event, () => {
-        onChange(!isOn);
-      })) {
-        event.stopPropagation();
+    SettingCell({
+      title: title,
+      subtitle: subtitle,
+      showToggle: true,
+      toggleOn: isOn,
+      controlId: `subtitle-${title}`,
+      onToggle: (v: boolean) => {
+        onChange(v);
       }
     })
   }
@@ -474,32 +446,39 @@ export struct SubtitleSettingsPage {
                   .fontColor(this.colors().textPrimary)
                 Flex({ wrap: FlexWrap.Wrap }) {
                   ForEach(TEXT_COLORS, (color: string) => {
-                    Column()
+                    // 根用 `Button`：`Column().focusable(true)` 在本平台登记不进焦点树
+                    Button({ type: ButtonType.Normal, stateEffect: false }) {
+                      Column()
+                        .width(32)
+                        .height(32)
+                        .backgroundColor(color)
+                        .borderRadius(16)
+                        .border({
+                          width: this.textColor === color ? 3 : 1,
+                          color: this.textColor === color ? this.colors().brandPrimary : this.colors().divider
+                        })
+                    }
                       .width(32)
                       .height(32)
-                      .backgroundColor(color)
+                      .padding(0)
+                      .backgroundColor(Color.Transparent)
                       .borderRadius(16)
-                      .border({
-                        width: this.textColor === color ? 3 : 1,
-                        color: this.textColor === color ? this.colors().brandPrimary : this.colors().divider
-                      })
                       .margin({ right: 8, bottom: 8 })
                       .focusable(true)
-                      // 选中态边框是 3vp 品牌色；再加一层焦点环会分不清，这里只把焦点环加在外侧
-                      .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
-        radius: 16
-      })
-      .onFocus(() => {
-        this.focusedRing = true;
-      })
-      .onBlur(() => {
-        this.focusedRing = false;
-      })
+                      // 选中态边框是 3vp 品牌色；焦点环画在外圈，用 textPrimary 区分
+                      .border({
+                        width: this.focusKey === `swatch-${color}` ? TvMode.focusRingWidth() : 0,
+                        color: this.colors().textPrimary,
+                        radius: 16
+                      })
+                      .onFocus(() => {
+                        this.focusKey = `swatch-${color}`;
+                      })
+                      .onBlur(() => {
+                        if (this.focusKey === `swatch-${color}`) {
+                          this.focusKey = '';
+                        }
+                      })
                       .onClick(() => {
                         this.textColor = color;
                         this.saveLocal('subtitleTextColor', color);
@@ -563,15 +542,17 @@ export struct SubtitleSettingsPage {
       })
       // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        width: this.focusKey === 'subtitle-save-position' ? TvMode.focusRingWidth() : 0,
+        color: this.colors().textPrimary,
         radius: 8
       })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = 'subtitle-save-position';
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === 'subtitle-save-position') {
+          this.focusKey = '';
+        }
       })
                   .onClick(() => {
                     this.saveLocal('subtitleVerticalPosition', this.verticalPosition);

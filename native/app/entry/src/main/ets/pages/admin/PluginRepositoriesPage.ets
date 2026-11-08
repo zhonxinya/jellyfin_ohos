@@ -9,6 +9,10 @@ import { SectionCard } from '../../components/SectionCard';
 import { SettingCell } from '../../components/SettingCell';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SecondaryButton } from '../../components/SecondaryButton';
+import { ChipButton } from '../../components/ChipButton';
+import { TvMode } from '../../common/TvMode';
 
 /** 一个插件仓库（`RepositoryInfo`：Name / Url / Enabled） */
 class RepoEntry {
@@ -52,6 +56,8 @@ struct PluginRepositoriesPage {
   private original: string = '';
   @State private newName: string = '';
   @State private newUrl: string = '';
+  /** 当前持有焦点的仓库行 id（开关行用行级焦点，Toggle 本身不可聚焦） */
+  @State private focusKey: string = '';
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
@@ -236,40 +242,71 @@ struct PluginRepositoriesPage {
                 }
                 ForEach(this.repos, (repo: RepoEntry, index: number) => {
                   Column() {
-                    Row({ space: 8 }) {
-                      Column({ space: 4 }) {
-                        Text(repo.name)
-                          .fontSize(ThemeConstants.TITLE_MEDIUM)
-                          .fontColor(this.colors().textPrimary)
-                          .width('100%')
-                        Text(repo.url)
-                          .fontSize(ThemeConstants.META_SMALL)
-                          .fontColor(this.colors().textSecondary)
-                          .width('100%')
-                          .maxLines(2)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    // 整行当焦点目标：裸 Toggle 在遥控器上按确定键不会切换（本平台已知）
+                    Button({ type: ButtonType.Normal, stateEffect: false }) {
+                      Row({ space: 8 }) {
+                        Column({ space: 4 }) {
+                          Text(repo.name)
+                            .fontSize(ThemeConstants.TITLE_MEDIUM)
+                            .fontColor(this.colors().textPrimary)
+                            .width('100%')
+                          Text(repo.url)
+                            .fontSize(ThemeConstants.META_SMALL)
+                            .fontColor(this.colors().textSecondary)
+                            .width('100%')
+                            .maxLines(2)
+                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        }
+                        .alignItems(HorizontalAlign.Start)
+                        .layoutWeight(1)
+                        Toggle({ type: ToggleType.Switch, isOn: repo.enabled })
+                          .selectedColor(this.colors().brandPrimary)
+                          .focusable(false)
+                          .hitTestBehavior(HitTestMode.None)
+                          .onChange((value: boolean) => {
+                            this.toggleRepo(index, value);
+                          })
                       }
-                      .alignItems(HorizontalAlign.Start)
-                      .layoutWeight(1)
-                      Toggle({ type: ToggleType.Switch, isOn: repo.enabled })
-                        .selectedColor(this.colors().brandPrimary)
-                        .onChange((value: boolean) => {
-                          this.toggleRepo(index, value);
-                        })
+                      .width('100%')
                     }
+                    .id(`repo-row-${index}`)
                     .width('100%')
                     .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,
                       top: 12, bottom: 8 })
+                    .backgroundColor(Color.Transparent)
+                    .border({
+                      width: this.focusKey === `repo-row-${index}` ? TvMode.focusRingWidth() : 0,
+                      color: this.colors().brandPrimary,
+                      radius: 8
+                    })
+                    .focusable(true)
+                    .onFocus(() => {
+                      this.focusKey = `repo-row-${index}`;
+                    })
+                    .onBlur(() => {
+                      if (this.focusKey === `repo-row-${index}`) {
+                        this.focusKey = '';
+                      }
+                    })
+                    .onClick(() => {
+                      this.toggleRepo(index, !repo.enabled);
+                    })
+                    .onKeyEvent((event: KeyEvent) => {
+                      if (TvMode.handleConfirmKey(event, () => {
+                        this.toggleRepo(index, !repo.enabled);
+                      })) {
+                        event.stopPropagation();
+                      }
+                    })
                     Row({ space: 8 }) {
-                      Button('删除')
-                        .height(32)
-                        .fontSize(ThemeConstants.META_SMALL)
-                        .padding({ left: 12, right: 12 })
-                        .backgroundColor(this.colors().errorLight)
-                        .fontColor(this.colors().onBrand)
-                        .onClick(() => {
+                      ChipButton({
+                        label: '删除',
+                        tone: 'danger',
+                        controlId: `repo-delete-${index}`,
+                        onTap: () => {
                           this.removeRepo(index);
-                        })
+                        }
+                      })
                       Blank()
                     }
                     .width('100%')
@@ -289,34 +326,47 @@ struct PluginRepositoriesPage {
               showHeaderIcon: true }) {
               Column({ space: 10 }) {
                 TextInput({ text: this.newName, placeholder: '仓库名称（随便起，例如 我的插件仓库）' })
+                  .id('repo-add-name')
                   .width('100%')
                   .onChange((value: string) => {
                     this.newName = value;
                   })
+                  // 输入框会吞掉方向键，不显式改道，遥控器进了输入框就出不来
+                  .onKeyEvent((event: KeyEvent) => {
+                    if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+                      '', 'repo-add-url', false)) {
+                      event.stopPropagation();
+                    }
+                  })
                 TextInput({ text: this.newUrl,
                   placeholder: '仓库地址（https://…/manifest.json）' })
+                  .id('repo-add-url')
                   .width('100%')
                   .onChange((value: string) => {
                     this.newUrl = value;
                   })
+                  // DOWN 去向是按钮 → nextIsButton=true（见 TvMode.handleInputVerticalNav）
+                  .onKeyEvent((event: KeyEvent) => {
+                    if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+                      'repo-add-name', 'repos-add', true)) {
+                      event.stopPropagation();
+                    }
+                  })
                 Row({ space: 8 }) {
-                  Button('加入列表')
-                    .height(40)
-                    .layoutWeight(1)
-                    .backgroundColor(this.colors().surfacePressed)
-                    .fontColor(this.colors().textPrimary)
-                    .onClick(() => {
+                  SecondaryButton({
+                    label: '加入列表', fullWidth: false,
+                    controlId: 'repos-add',
+                    onTap: () => {
                       this.addRepo();
-                    })
-                  Button('保存')
-                    .height(40)
-                    .layoutWeight(1)
-                    .backgroundColor(this.colors().brandPrimary)
-                    .fontColor(this.colors().onBrand)
-                    .enabled(!this.saving && this.isDirty())
-                    .onClick(() => {
+                    }
+                  }).layoutWeight(1)
+                  PrimaryButton({
+                    label: '保存', fullWidth: false, busy: this.saving || !this.isDirty(),
+                    controlId: 'repos-save',
+                    onTap: () => {
                       this.save();
-                    })
+                    }
+                  }).layoutWeight(1)
                 }
                 .width('100%')
                 Text('新加的仓库默认**不启用**，确认地址没问题后再打开开关；')
@@ -329,15 +379,13 @@ struct PluginRepositoriesPage {
             }
 
             Row({ space: 8 }) {
-              Button('恢复')
-                .height(40)
-                .layoutWeight(1)
-                .backgroundColor(this.colors().surfacePressed)
-                .fontColor(this.colors().textPrimary)
-                .enabled(!this.saving && this.isDirty())
-                .onClick(() => {
+              SecondaryButton({
+                label: '恢复', fullWidth: false, busy: this.saving || !this.isDirty(),
+                controlId: 'repos-reset',
+                onTap: () => {
                   this.load();
-                })
+                }
+              }).layoutWeight(1)
             }
             .width('100%')
             .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING })

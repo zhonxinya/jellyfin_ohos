@@ -9,6 +9,8 @@ import { SectionCard } from '../../components/SectionCard';
 import { SettingCell } from '../../components/SettingCell';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
+import { SecondaryButton } from '../../components/SecondaryButton';
+import { TvMode } from '../../common/TvMode';
 
 /** 一个日志文件（`LogFile`：Name / Size / DateCreated / DateModified） */
 class LogEntry {
@@ -77,6 +79,17 @@ struct LogsPage {
     return AppViewModel.getInstance().colors();
   }
 
+  /** 浮层关闭后光标回哪（打开日志的那个 SettingCell） */
+  private focusReturnId: string = '';
+
+  private closeViewer(): void {
+    this.viewerOpen = false;
+    // 浮层节点随 if 卸载，焦点不会自己回来
+    if (this.focusReturnId.length > 0) {
+      TvMode.requestFocusRetry(this.focusReturnId);
+    }
+  }
+
   aboutToAppear(): void {
     this.reload();
   }
@@ -110,7 +123,10 @@ struct LogsPage {
     this.status = list.length === 0 ? UiState.EMPTY : UiState.SUCCESS;
   }
 
-  private async openLog(entry: LogEntry): Promise<void> {
+  private async openLog(entry: LogEntry, index: number): Promise<void> {
+    if (index >= 0) {
+      this.focusReturnId = `log-entry-${index}`;
+    }
     this.viewerOpen = true;
     this.viewerTitle = entry.name;
     this.viewerText = '';
@@ -159,14 +175,15 @@ struct LogsPage {
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
-        Button('关闭')
-          .height(36)
-          .fontSize(ThemeConstants.BODY_MEDIUM)
-          .backgroundColor(this.colors().surfacePressed)
-          .fontColor(this.colors().textPrimary)
-          .onClick(() => {
-            this.viewerOpen = false;
-          })
+        SecondaryButton({
+          label: '关闭',
+          fullWidth: false,
+          compact: true,
+          controlId: 'log-viewer-close',
+          onTap: () => {
+            this.closeViewer();
+          }
+        })
       }
       .width('100%')
       .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,
@@ -181,7 +198,7 @@ struct LogsPage {
           onAction: () => {
             const entry: LogEntry | null = this.findEntry(this.viewerTitle);
             if (entry !== null) {
-              this.openLog(entry);
+              this.openLog(entry, this.entries.findIndex((item: LogEntry) => item.name === this.viewerTitle));
             }
           }
         })
@@ -205,6 +222,10 @@ struct LogsPage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.colors().pageBackground)
+    // 浮层随 if 新建，焦点不会自己落进来
+    .onAppear(() => {
+      TvMode.requestFocusRetry('log-viewer-close');
+    })
   }
 
   build() {
@@ -215,7 +236,7 @@ struct LogsPage {
           onBack: () => {
             // 浮层打开时先关浮层，避免一下退出整个控制台
             if (this.viewerOpen) {
-              this.viewerOpen = false;
+              this.closeViewer();
             } else {
               router.back();
             }
@@ -257,8 +278,9 @@ struct LogsPage {
                         showIcon: true,
                         icon: $r('sys.symbol.doc_text'),
                         showChevron: true,
+                        controlId: `log-entry-${index}`,
                         onTap: () => {
-                          this.openLog(entry);
+                          this.openLog(entry, index);
                         }
                       })
                       if (index < this.entries.length - 1) {

@@ -12,6 +12,12 @@ import { AppViewModel } from '../viewmodel/AppViewModel';
 export struct SecondaryButton {
   @Prop label: string = '';
   @Prop buttonEnabled: boolean = true;
+  /**
+   * 异步进行中：变淡并忽略点击，但**保持可聚焦**。
+   * 不能用 `.enabled(false)` 表示 loading —— 禁用组件退出焦点树，电视上整页遥控器随即失灵
+   * （同 PrimaryButton.busy 的说明）。
+   */
+  @Prop busy: boolean = false;
   @Prop fullWidth: boolean = true;
   @Prop compact: boolean = false;
   /** 供焦点控制器 requestFocus 使用的组件 id（电视上把光标放到次级按钮） */
@@ -39,7 +45,7 @@ export struct SecondaryButton {
       .fontWeight(FontWeight.Medium)
       .fontColor(this.colors().brandPrimary)
       .enabled(this.buttonEnabled)
-      .opacity(this.buttonEnabled ? 1 : 0.55)
+      .opacity(this.buttonEnabled && !this.busy ? 1 : 0.55)
       .width(this.fullWidth ? '100%' : undefined)
       .padding({ left: this.horizontalPadding(), right: this.horizontalPadding() })
       .backgroundColor(this.colors().brandPrimaryLight)
@@ -56,20 +62,22 @@ export struct SecondaryButton {
         }
       })
       .onFocus(() => {
+        TvMode.trace(`focus:${this.controlId}`); // TEMP-DIAG
         this.focusedRing = true;
       })
       .onBlur(() => {
+        TvMode.trace(`blur:${this.controlId}`); // TEMP-DIAG
         this.focusedRing = false;
       })
       .onClick(() => {
-        if (this.buttonEnabled) {
+        if (this.buttonEnabled && !this.busy) {
           this.onTap();
         }
       })
       // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
       .onKeyEvent((event: KeyEvent) => {
         const handled: boolean = TvMode.handleConfirmKey(event, () => {
-          if (this.buttonEnabled) {
+          if (this.buttonEnabled && !this.busy) {
             this.onTap();
           }
         });

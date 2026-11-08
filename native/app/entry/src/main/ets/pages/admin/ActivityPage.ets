@@ -10,6 +10,7 @@ import { SettingCell } from '../../components/SettingCell';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
 import { TimeFormat } from '../../common/TimeFormat';
+import { SecondaryButton } from '../../components/SecondaryButton';
 
 /** 一页取多少条（服务端不传 limit 时默认也是 100） */
 const PAGE_SIZE = 50;
@@ -253,15 +254,14 @@ struct ActivityPage {
             }
 
             if (this.entries.length < this.total) {
-              Button(this.loadingMore ? '加载中…' : `加载更多（还有 ${this.total - this.entries.length} 条）`)
-                .width('100%')
-                .height(44)
-                .backgroundColor(this.colors().surfacePressed)
-                .fontColor(this.colors().textPrimary)
-                .enabled(!this.loadingMore)
-                .onClick(() => {
+              SecondaryButton({
+                label: this.loadingMore ? '加载中…' : `加载更多（还有 ${this.total - this.entries.length} 条）`,
+                busy: this.loadingMore,
+                controlId: 'activity-load-more',
+                onTap: () => {
                   this.loadMore();
-                })
+                }
+              })
               if (this.moreError.length > 0) {
                 Text(this.moreError)
                   .fontSize(ThemeConstants.META_SMALL)

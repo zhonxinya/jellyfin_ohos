@@ -951,7 +951,7 @@ struct PlayerPage {
         TvMode.requestFocus(this.getUIContext(), 'player-idle-anchor');
       })
       .onKeyEvent((event: KeyEvent) => {
-        if (event.type !== KeyType.Down) {
+        if (!TvMode.isKeyPress(event)) {
           return;
         }
         if (this.controlsLocked) {
@@ -4458,16 +4458,16 @@ struct PlayerPage {
     // ① 锁定时画面应当干净（不挡画面、不挡进度）；
     // ② 单击只**显示**锁，只有点锁本身才解锁 —— 避免"想看看进度却把锁解掉了"。
     Column({ space: 10 }) {
-      // 解锁按钮：锁图标 + 品牌色描边，让"下一步该点哪里"一目了然
-      Column() {
+      // 解锁按钮：锁图标 + 品牌色描边，让"下一步该点哪里"一目了然。
+      // 根用 `Button`：容器 `.focusable(true)` 在本平台登记不进焦点树（遥控器进不来）
+      Button({ type: ButtonType.Circle, stateEffect: false }) {
         SymbolGlyph($r('sys.symbol.lock'))
           .fontSize(30)
           .fontColor([this.colors().onOverlay])
       }
       .width(72)
       .height(72)
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
+      .padding(0)
       .backgroundColor(this.colors().overlayControlStrong)
       .border({
         width: 1.5,
@@ -4898,11 +4898,27 @@ struct PlayerPage {
           }
           Button(this.softPlaying ? '停止软解' : '用 FFmpeg 软解播放',
             { type: ButtonType.Normal, stateEffect: false })
+            .id('player-softplay')
             .height(ThemeConstants.BUTTON_HEIGHT)
             .fontSize(ThemeConstants.TITLE_MEDIUM)
             .fontColor(this.colors().onBrand)
             .backgroundColor(this.colors().brandPrimary)
             .borderRadius(ThemeConstants.BUTTON_RADIUS)
+            .focusable(true)
+            // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
+            .border({
+              width: this.focusKey === 'player-softplay' ? TvMode.focusRingWidth() : 0,
+              color: this.focusKey === 'player-softplay' ? this.colors().textPrimary : Color.Transparent,
+              radius: ThemeConstants.BUTTON_RADIUS
+            })
+            .onFocus(() => {
+              this.focusKey = 'player-softplay';
+            })
+            .onBlur(() => {
+              if (this.focusKey === 'player-softplay') {
+                this.focusKey = '';
+              }
+            })
             .stateStyles({
               pressed: {
                 .backgroundColor(this.colors().brandPrimaryPressed)
@@ -4913,6 +4929,18 @@ struct PlayerPage {
                 this.stopSoftPlay();
               } else {
                 this.startSoftPlay();
+              }
+            })
+            // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => {
+                if (this.softPlaying) {
+                  this.stopSoftPlay();
+                } else {
+                  this.startSoftPlay();
+                }
+              })) {
+                event.stopPropagation();
               }
             })
         }

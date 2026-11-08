@@ -3,8 +3,9 @@ import { JellyfinNative, NativeResult } from '../../plugins/JellyfinNative';
 import { SessionStore } from '../../services/SessionStore';
 import { AppViewModel } from '../../viewmodel/AppViewModel';
 import { ThemeColors, ThemeConstants } from '../../common/ThemeConstants';
-import { TvMode } from '../../common/TvMode';
 import { PageHeader } from '../../components/PageHeader';
+import { SettingCell } from '../../components/SettingCell';
+import { PrimaryButton } from '../../components/PrimaryButton';
 import { JsonUtil } from '../../common/JsonUtil';
 
 /**
@@ -15,7 +16,6 @@ import { JsonUtil } from '../../common/JsonUtil';
 @Component
 export struct ControlsSettingsPage {
 
-  @State private focusedRing: boolean = false;
   @State private gamepad: boolean = false;
   @State private smoothScroll: boolean = true;
   @State private loading: boolean = true;
@@ -59,56 +59,25 @@ export struct ControlsSettingsPage {
     this.messageError = false;
   }
 
-  /** Flutter SwitchListTile：secondary 图标 + 标题 + 副标题 + 尾部开关 */
+  /**
+   * Flutter SwitchListTile：secondary 图标 + 标题 + 副标题 + 尾部开关。
+   *
+   * 走 `SettingCell`：本平台不把 `Row().focusable(true)` 登记为焦点目标，遥控器进不来；
+   * `SettingCell` 的透明标签按钮焦点层才是可达形态。
+   */
   @Builder
   SwitchRow(iconRes: Resource, title: string, subtitle: string, isOn: boolean,
     onChange: (v: boolean) => void) {
-    Row({ space: 12 }) {
-      SymbolGlyph(iconRes)
-        .fontSize(ThemeConstants.TITLE_LARGE)
-        .fontColor([this.colors().textSecondary])
-        .width(28)
-      Column({ space: 2 }) {
-        Text(title)
-          .fontSize(ThemeConstants.BODY_MEDIUM)
-          .fontColor(this.colors().textPrimary)
-        Text(subtitle)
-          .fontSize(ThemeConstants.LABEL_SMALL)
-          .fontColor(this.colors().textSecondary)
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      Toggle({ type: ToggleType.Switch, isOn: isOn })
-        .selectedColor(this.colors().brandPrimary)
-        // 焦点由整行承担：Toggle 处理不了遥控器确定键（DPAD_CENTER）
-        .focusable(false)
-        .onChange((v: boolean) => {
-          onChange(v);
-        })
-    }
-    .width('100%')
-    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-    .alignItems(VerticalAlign.Center)
-    .focusable(true)
-    .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
-        radius: 8
-      })
-      .onFocus(() => {
-        this.focusedRing = true;
-      })
-      .onBlur(() => {
-        this.focusedRing = false;
-      })
-    .onKeyEvent((event: KeyEvent) => {
-      if (TvMode.handleConfirmKey(event, () => {
-        onChange(!isOn);
-      })) {
-        event.stopPropagation();
+    SettingCell({
+      title: title,
+      subtitle: subtitle,
+      icon: iconRes,
+      showIcon: true,
+      showToggle: true,
+      toggleOn: isOn,
+      controlId: `controls-${title}`,
+      onToggle: (v: boolean) => {
+        onChange(v);
       }
     })
   }
@@ -156,54 +125,16 @@ export struct ControlsSettingsPage {
                   this.smoothScroll = v;
                 })
 
-              Button() {
-                Row() {
-                  if (this.saving) {
-                    LoadingProgress()
-                      .width(16)
-                      .height(16)
-                      .color(this.colors().onBrand)
-                  } else {
-                    SymbolGlyph($r('sys.symbol.save'))
-                      .fontSize(ThemeConstants.ICON_MEDIUM)
-                      .fontColor([this.colors().onBrand])
-                  }
-                  Text(this.saving ? '\u4fdd\u5b58\u4e2d...' : '\u4fdd\u5b58')
-                    .fontSize(ThemeConstants.BODY_MEDIUM)
-                    .fontColor(this.colors().onBrand)
-                    .margin({ left: 8 })
-                }
-              }
-              .width('100%')
-              .height(40)
-              .backgroundColor(this.saving ? this.colors().textSecondary : this.colors().brandPrimary)
-              .enabled(!this.saving)
-              .margin({ top: 12 })
-              .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
-        radius: 8
-      })
-      .onFocus(() => {
-        this.focusedRing = true;
-      })
-      .onBlur(() => {
-        this.focusedRing = false;
-      })
-              .onClick(() => {
-                this.save();
-              })
-              // 遥控器确定键：ArkUI-X 不把 DPAD_CENTER 交给 onClick
-              .onKeyEvent((event: KeyEvent) => {
-                if (TvMode.handleConfirmKey(event, () => {
+              // 自定义子节点的 Button 在本平台进不了焦点树，主操作统一走 PrimaryButton
+              PrimaryButton({
+                label: this.saving ? '保存中...' : '保存',
+                busy: this.saving,
+                controlId: 'controls-save',
+                onTap: () => {
                   this.save();
-                })) {
-                  event.stopPropagation();
                 }
               })
+              .margin({ top: 12 })
               .padding({ left: 16, right: 16 })
 
               if (this.message.length > 0) {

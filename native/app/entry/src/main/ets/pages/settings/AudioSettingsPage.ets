@@ -14,6 +14,7 @@ import {
 import { PageHeader } from '../../components/PageHeader';
 import { SectionCard } from '../../components/SectionCard';
 import { SettingCell } from '../../components/SettingCell';
+import { OptionRow } from '../../components/OptionRow';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
 
@@ -174,91 +175,25 @@ struct AudioSettingsPage {
         })
       List({ space: 2 }) {
         ListItem() {
-          Row() {
-            Text('不指定（跟随默认音轨）')
-              .fontSize(ThemeConstants.BODY_MEDIUM)
-              .fontColor(this.colors().textPrimary)
-              .layoutWeight(1)
-            if (this.languageCode.length === 0) {
-              SymbolGlyph($r('sys.symbol.checkmark'))
-                .fontSize(ThemeConstants.ICON_SMALL)
-                .fontColor([this.colors().brandPrimary])
-            }
-          }
-          .width('100%')
-          .padding({ top: 10, bottom: 10 })
-          .id('audio-lang-any')
-          .focusable(true)
-          .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
-        radius: ThemeConstants.CHIP_RADIUS
-      })
-      .onFocus(() => {
-        this.focusedRing = true;
-      })
-      .onBlur(() => {
-        this.focusedRing = false;
-      })
-          .onClick(() => {
-            this.pickLanguage(null);
-          })
-          .onKeyEvent((event: KeyEvent) => {
-            if (TvMode.handleConfirmKey(event, () => {
+          OptionRow({
+            label: '不指定（跟随默认音轨）',
+            selected: this.languageCode.length === 0,
+            controlId: 'audio-lang-any',
+            onTap: () => {
               this.pickLanguage(null);
-            })) {
-              event.stopPropagation();
             }
           })
         }
         ForEach(AudioSettingsPage.filtered(this.localization.languages, this.sheetFilter),
           (choice: LocalizationChoice) => {
             ListItem() {
-              Row() {
-                Text(choice.displayName)
-                  .fontSize(ThemeConstants.BODY_MEDIUM)
-                  .fontColor(this.colors().textPrimary)
-                  .layoutWeight(1)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(choice.name)
-                  .fontSize(ThemeConstants.META_SMALL)
-                  .fontColor(this.colors().textTertiary)
-                if (choice.name === this.languageCode) {
-                  SymbolGlyph($r('sys.symbol.checkmark'))
-                    .fontSize(ThemeConstants.ICON_SMALL)
-                    .fontColor([this.colors().brandPrimary])
-                    .margin({ left: 8 })
-                }
-              }
-              .width('100%')
-              .padding({ top: 10, bottom: 10 })
-              .focusable(true)
-              .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
-        radius: ThemeConstants.CHIP_RADIUS
-      })
-      .onFocus(() => {
-        this.focusedRing = true;
-      })
-      .onBlur(() => {
-        this.focusedRing = false;
-      })
-              .onClick(() => {
-                this.pickLanguage(choice);
-              })
-              .onKeyEvent((event: KeyEvent) => {
-                if (TvMode.handleConfirmKey(event, () => {
+              OptionRow({
+                label: choice.displayName,
+                hint: choice.name,
+                selected: choice.name === this.languageCode,
+                controlId: `audio-lang-${choice.name}`,
+                onTap: () => {
                   this.pickLanguage(choice);
-                })) {
-                  event.stopPropagation();
                 }
               })
             }

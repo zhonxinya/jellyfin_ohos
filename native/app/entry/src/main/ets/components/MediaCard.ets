@@ -323,7 +323,7 @@ export struct MediaCard {
     // 续播是这个场景下用户的主操作（对齐主流电视端 Jellyfin/Netflix），
     // 详情页改由菜单键（=长按）里的「查看详情」进入。
     .onKeyEvent((event: KeyEvent) => {
-      if (event.type === KeyType.Down && event.keyCode === TvMode.KEY_DPAD_UP
+      if (TvMode.isKeyPress(event) && event.keyCode === TvMode.KEY_DPAD_UP
         && this.onUpPressed()) {
         event.stopPropagation();
         return;

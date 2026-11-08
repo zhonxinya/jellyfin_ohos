@@ -9,6 +9,9 @@ import { SectionCard } from '../../components/SectionCard';
 import { SettingCell } from '../../components/SettingCell';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SecondaryButton } from '../../components/SecondaryButton';
+import { TvMode } from '../../common/TvMode';
 
 /** 这一段配置的 key（`GET /System/Configuration/network`） */
 const NETWORK_CONFIG_KEY = 'network';
@@ -219,7 +222,9 @@ struct NetworkSettingsPage {
   }
 
   @Builder
-  NumberRow(title: string, hint: string, value: number, onChange: (value: number) => void) {
+  NumberRow(title: string, hint: string, value: number, controlId: string,
+            prevId: string, nextId: string, nextIsButton: boolean, prevIsButton: boolean,
+            onChange: (value: number) => void) {
     Row({ space: 8 }) {
       Column({ space: 4 }) {
         Text(title)
@@ -232,6 +237,7 @@ struct NetworkSettingsPage {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
       TextInput({ text: `${value}` })
+        .id(controlId)
         .type(InputType.Number)
         .width(110)
         .textAlign(TextAlign.End)
@@ -240,6 +246,13 @@ struct NetworkSettingsPage {
           onChange(Number.isNaN(parsed) ? 0 : parsed);
           this.touch();
         })
+        // 输入框会吞掉方向键，不显式改道，遥控器进了输入框就出不来
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(
+            this.getUIContext(), event, prevId, nextId, nextIsButton, prevIsButton)) {
+            event.stopPropagation();
+          }
+        })
     }
     .width('100%')
     .padding(ThemeConstants.PAGE_PADDING)
@@ -247,6 +260,8 @@ struct NetworkSettingsPage {
 
   @Builder
   TextRow(title: string, hint: string, value: string, placeholder: string,
+          controlId: string, prevId: string, nextId: string,
+          nextIsButton: boolean, prevIsButton: boolean,
           onChange: (value: string) => void) {
     Column({ space: 6 }) {
       Text(title)
@@ -258,10 +273,17 @@ struct NetworkSettingsPage {
         .fontColor(this.colors().textSecondary)
         .width('100%')
       TextInput({ text: value, placeholder: placeholder })
+        .id(controlId)
         .width('100%')
         .onChange((text: string) => {
           onChange(text);
           this.touch();
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(
+            this.getUIContext(), event, prevId, nextId, nextIsButton, prevIsButton)) {
+            event.stopPropagation();
+          }
         })
     }
     .alignItems(HorizontalAlign.Start)
@@ -271,6 +293,8 @@ struct NetworkSettingsPage {
 
   @Builder
   ListRow(title: string, hint: string, value: string, placeholder: string,
+          controlId: string, prevId: string, nextId: string,
+          nextIsButton: boolean, prevIsButton: boolean,
           onChange: (value: string) => void) {
     Column({ space: 6 }) {
       Text(title)
@@ -282,11 +306,18 @@ struct NetworkSettingsPage {
         .fontColor(this.colors().textSecondary)
         .width('100%')
       TextArea({ text: value, placeholder: placeholder })
+        .id(controlId)
         .width('100%')
         .height(84)
         .onChange((text: string) => {
           onChange(text);
           this.touch();
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(
+            this.getUIContext(), event, prevId, nextId, nextIsButton, prevIsButton)) {
+            event.stopPropagation();
+          }
         })
     }
     .alignItems(HorizontalAlign.Start)
@@ -295,12 +326,14 @@ struct NetworkSettingsPage {
   }
 
   @Builder
-  ToggleRow(title: string, hint: string, on: boolean, onChange: (value: boolean) => void) {
+  ToggleRow(title: string, hint: string, on: boolean, onChange: (value: boolean) => void,
+            controlId: string = '') {
     SettingCell({
       title: title,
       subtitle: hint,
       showToggle: true,
       toggleOn: on,
+      controlId: controlId,
       onToggle: (value: boolean) => {
         onChange(value);
         this.touch();
@@ -367,15 +400,17 @@ struct NetworkSettingsPage {
                   this.ToggleRow('自动创建端口映射', '通过 UPnP 请求路由器建立映射（要求路由器支持）',
                     this.upnpPortMap, (value: boolean) => {
                       this.upnpPortMap = value;
-                    })
+                    }, 'net-toggle-portmap')
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('公网 HTTP 端口', '路由器上对外开放的 HTTP 端口',
-                    this.publicPort, (value: number) => {
+                    this.publicPort, 'net-public-http', 'net-toggle-portmap', 'net-public-https',
+                    false, true, (value: number) => {
                       this.publicPort = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('公网 HTTPS 端口', '路由器上对外开放的 HTTPS 端口',
-                    this.publicHttpsPort, (value: number) => {
+                    this.publicHttpsPort, 'net-public-https', 'net-public-http', 'net-http',
+                    false, false, (value: number) => {
                       this.publicHttpsPort = value;
                     })
                 }
@@ -393,40 +428,42 @@ struct NetworkSettingsPage {
                     .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,
                       top: 10 })
                   this.NumberRow('本地 HTTP 端口', '服务器实际监听的 HTTP 端口',
-                    this.httpPort, (value: number) => {
+                    this.httpPort, 'net-http', 'net-public-https', 'net-https',
+                    false, false, (value: number) => {
                       this.httpPort = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('本地 HTTPS 端口', '服务器实际监听的 HTTPS 端口',
-                    this.httpsPort, (value: number) => {
+                    this.httpsPort, 'net-https', 'net-http', 'net-toggle-https',
+                    true, false, (value: number) => {
                       this.httpsPort = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.ToggleRow('启用 HTTPS', '监听 HTTPS 端口（需要在下面配置证书）',
                     this.enableHttps, (value: boolean) => {
                       this.enableHttps = value;
-                    })
+                    }, 'net-toggle-https')
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.ToggleRow('强制 HTTPS', 'HTTP 请求一律重定向到 HTTPS',
                     this.requireHttps, (value: boolean) => {
                       this.requireHttps = value;
-                    })
+                    }, 'net-toggle-force-https')
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.TextRow('Base URL', '反向代理下的子路径（例如 /jellyfin）；留空表示根路径',
-                    this.baseUrl, '/jellyfin',
-                    (value: string) => {
+                    this.baseUrl, '/jellyfin', 'net-base-url', 'net-toggle-force-https',
+                    'net-cert-path', false, true, (value: string) => {
                       this.baseUrl = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.TextRow('证书路径', 'HTTPS 用的 PKCS#12 证书在服务器上的路径（不是手机上的路径）',
-                    this.certificatePath, '/etc/jellyfin/cert.pfx',
-                    (value: string) => {
+                    this.certificatePath, '/etc/jellyfin/cert.pfx', 'net-cert-path',
+                    'net-base-url', 'net-cert-pass', false, false, (value: string) => {
                       this.certificatePath = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.TextRow('证书密码', '证书文件的口令；没有口令就留空',
-                    this.certificatePassword, '（可选）',
-                    (value: string) => {
+                    this.certificatePassword, '（可选）', 'net-cert-pass',
+                    'net-cert-path', 'net-toggle-ipv4', true, false, (value: string) => {
                       this.certificatePassword = value;
                     })
                 }
@@ -439,7 +476,7 @@ struct NetworkSettingsPage {
                   this.ToggleRow('启用 IPv4', '监听 IPv4 地址',
                     this.enableIpv4, (value: boolean) => {
                       this.enableIpv4 = value;
-                    })
+                    }, 'net-toggle-ipv4')
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.ToggleRow('启用 IPv6', '监听 IPv6 地址（局域网没有 IPv6 时可以关掉）',
                     this.enableIpv6, (value: boolean) => {
@@ -449,11 +486,11 @@ struct NetworkSettingsPage {
                   this.ToggleRow('自动发现', '允许局域网内的客户端通过 UDP 广播发现这台服务器',
                     this.autoDiscovery, (value: boolean) => {
                       this.autoDiscovery = value;
-                    })
+                    }, 'net-toggle-discovery')
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.TextRow('UDP 端口范围', '自动发现用的 UDP 端口范围；留空用系统默认（例如 5000-5020）',
-                    this.udpPortRange, '5000-5020',
-                    (value: string) => {
+                    this.udpPortRange, '5000-5020', 'net-udp-range', 'net-toggle-discovery',
+                    'net-local-subnets', false, true, (value: string) => {
                       this.udpPortRange = value;
                     })
                 }
@@ -464,42 +501,43 @@ struct NetworkSettingsPage {
                 showHeaderIcon: true }) {
                 Column() {
                   this.ListRow('局域网子网', '判断"来自局域网"的网段，每行一条（例如 192.168.1.0/24）',
-                    this.localSubnets, '192.168.1.0/24',
-                    (value: string) => {
+                    this.localSubnets, '192.168.1.0/24', 'net-local-subnets', 'net-udp-range',
+                    'net-local-addresses', false, false, (value: string) => {
                       this.localSubnets = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.ListRow('局域网地址', '直接把某些地址当作局域网，每行一条（子网之外的单个地址）',
-                    this.localAddresses, '192.168.1.5',
-                    (value: string) => {
+                    this.localAddresses, '192.168.1.5', 'net-local-addresses', 'net-local-subnets',
+                    'net-known-proxies', false, false, (value: string) => {
                       this.localAddresses = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.ListRow('已知代理', '反向代理的地址，每行一条；来自这些地址的请求按真实来源判断',
-                    this.knownProxies, '192.168.1.10',
-                    (value: string) => {
+                    this.knownProxies, '192.168.1.10', 'net-known-proxies', 'net-local-addresses',
+                    'net-ip-filter', false, false, (value: string) => {
                       this.knownProxies = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.ListRow('IP 过滤列表',
                     '配合下面的开关使用：写成黑名单则拒绝这些地址，写成白名单则只允许这些地址',
-                    this.remoteIpFilter, '10.0.0.0/8',
-                    (value: string) => {
+                    this.remoteIpFilter, '10.0.0.0/8', 'net-ip-filter', 'net-known-proxies',
+                    'net-toggle-blacklist', true, false, (value: string) => {
                       this.remoteIpFilter = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.ToggleRow('上面的列表是黑名单', '打开 = 拒绝列表中的地址；关闭 = 只允许列表中的地址',
                     this.filterIsBlacklist, (value: boolean) => {
                       this.filterIsBlacklist = value;
-                    })
+                    }, 'net-toggle-blacklist')
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.ToggleRow('忽略虚拟网卡', '绑定地址时跳过 Docker/虚拟机的虚拟接口',
                     this.ignoreVirtualInterfaces, (value: boolean) => {
                       this.ignoreVirtualInterfaces = value;
-                    })
+                    }, 'net-toggle-ignore-virtual')
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.TextRow('虚拟网卡名匹配', '按通配符匹配要忽略的接口名（分号分隔）',
-                    this.virtualInterfaceNames, 'vEthernet*',
+                    this.virtualInterfaceNames, 'vEthernet*', 'net-virtual-names',
+                    'net-toggle-ignore-virtual', 'net-settings-save', true, true,
                     (value: string) => {
                       this.virtualInterfaceNames = value;
                     })
@@ -517,26 +555,25 @@ struct NetworkSettingsPage {
           .scrollBar(BarState.Auto)
 
           Row({ space: 10 }) {
-            Button('恢复')
-              .layoutWeight(1)
-              .height(44)
-              .backgroundColor(this.colors().surfacePressed)
-              .fontColor(this.colors().textPrimary)
-              .enabled(!this.saving && this.isDirty())
-              .onClick(() => {
+            // 不能用 .enabled(false) 表示"没改动/保存中"：禁用组件会退出焦点树，
+            // 电视上光标正好停在保存键时整页遥控器就失灵了。busy 保持可聚焦、只忽略点击。
+            SecondaryButton({
+              label: '恢复', fullWidth: false, busy: this.saving || !this.isDirty(),
+              controlId: 'net-settings-reset',
+              onTap: () => {
                 this.load();
                 this.actionOk = true;
                 this.actionMessage = '已恢复为服务器上的当前设置';
-              })
-            Button(this.saving ? '保存中...' : '保存')
-              .layoutWeight(2)
-              .height(44)
-              .backgroundColor(this.colors().brandPrimary)
-              .fontColor(this.colors().onBrand)
-              .enabled(!this.saving && this.isDirty())
-              .onClick(() => {
+              }
+            }).layoutWeight(1)
+            PrimaryButton({
+              label: this.saving ? '保存中...' : '保存', fullWidth: false,
+              busy: this.saving || !this.isDirty(),
+              controlId: 'net-settings-save',
+              onTap: () => {
                 this.save();
-              })
+              }
+            }).layoutWeight(2)
           }
           .width('100%')
           .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,

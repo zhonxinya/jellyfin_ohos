@@ -829,7 +829,7 @@ export struct LibraryContentView {
         .backgroundColor(this.colors().overlayControlStrong)
         // 遥控器返回键：面板打开时先收面板（回焦「筛选」），而不是直接退出整个页面
         .onKeyEvent((event: KeyEvent) => {
-          if (event.type === KeyType.Down
+          if (TvMode.isKeyPress(event)
             && (event.keyCode === TvMode.KEY_BACK || event.keyCode === TvMode.KEY_ESCAPE)) {
             this.closeFilterPanel();
             event.stopPropagation();

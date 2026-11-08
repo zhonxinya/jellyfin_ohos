@@ -397,8 +397,23 @@ export struct SettingsPage {
   private selectDefaultPlayer(value: string): void {
     this.defaultPlayer = value;
     persistPreference('defaultPlayer', value);
-    this.showPlayerPicker = false;
     this.message = `\u9ed8\u8ba4\u64ad\u653e\u5668\u5df2\u8bbe\u7f6e\u4e3a${this.playerLabel()}`;
+    this.closeDialog();
+  }
+
+  /**
+   * 关闭本页对话框并把焦点还给打开它的设置行。
+   *
+   * 对话框由 `if` 渲染，关闭时焦点所在的节点直接卸载 —— 不补一次申请，
+   * 遥控器就停在"没有焦点的页面"上（方向键与确定键全无响应）。
+   * 落点用 `focusedRowId`（最后真正持焦的设置行，`onBlur` 不清它）。
+   */
+  private closeDialog(): void {
+    this.showClearDataConfirm = false;
+    this.showLogoutConfirm = false;
+    this.showChangeServerConfirm = false;
+    this.showPlayerPicker = false;
+    TvMode.requestFocusActivateRetry(this.getUIContext(), this.focusedRowId);
   }
 
   private async onLogout(): Promise<void> {
@@ -603,56 +618,61 @@ export struct SettingsPage {
           .fontColor(this.colors().textPrimary)
           .width('100%')
         ForEach(PLAYER_OPTIONS, (player: PlayerOption) => {
-          Row({ space: 16 }) {
-            Stack({ alignContent: Alignment.Center }) {
-              Circle()
-                .width(20)
-                .height(20)
-                .fill(Color.Transparent)
-                .stroke(this.defaultPlayer === player.value ? this.colors().brandPrimary : this.colors().textSecondary)
-                .strokeWidth(2)
-              if (this.defaultPlayer === player.value) {
+          // 根用 `Button`：容器 `.focusable(true)` 在本平台登记不进焦点树
+          Button({ type: ButtonType.Normal, stateEffect: false }) {
+            Row({ space: 16 }) {
+              Stack({ alignContent: Alignment.Center }) {
                 Circle()
-                  .width(10)
-                  .height(10)
-                  .fill(this.colors().brandPrimary)
+                  .width(20)
+                  .height(20)
+                  .fill(Color.Transparent)
+                  .stroke(this.defaultPlayer === player.value ? this.colors().brandPrimary : this.colors().textSecondary)
+                  .strokeWidth(2)
+                if (this.defaultPlayer === player.value) {
+                  Circle()
+                    .width(10)
+                    .height(10)
+                    .fill(this.colors().brandPrimary)
+                }
               }
+              .width(40)
+              .height(40)
+              Column({ space: 2 }) {
+                Text(player.label)
+                  .fontSize(ThemeConstants.BODY_MEDIUM)
+                  .fontColor(this.colors().textPrimary)
+                Text(player.description)
+                  .fontSize(ThemeConstants.LABEL_SMALL)
+                  .fontColor(this.colors().textSecondary)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
             }
-            .width(40)
-            .height(40)
-            Column({ space: 2 }) {
-              Text(player.label)
-                .fontSize(ThemeConstants.BODY_MEDIUM)
-                .fontColor(this.colors().textPrimary)
-              Text(player.description)
-                .fontSize(ThemeConstants.LABEL_SMALL)
-                .fontColor(this.colors().textSecondary)
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
+            .width('100%')
           }
           .width('100%')
           .padding({ top: 4, bottom: 4 })
+          .backgroundColor(Color.Transparent)
           // 可聚焦：默认播放器是单选列表，遥控器要能切换
           .id(`player-option-${player.value}`)
           .focusable(true)
           .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清），键按选项区分
-      .border({
-        width: this.focusKey === `player-option-${player.value}` ? TvMode.focusRingWidth() : 0,
-        color: this.focusKey === `player-option-${player.value}`
-          ? this.colors().brandPrimary : Color.Transparent,
-        radius: 8
-      })
-      .onFocus(() => {
-        this.focusKey = `player-option-${player.value}`;
-      })
-      .onBlur(() => {
-        if (this.focusKey === `player-option-${player.value}`) {
-          this.focusKey = '';
-        }
-      })
+          })
+          // 焦点环显式驱动（stateStyles.focused 本平台只加不清），键按选项区分
+          .border({
+            width: this.focusKey === `player-option-${player.value}` ? TvMode.focusRingWidth() : 0,
+            color: this.focusKey === `player-option-${player.value}`
+              ? this.colors().brandPrimary : Color.Transparent,
+            radius: 8
+          })
+          .onFocus(() => {
+            this.focusKey = `player-option-${player.value}`;
+          })
+          .onBlur(() => {
+            if (this.focusKey === `player-option-${player.value}`) {
+              this.focusKey = '';
+            }
+          })
           .onClick(() => {
             this.selectDefaultPlayer(player.value);
           })
@@ -1192,14 +1212,14 @@ export struct SettingsPage {
           '\u6e05\u9664', () => {
             this.clearLocalData();
           }, () => {
-            this.showClearDataConfirm = false;
+            this.closeDialog();
           });
       }
       if (this.showLogoutConfirm) {
         this.ConfirmDialog('\u9000\u51fa\u767b\u5f55', '\u786e\u5b9a\u8981\u9000\u51fa\u5f53\u524d\u8d26\u53f7\u5417\uff1f', '\u9000\u51fa', () => {
           this.onLogout();
         }, () => {
-          this.showLogoutConfirm = false;
+          this.closeDialog();
         })
       }
 
@@ -1209,13 +1229,13 @@ export struct SettingsPage {
           '\u6e05\u9664', () => {
             this.onChangeServer();
           }, () => {
-            this.showChangeServerConfirm = false;
+            this.closeDialog();
           })
       }
 
       if (this.showPlayerPicker) {
         this.PlayerPickerDialog(() => {
-          this.showPlayerPicker = false;
+          this.closeDialog();
         })
       }
 

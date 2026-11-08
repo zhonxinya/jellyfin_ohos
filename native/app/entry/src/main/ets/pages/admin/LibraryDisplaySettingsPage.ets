@@ -10,6 +10,10 @@ import { SectionCard } from '../../components/SectionCard';
 import { SettingCell } from '../../components/SettingCell';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SecondaryButton } from '../../components/SecondaryButton';
+import { OptionRow } from '../../components/OptionRow';
+import { TvMode } from '../../common/TvMode';
 
 /** 图片保存约定（服务端 `ImageSavingConvention` 枚举） */
 class ImageConventionChoice {
@@ -116,6 +120,17 @@ struct LibraryDisplaySettingsPage {
   }
 
   /**
+   * 关闭弹层并把焦点还给打开它的那一行。
+   *
+   * 弹层由 `if` 渲染，关闭时焦点所在的弹层节点直接卸载 —— 不补一次申请，
+   * 遥控器就停在"没有焦点的页面"上，方向键与确定键全无响应。
+   */
+  private closeSheet(): void {
+    this.sheet = '';
+    TvMode.requestFocusActivateRetry(this.getUIContext(), 'display-convention-row');
+  }
+
+  /**
    * 是否有未保存的改动 —— 直接比较待提交的对象与载入时的 JSON。
    * 与媒体库选项页同样的做法：不维护布尔标记，避免被程序化回填触发的 onChange 骗到。
    */
@@ -166,7 +181,9 @@ struct LibraryDisplaySettingsPage {
   }
 
   @Builder
-  NumberRow(title: string, hint: string, value: number, onChange: (value: number) => void) {
+  NumberRow(title: string, hint: string, value: number, controlId: string,
+            prevId: string, nextId: string, nextIsButton: boolean,
+            onChange: (value: number) => void) {
     Row({ space: 8 }) {
       Column({ space: 4 }) {
         Text(title)
@@ -179,11 +196,19 @@ struct LibraryDisplaySettingsPage {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
       TextInput({ text: `${value}` })
+        .id(controlId)
         .type(InputType.Number)
         .width(110)
         .onChange((text: string) => {
           const parsed: number = Number(text);
           onChange(Number.isNaN(parsed) ? 0 : parsed);
+        })
+        // 输入框会吞掉方向键，不显式改道，遥控器进了输入框就出不来
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(
+            this.getUIContext(), event, prevId, nextId, nextIsButton)) {
+            event.stopPropagation();
+          }
         })
     }
     .width('100%')
@@ -198,40 +223,25 @@ struct LibraryDisplaySettingsPage {
         .fontColor(this.colors().textPrimary)
         .width('100%')
       ForEach(IMAGE_CONVENTIONS, (choice: ImageConventionChoice) => {
-        Column({ space: 4 }) {
-          Row() {
-            Text(choice.label)
-              .fontSize(ThemeConstants.BODY_MEDIUM)
-              .fontColor(this.colors().textPrimary)
-              .layoutWeight(1)
-            if (choice.value === this.imageConvention) {
-              SymbolGlyph($r('sys.symbol.checkmark'))
-                .fontSize(ThemeConstants.ICON_SMALL)
-                .fontColor([this.colors().brandPrimary])
-            }
+        OptionRow({
+          label: choice.label,
+          hint: choice.hint,
+          selected: choice.value === this.imageConvention,
+          controlId: `display-convention-${choice.value}`,
+          onTap: () => {
+            this.imageConvention = choice.value;
+            this.closeSheet();
+            this.touch();
           }
-          .width('100%')
-          Text(choice.hint)
-            .fontSize(ThemeConstants.META_SMALL)
-            .fontColor(this.colors().textSecondary)
-            .width('100%')
-        }
-        .alignItems(HorizontalAlign.Start)
-        .width('100%')
-        .padding({ top: 10, bottom: 10 })
-        .onClick(() => {
-          this.imageConvention = choice.value;
-          this.sheet = '';
-          this.touch();
         })
       }, (choice: ImageConventionChoice) => choice.value)
-      Button('关闭')
-        .width('100%')
-        .backgroundColor(this.colors().surfacePressed)
-        .fontColor(this.colors().textPrimary)
-        .onClick(() => {
-          this.sheet = '';
-        })
+      SecondaryButton({
+        label: '关闭',
+        controlId: 'display-sheet-close',
+        onTap: () => {
+          this.closeSheet();
+        }
+      })
     }
     .padding(20)
     .backgroundColor(this.colors().cardBackground)
@@ -293,6 +303,7 @@ struct LibraryDisplaySettingsPage {
               showIcon: true,
               icon: $r('sys.symbol.save'),
               showChevron: true,
+              controlId: 'display-convention-row',
               onTap: () => {
                 this.sheet = 'convention';
               }
@@ -315,19 +326,24 @@ struct LibraryDisplaySettingsPage {
         SectionCard({ title: '扫描与监控', icon: $r('sys.symbol.timer'), showHeaderIcon: true }) {
           Column() {
             this.NumberRow('扫描时的并发数', '0 表示自动（跟随服务器 CPU）；媒体库很多时可适当提高',
-              this.scanConcurrency, (value: number) => {
+              this.scanConcurrency, 'display-scan-concurrency', '', 'display-metadata-concurrency', false,
+              (value: number) => {
                 this.scanConcurrency = value;
                 this.touch();
               })
             Divider().color(this.colors().divider).strokeWidth(0.5)
             this.NumberRow('元数据刷新并发数', '0 表示自动；抓取器被限流时可以调低',
-              this.metadataConcurrency, (value: number) => {
+              this.metadataConcurrency, 'display-metadata-concurrency',
+              'display-scan-concurrency', 'display-monitor-delay', false,
+              (value: number) => {
                 this.metadataConcurrency = value;
                 this.touch();
               })
             Divider().color(this.colors().divider).strokeWidth(0.5)
             this.NumberRow('文件变化后的延迟（秒）', '检测到文件变动后等多久再扫描，避免拷大文件时反复触发',
-              this.monitorDelay, (value: number) => {
+              this.monitorDelay, 'display-monitor-delay',
+              'display-metadata-concurrency', 'display-settings-save', true,
+              (value: number) => {
                 this.monitorDelay = value;
                 this.touch();
               })
@@ -355,24 +371,21 @@ struct LibraryDisplaySettingsPage {
   @Builder
   Footer() {
     Row({ space: 10 }) {
-      Button('恢复')
-        .layoutWeight(1)
-        .height(44)
-        .backgroundColor(this.colors().surfacePressed)
-        .fontColor(this.colors().textPrimary)
-        .enabled(!this.saving && this.isDirty())
-        .onClick(() => {
+      // busy 而不是 .enabled(false)：禁用会退出焦点树，电视上光标停在保存键时整页遥控器失灵
+      SecondaryButton({
+        label: '恢复', fullWidth: false, busy: this.saving || !this.isDirty(),
+        controlId: 'display-settings-reset',
+        onTap: () => {
           this.resetForm();
-        })
-      Button(this.saving ? '保存中...' : '保存')
-        .layoutWeight(2)
-        .height(44)
-        .backgroundColor(this.colors().brandPrimary)
-        .fontColor(this.colors().onBrand)
-        .enabled(!this.saving)
-        .onClick(() => {
+        }
+      }).layoutWeight(1)
+      PrimaryButton({
+        label: this.saving ? '保存中...' : '保存', fullWidth: false, busy: this.saving,
+        controlId: 'display-settings-save',
+        onTap: () => {
           this.save();
-        })
+        }
+      }).layoutWeight(2)
     }
     .width('100%')
     .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,
@@ -440,8 +453,12 @@ struct LibraryDisplaySettingsPage {
         .backgroundColor(this.colors().scrim)
         // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
         .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
+        // 弹层节点随 if 新建，焦点不会自己落进来
+        .onAppear(() => {
+          TvMode.requestFocusRetry('display-sheet-close');
+        })
         .onClick(() => {
-          this.sheet = '';
+          this.closeSheet();
         })
       }
     }

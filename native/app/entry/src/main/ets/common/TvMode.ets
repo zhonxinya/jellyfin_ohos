@@ -205,6 +205,20 @@ export class TvMode {
   }
 
   /**
+   * 判断是不是「按下」事件 —— **所有按键处理都必须用它，不要直接比较 `KeyType.Down`**。
+   *
+   * TCL 电视（ArkUI-X on Android）实测：按下事件的 `event.type` 报的是 **3**，
+   * 而 `KeyType.Down` 的值是 0，两者永不相等。于是凡是写 `event.type === KeyType.Down`
+   * 的分支**一次都不会执行**（v1001099 之前的实际状况：输入框内上下键切换、遥控器
+   * 确定键、菜单键的自定义处理全部静默失效，用户表现为"怎么按都没反应，
+   * 打的字还进原来那个输入框"）。抬起事件报的是 1，正好等于 `KeyType.Up`，
+   * 所以用"不是抬起"来判定按下 —— 在 OHOS 与 ArkUI-X/Android 上语义都正确。
+   */
+  static isKeyPress(event: KeyEvent): boolean {
+    return event.type !== KeyType.Up;
+  }
+
+  /**
    * 输入框内的上下键导航。
    *
    * 为什么需要它：TextInput 获得焦点后会把方向键用于移动光标，遥控器到了输入框里
@@ -213,23 +227,141 @@ export class TvMode {
    *
    * @param prevId UP 键要去的控件 id，空字符串表示不处理 UP
    * @param nextId DOWN 键要去的控件 id，空字符串表示不处理 DOWN
+   * @param nextIsButton nextId 指向的是**按钮等非文本控件**时必须传 true：
+   *                     文本→按钮的焦点转移要先结束编辑会话（见 `handOffFromInput`），
+   *                     直接 `requestFocus` 会把整页推进"焦点真空"。
+   * @param prevIsButton prevId 指向按钮时传 true；上下两侧控件类型不同时必须分开声明
+   *                     （例如 UP 是设置行、DOWN 是下一个输入框）。
    */
   static handleInputVerticalNav(uiContext: UIContext, event: KeyEvent,
-                                prevId: string, nextId: string): boolean {
-    if (!TvMode.isTv() || event.type !== KeyType.Down) {
+                                prevId: string, nextId: string,
+                                nextIsButton: boolean = false,
+                                prevIsButton: boolean = false): boolean {
+    if (!TvMode.isTv()) {
+      TvMode.trace('nav:notTv');
+      return false;
+    }
+    if (!TvMode.isKeyPress(event)) {
+      TvMode.trace('nav:notDown');
       return false;
     }
     let target: string = '';
+    let targetIsButton: boolean = false;
     if (event.keyCode === TvMode.KEY_DPAD_UP) {
       target = prevId;
+      targetIsButton = prevIsButton;
     } else if (event.keyCode === TvMode.KEY_DPAD_DOWN) {
       target = nextId;
+      targetIsButton = nextIsButton;
     }
     if (target.length === 0) {
+      TvMode.trace(`nav:noTarget k${event.keyCode}`);
       return false;
     }
-    TvMode.requestFocus(uiContext, target);
+    TvMode.trace(`nav:${target}:${targetIsButton ? 'btn' : 'txt'}`);
+    if (targetIsButton) {
+      TvMode.handOffFromInput(uiContext, target);
+    } else {
+      TvMode.requestFocus(uiContext, target);
+    }
     return true;
+  }
+
+  /**
+   * 把焦点从「正在编辑的文本框」交给页面上的其它控件（按钮等）。
+   *
+   * **不要用 `requestFocus` 直接跳**（v1001093 TCL 真机实测，两种失败形态）：
+   *  · 软键盘弹出时：DOWN / 确定 完全不起作用，连 blur 都不发生 —— 光标留在输入框里，
+   *    输入法窗口继续吃掉后续按键，用户表现为"怎么按都出不去，打的字还进原来那个框"；
+   *  · 软键盘已收起时：blur 发生了，但目标按钮**没有拿到焦点** → 整页进入"焦点真空"，
+   *    之后方向键与确定键一律无效（实测只有一个返回键能退出，用户只能重启应用）。
+   *
+   * 正确顺序是先结束编辑会话（`clearFocus` 让 TextInput 失焦、IME 收摊），
+   * **下一拍**再申请焦点：同一帧里"先清后申"会被引擎合并掉，目标节点拿不到焦点。
+   * 再补一次重试：实测失焦那一帧目标节点还没重新参与焦点计算，第一次申请会静默落空。
+   *
+   * @param targetId 焦点要落到的控件 id（**不能**是 TextInput，文本→文本请直接
+   *                 用 `requestFocus`：同类型之间由引擎自己搬运编辑会话，实测是通的）
+   */
+  static handOffFromInput(uiContext: UIContext, targetId: string): void {
+    if (!TvMode.isTv() || targetId.length === 0) {
+      return;
+    }
+    try {
+      uiContext.getFocusController().clearFocus();
+      TvMode.trace('clear ok');
+    } catch (error) {
+      TvMode.logFocus(`clearFocus 失败：${JSON.stringify(error)}`);
+      TvMode.trace('clear FAIL');
+    }
+    const delays: number[] = [40, 220];
+    for (let i = 0; i < delays.length; i++) {
+      const delay: number = delays[i];
+      setTimeout(() => {
+        TvMode.requestFocus(uiContext, targetId);
+      }, delay);
+    }
+  }
+
+  /**
+   * 离开输入页面前收掉软键盘：**只结束编辑会话，不申请任何新焦点**。
+   *
+   * 与 `handOffFromInput` 的区别：那个用于"本页内"从输入框跳到按钮，必须回焦；
+   * 路由切换时回焦是有害的 —— 延迟申请落地时本页已销毁或正在退场，焦点被打到
+   * 退场页面的节点上，目标页随即变成"有焦点事件、没焦点环、遥控器全无响应"。
+   * 焦点交给目标页自己接管（`enterPageFocus` / `onPageShow`）。
+   *
+   * 调用方还要让本页的失焦兜底（`scheduleFocusRescue` 一类）放弃回焦：clearFocus
+   * 会触发输入框 blur，若兜底定时器照常申请，焦点又被拽回本页。
+   */
+  static dismissInput(uiContext: UIContext): void {
+    if (!TvMode.isTv()) {
+      return;
+    }
+    try {
+      uiContext.getFocusController().clearFocus();
+      TvMode.trace('dismiss ok');
+    } catch (error) {
+      TvMode.logFocus(`clearFocus 失败：${JSON.stringify(error)}`);
+      TvMode.trace('dismiss FAIL');
+    }
+  }
+
+  /**
+   * 进入页面时接管焦点：先结束任何进行中的文本编辑（收起软键盘），再把光标放好。
+   *
+   * 为什么必须显式结束编辑：从上一页带着输入框聚焦跳过来时，软键盘会留在屏幕上，
+   * 而本页没有任何正在编辑的输入框 —— 此时**所有按键都被输入法窗口吃掉**，
+   * 应用收不到方向键与确定键，页面直接变成"死页"（TCL 实测：登录页进来就再也
+   * 动不了，用户只能按返回键退出）。`stopEditing()` 会把编辑会话正式结束掉，
+   * 软键盘才会真的收起。
+   *
+   * @param id 页面主控件的 id（通常是主按钮）
+   * @param editors 本页所有 TextInput 的控制器（没有就传空数组）
+   */
+  static enterPageFocus(uiContext: UIContext, id: string, editors: TextInputController[] = []): void {
+    if (!TvMode.isTv()) {
+      return;
+    }
+    for (let i = 0; i < editors.length; i++) {
+      try {
+        editors[i].stopEditing();
+      } catch (error) {
+        TvMode.logFocus(`stopEditing 失败：${JSON.stringify(error)}`);
+        TvMode.trace('stopEditing FAIL');
+      }
+    }
+    // **这里不能先 clearFocus**：页面刚装载时清焦点会让焦点管理器进入"无主"状态，
+    // 紧接着的 requestFocus 被静默丢弃 —— v1001101 实测后果是整页没有任何焦点环、
+    // 方向键与确定键全无反应。结束编辑会话（stopEditing）已经足够收掉软键盘。
+    TvMode.requestFocus(uiContext, id);
+    // 再补一拍：页面切换动画期间，上一页遗留的失焦兜底定时器（`scheduleFocusRescue`）
+    // 可能晚于本页的首次申请落地，把焦点抢走 —— 被抢到的节点随上一页销毁后，
+    // 本页就变成"有焦点事件、没焦点环、遥控器全无响应"（TCL 实测：进登录页后
+    // 确定键毫无反应，环也没了）。等切换窗口过去再确认一次。
+    setTimeout(() => {
+      TvMode.requestFocus(uiContext, id);
+    }, 320);
   }
 
   /**
@@ -249,7 +381,7 @@ export class TvMode {
    * @returns true 表示已消费，调用方应在 onKeyEvent 里 stopPropagation
    */
   static handleConfirmKey(event: KeyEvent, action: () => void): boolean {
-    if (event.type !== KeyType.Down || event.keyCode !== TvMode.KEY_DPAD_CENTER) {
+    if (!TvMode.isKeyPress(event) || event.keyCode !== TvMode.KEY_DPAD_CENTER) {
       return false;
     }
     action();
@@ -269,7 +401,7 @@ export class TvMode {
    * ArkUI 的焦点系统不把 DPAD_CENTER 当激活意图，文本框里按它引擎不会有任何反应）。
    */
   static handleInputEnterKey(event: KeyEvent, action: () => void): boolean {
-    if (event.type !== KeyType.Down) {
+    if (!TvMode.isKeyPress(event)) {
       return false;
     }
     if (event.keyCode !== TvMode.KEY_ENTER && event.keyCode !== TvMode.KEY_NUMPAD_ENTER
@@ -288,11 +420,25 @@ export class TvMode {
    * 这里把菜单键当成"长按"入口；没有该键的遥控器不受影响。
    */
   static handleMenuKey(event: KeyEvent, action: () => void): boolean {
-    if (event.type !== KeyType.Down || event.keyCode !== TvMode.KEY_MENU) {
+    if (!TvMode.isKeyPress(event) || event.keyCode !== TvMode.KEY_MENU) {
       return false;
     }
     action();
     return true;
+  }
+
+  /**
+   * 焦点操作轨迹（**排障用**，直接画在页面上）。
+   *
+   * TCL 电视把 hilog 的 sink 裁掉了、`console.log` 也不进 logcat，排障期没有任何日志通道，
+   * 只能把关键步骤攒成字符串渲染到界面上看。正式版本保留空转（不调 trace 就没有内容）。
+   */
+  static focusTrace: string = '';
+
+  /** 追加一条轨迹（只留最近若干条，避免无限增长）。 */
+  static trace(message: string): void {
+    const line: string = `${message}@${Date.now() % 100000} | `; // TEMP-DIAG：带毫秒戳
+    TvMode.focusTrace = (TvMode.focusTrace + line).slice(-400);
   }
 
   /**
@@ -312,20 +458,25 @@ export class TvMode {
     // 表面症状是"焦点怎么也落不下去"，而日志里只有一句笼统的"不可用"。
     // 电视没有触摸：ArkUI 默认可能在 touch-mode 下把焦点系统置为非激活，
     // 此时节点虽标记 focused，方向键/确认键却不会触发导航与点击 —— 每次要焦点前重新激活。
+    let activeOk: boolean = false;
     try {
       // activate(true, false)：**autoInactive 必须关掉**。
       // 默认 true 表示"一碰触摸就退出焦点激活态"—— 电视上没有触摸，但
       // 模拟器/触屏机型上一次点击就会把焦点系统置为非激活，之后所有方向键静默失效
       // （表现为 requestFocus 报 HIT、焦点环不出现、遥控器彻底没反应）。
       uiContext.getFocusController().activate(true, false);
+      activeOk = true;
     } catch (error) {
       TvMode.logFocus(`activate 失败：${JSON.stringify(error)}`);
     }
+    let reqOk: boolean = false;
     try {
       uiContext.getFocusController().requestFocus(id);
+      reqOk = true;
     } catch (error) {
       TvMode.logFocus(`requestFocus(${id}) 失败：${TvMode.focusErrorMeaning(error)}`);
     }
+    TvMode.trace(`focus(${id}) act=${activeOk ? 1 : 0} req=${reqOk ? 1 : 0}`);
     // v1001043：移除尾部的 probeFocus 二次申请。它曾是返回值判据的遗留，
     // 现在返回值被丢弃、纯冗余；且「同一帧内对同一节点连续两次 requestFocus」
     // 在卡片路径上疑似触发 onFocus→onBlur 连锁（1001040/1042 时间线），先摘掉验证。

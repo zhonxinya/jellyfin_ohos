@@ -36,7 +36,7 @@ const kTrackLimit: number = 500;
 @Component
 struct AlbumDetailPage {
 
-  @State private focusedRing: boolean = false;
+  @State private focusKey: string = '';
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private albumId: string = '';
@@ -379,15 +379,17 @@ struct AlbumDetailPage {
       })
       // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        width: this.focusKey === 'album-play-all' ? TvMode.focusRingWidth() : 0,
+        color: this.colors().textPrimary,
         radius: ThemeConstants.BUTTON_RADIUS
       })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = 'album-play-all';
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === 'album-play-all') {
+          this.focusKey = '';
+        }
       })
       .onAppear(() => {
         TvMode.requestFocus(this.getUIContext(), 'album-play-all');
@@ -420,15 +422,17 @@ struct AlbumDetailPage {
       })
       // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        width: this.focusKey === 'album-shuffle' ? TvMode.focusRingWidth() : 0,
+        color: this.colors().textPrimary,
         radius: 24
       })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = 'album-shuffle';
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === 'album-shuffle') {
+          this.focusKey = '';
+        }
       })
       .onClick(() => {
         this.playRandom();
@@ -453,33 +457,39 @@ struct AlbumDetailPage {
   @Builder
   TrackRow(track: MediaItem, index: number) {
     Row({ space: 4 }) {
-      Row({ space: 12 }) {
-        // 序号等宽居中，位数不同的曲目也能对齐
-        Text(`${index + 1}`)
-          .fontSize(ThemeConstants.META_SMALL)
-          .fontColor(this.colors().textTertiary)
-          .width(28)
-          .textAlign(TextAlign.Center)
-        Column({ space: 3 }) {
-          Text(track.displayTitle())
-            .fontSize(ThemeConstants.BODY_MEDIUM)
-            .fontColor(this.colors().textPrimary)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-          Text(formatTicks(track.runTimeTicks))
-            .fontSize(ThemeConstants.LABEL_SMALL)
+      // 根用 `Button`：行容器 `.focusable(true)` 在本平台登记不进焦点树（同 SettingCell）
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        Row({ space: 12 }) {
+          // 序号等宽居中，位数不同的曲目也能对齐
+          Text(`${index + 1}`)
+            .fontSize(ThemeConstants.META_SMALL)
             .fontColor(this.colors().textTertiary)
-        }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
+            .width(28)
+            .textAlign(TextAlign.Center)
+          Column({ space: 3 }) {
+            Text(track.displayTitle())
+              .fontSize(ThemeConstants.BODY_MEDIUM)
+              .fontColor(this.colors().textPrimary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+            Text(formatTicks(track.runTimeTicks))
+              .fontSize(ThemeConstants.LABEL_SMALL)
+              .fontColor(this.colors().textTertiary)
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
 
-        SymbolGlyph($r('sys.symbol.play_fill'))
-          .fontSize(ThemeConstants.ICON_SMALL)
-          .fontColor([this.colors().textTertiary])
+          SymbolGlyph($r('sys.symbol.play_fill'))
+            .fontSize(ThemeConstants.ICON_SMALL)
+            .fontColor([this.colors().textTertiary])
+        }
+        .width('100%')
+        .padding({ top: 12, bottom: 12 })
       }
       .layoutWeight(1)
-      .padding({ top: 12, bottom: 12 })
+      .padding(0)
+      .backgroundColor(Color.Transparent)
       .borderRadius(ThemeConstants.CHIP_RADIUS)
       .focusable(true)
       .stateStyles({
@@ -487,17 +497,18 @@ struct AlbumDetailPage {
           .backgroundColor(this.colors().surfacePressed)
         }
       })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        width: this.focusKey === `album-track-${index}` ? TvMode.focusRingWidth() : 0,
+        color: this.colors().brandPrimary,
         radius: ThemeConstants.CHIP_RADIUS
       })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = `album-track-${index}`;
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === `album-track-${index}`) {
+          this.focusKey = '';
+        }
       })
       .onClick(() => {
         this.playTrack(index);

@@ -9,6 +9,9 @@ import { SectionCard } from '../../components/SectionCard';
 import { SettingCell } from '../../components/SettingCell';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SecondaryButton } from '../../components/SecondaryButton';
+import { TvMode } from '../../common/TvMode';
 
 /**
  * 设置 → 播放（服务器级）。
@@ -161,6 +164,7 @@ struct PlaybackSettingsPage {
                     .layoutWeight(1)
                     Row({ space: 4 }) {
                       TextInput({ text: `${this.bitrateLimitMbps}` })
+                        .id('play-bitrate-limit')
                         .type(InputType.Number)
                         .width(92)
                         .textAlign(TextAlign.End)
@@ -168,6 +172,13 @@ struct PlaybackSettingsPage {
                           const parsed: number = Math.floor(Number(text));
                           this.bitrateLimitMbps = Number.isNaN(parsed) ? 0 : parsed;
                           this.actionMessage = '';
+                        })
+                        // 输入框会吞掉方向键，不显式改道，遥控器进了输入框就出不来
+                        .onKeyEvent((event: KeyEvent) => {
+                          if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+                            '', 'play-settings-save', true)) {
+                            event.stopPropagation();
+                          }
                         })
                       Text('Mbps')
                         .fontSize(ThemeConstants.META_SMALL)
@@ -246,26 +257,24 @@ struct PlaybackSettingsPage {
           .scrollBar(BarState.Auto)
 
           Row({ space: 10 }) {
-            Button('恢复')
-              .layoutWeight(1)
-              .height(44)
-              .backgroundColor(this.colors().surfacePressed)
-              .fontColor(this.colors().textPrimary)
-              .enabled(!this.saving && this.isDirty())
-              .onClick(() => {
+            // busy 而不是 .enabled(false)：禁用会退出焦点树，电视上光标停在保存键时整页遥控器失灵
+            SecondaryButton({
+              label: '恢复', fullWidth: false, busy: this.saving || !this.isDirty(),
+              controlId: 'play-settings-reset',
+              onTap: () => {
                 this.load();
                 this.actionOk = true;
                 this.actionMessage = '已恢复为服务器上的当前设置';
-              })
-            Button(this.saving ? '保存中...' : '保存')
-              .layoutWeight(2)
-              .height(44)
-              .backgroundColor(this.colors().brandPrimary)
-              .fontColor(this.colors().onBrand)
-              .enabled(!this.saving && this.isDirty())
-              .onClick(() => {
+              }
+            }).layoutWeight(1)
+            PrimaryButton({
+              label: this.saving ? '保存中...' : '保存', fullWidth: false,
+              busy: this.saving || !this.isDirty(),
+              controlId: 'play-settings-save',
+              onTap: () => {
                 this.save();
-              })
+              }
+            }).layoutWeight(2)
           }
           .width('100%')
           .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,

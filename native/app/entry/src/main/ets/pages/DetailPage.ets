@@ -1077,40 +1077,45 @@ struct DetailPage {
         List({ space: 4 }) {
           ForEach(this.playlistItems, (playlist: MediaItem) => {
             ListItem() {
-              Text(playlist.name)
-                .width('100%')
-                .fontSize(ThemeConstants.BODY_MEDIUM)
-                .fontColor(this.colors().textPrimary)
-                .padding({ top: 10, bottom: 10 })
-                .focusable(true)
-                .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
-      .border({
-        width: this.focusKey === `playlist-${playlist.id}` ? TvMode.focusRingWidth() : 0,
-        color: this.focusKey === `playlist-${playlist.id}`
-          ? this.colors().brandPrimary
-          : Color.Transparent,
-        radius: ThemeConstants.CHIP_RADIUS
-      })
-      .onFocus(() => {
-        this.focusKey = `playlist-${playlist.id}`;
-      })
-      .onBlur(() => {
-        if (this.focusKey === `playlist-${playlist.id}`) {
-          this.focusKey = '';
-        }
-      })
-                .onClick(() => {
+              // 根用 `Button`：`Text().focusable(true)` 在本平台登记不进焦点树
+              Button({ type: ButtonType.Normal, stateEffect: false }) {
+                Text(playlist.name)
+                  .width('100%')
+                  .fontSize(ThemeConstants.BODY_MEDIUM)
+                  .fontColor(this.colors().textPrimary)
+              }
+              .width('100%')
+              .padding({ top: 10, bottom: 10 })
+              .backgroundColor(Color.Transparent)
+              .focusable(true)
+              .stateStyles({
+              })
+              // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
+              .border({
+                width: this.focusKey === `playlist-${playlist.id}` ? TvMode.focusRingWidth() : 0,
+                color: this.focusKey === `playlist-${playlist.id}`
+                  ? this.colors().brandPrimary
+                  : Color.Transparent,
+                radius: ThemeConstants.CHIP_RADIUS
+              })
+              .onFocus(() => {
+                this.focusKey = `playlist-${playlist.id}`;
+              })
+              .onBlur(() => {
+                if (this.focusKey === `playlist-${playlist.id}`) {
+                  this.focusKey = '';
+                }
+              })
+              .onClick(() => {
+                this.addToPlaylist(playlist.id);
+              })
+              .onKeyEvent((event: KeyEvent) => {
+                if (TvMode.handleConfirmKey(event, () => {
                   this.addToPlaylist(playlist.id);
-                })
-                .onKeyEvent((event: KeyEvent) => {
-                  if (TvMode.handleConfirmKey(event, () => {
-                    this.addToPlaylist(playlist.id);
-                  })) {
-                    event.stopPropagation();
-                  }
-                })
+                })) {
+                  event.stopPropagation();
+                }
+              })
             }
           }, (playlist: MediaItem) => playlist.id)
         }
@@ -1318,47 +1323,52 @@ struct DetailPage {
       List({ space: 12 }) {
         ForEach(people, (p: Object, index: number) => {
           ListItem() {
-            Column({ space: 4 }) {
-              JellyfinImage({
-                url: this.personImageUrl(p),
-                imgWidth: 72,
-                imgHeight: 72,
-                cornerRadius: 36,
-                placeholderIcon: 'person'
-              })
-              Text(this.personName(p))
-                .fontSize(ThemeConstants.LABEL_SMALL)
-                .fontColor(this.colors().textPrimary)
-                .maxLines(1)
-                .width(72)
-                .textAlign(TextAlign.Center)
+            // 根用 `Button`：容器 `.focusable(true)` 在本平台登记不进焦点树（同 MediaCard）
+            Button({ type: ButtonType.Normal, stateEffect: false }) {
+              Column({ space: 4 }) {
+                JellyfinImage({
+                  url: this.personImageUrl(p),
+                  imgWidth: 72,
+                  imgHeight: 72,
+                  cornerRadius: 36,
+                  placeholderIcon: 'person'
+                })
+                Text(this.personName(p))
+                  .fontSize(ThemeConstants.LABEL_SMALL)
+                  .fontColor(this.colors().textPrimary)
+                  .maxLines(1)
+                  .width(72)
+                  .textAlign(TextAlign.Center)
+              }
+              .width(72)
             }
             .width(72)
-            // 可聚焦：演职人员入口要能被遥控器选中
+            .padding(0)
+            .backgroundColor(Color.Transparent)
             .focusable(true)
             .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清），键按人区分 ——
-      // 原先全页共用一个布尔，导致这一排 9 个头像同时亮框（见 focusKey 说明）
-      .border({
-        width: this.focusKey === `person-${index}` ? TvMode.focusRingWidth() : 0,
-        color: this.focusKey === `person-${index}`
-          ? this.colors().brandPrimary
-          : Color.Transparent,
-        radius: 12
-      })
-      .shadow(this.focusKey === `person-${index}`
-        ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor)
-        : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
-      .animation({ duration: 160, curve: Curve.EaseOut })
-      .onFocus(() => {
-        this.focusKey = `person-${index}`;
-      })
-      .onBlur(() => {
-        if (this.focusKey === `person-${index}`) {
-          this.focusKey = '';
-        }
-      })
+            })
+            // 焦点环显式驱动（stateStyles.focused 本平台只加不清），键按人区分 ——
+            // 原先全页共用一个布尔，导致这一排 9 个头像同时亮框（见 focusKey 说明）
+            .border({
+              width: this.focusKey === `person-${index}` ? TvMode.focusRingWidth() : 0,
+              color: this.focusKey === `person-${index}`
+                ? this.colors().brandPrimary
+                : Color.Transparent,
+              radius: 12
+            })
+            .shadow(this.focusKey === `person-${index}`
+              ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor)
+              : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+            .animation({ duration: 160, curve: Curve.EaseOut })
+            .onFocus(() => {
+              this.focusKey = `person-${index}`;
+            })
+            .onBlur(() => {
+              if (this.focusKey === `person-${index}`) {
+                this.focusKey = '';
+              }
+            })
             .onClick(() => {
               this.openPerson(p);
             })
@@ -1657,43 +1667,49 @@ struct DetailPage {
                   .width('100%')
                 Row({ space: 12 }) {
                   // 音频轨选择（未选择 = 不指定音轨，由服务端用默认音轨）
-                  Column() {
-                    Select(this.audioOptions())
-                      .value(this.audioOptionText())
-                      .selected(this.optionIndexOf(this.audioStreams(), this.audioStreamIndex))
-                      .backgroundColor(this.colors().surfacePressed)
-                      .fontColor(this.colors().textPrimary)
-                      .height(40)
-                      .width('100%')
-                      .border({ width: 1, color: this.colors().divider, radius: 4 })
-                      .padding({ left: 12, right: 12 })
-                      .focusable(false)
-                      .onSelect((index: number, _value: string) => {
-                        this.audioStreamIndex = index === 0
-                          ? -1
-                          : this.streamIndexAt(this.audioStreams(), index - 1);
-                      })
+                  // 外裹 Button：容器 `.focusable(true)` 在本平台登记不进焦点树
+                  Button({ type: ButtonType.Normal, stateEffect: false }) {
+                    Column() {
+                      Select(this.audioOptions())
+                        .value(this.audioOptionText())
+                        .selected(this.optionIndexOf(this.audioStreams(), this.audioStreamIndex))
+                        .backgroundColor(this.colors().surfacePressed)
+                        .fontColor(this.colors().textPrimary)
+                        .height(40)
+                        .width('100%')
+                        .border({ width: 1, color: this.colors().divider, radius: 4 })
+                        .padding({ left: 12, right: 12 })
+                        .focusable(false)
+                        .onSelect((index: number, _value: string) => {
+                          this.audioStreamIndex = index === 0
+                            ? -1
+                            : this.streamIndexAt(this.audioStreams(), index - 1);
+                        })
+                    }
+                    .width('100%')
                   }
                   .layoutWeight(1)
+                  .padding(0)
+                  .backgroundColor(Color.Transparent)
                   .focusable(true)
                   .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清），键分音轨/字幕轨
-      .border({
-        width: this.focusKey === 'detail-audio' ? TvMode.focusRingWidth() : 0,
-        color: this.focusKey === 'detail-audio'
-          ? this.colors().brandPrimary
-          : Color.Transparent,
-        radius: 4
-      })
-      .onFocus(() => {
-        this.focusKey = 'detail-audio';
-      })
-      .onBlur(() => {
-        if (this.focusKey === 'detail-audio') {
-          this.focusKey = '';
-        }
-      })
+                  })
+                  // 焦点环显式驱动（stateStyles.focused 本平台只加不清），键分音轨/字幕轨
+                  .border({
+                    width: this.focusKey === 'detail-audio' ? TvMode.focusRingWidth() : 0,
+                    color: this.focusKey === 'detail-audio'
+                      ? this.colors().brandPrimary
+                      : Color.Transparent,
+                    radius: 4
+                  })
+                  .onFocus(() => {
+                    this.focusKey = 'detail-audio';
+                  })
+                  .onBlur(() => {
+                    if (this.focusKey === 'detail-audio') {
+                      this.focusKey = '';
+                    }
+                  })
                   .onKeyEvent((event: KeyEvent) => {
                     if (TvMode.handleConfirmKey(event, () => {
                       this.cycleAudioTrack();
@@ -1702,43 +1718,49 @@ struct DetailPage {
                     }
                   })
                   // 字幕轨选择（未选择 = 不指定字幕轨，由服务端决定）
-                  Column() {
-                    Select(this.subtitleOptions())
-                      .value(this.subtitleOptionText())
-                      .selected(this.optionIndexOf(this.subtitleStreams(), this.subtitleStreamIndex))
-                      .backgroundColor(this.colors().surfacePressed)
-                      .fontColor(this.colors().textPrimary)
-                      .height(40)
-                      .width('100%')
-                      .border({ width: 1, color: this.colors().divider, radius: 4 })
-                      .padding({ left: 12, right: 12 })
-                      .focusable(false)
-                      .onSelect((index: number, _value: string) => {
-                        this.subtitleStreamIndex = index === 0
-                          ? -1
-                          : this.streamIndexAt(this.subtitleStreams(), index - 1);
-                      })
+                  // 外裹 Button：容器 `.focusable(true)` 在本平台登记不进焦点树
+                  Button({ type: ButtonType.Normal, stateEffect: false }) {
+                    Column() {
+                      Select(this.subtitleOptions())
+                        .value(this.subtitleOptionText())
+                        .selected(this.optionIndexOf(this.subtitleStreams(), this.subtitleStreamIndex))
+                        .backgroundColor(this.colors().surfacePressed)
+                        .fontColor(this.colors().textPrimary)
+                        .height(40)
+                        .width('100%')
+                        .border({ width: 1, color: this.colors().divider, radius: 4 })
+                        .padding({ left: 12, right: 12 })
+                        .focusable(false)
+                        .onSelect((index: number, _value: string) => {
+                          this.subtitleStreamIndex = index === 0
+                            ? -1
+                            : this.streamIndexAt(this.subtitleStreams(), index - 1);
+                        })
+                    }
+                    .width('100%')
                   }
                   .layoutWeight(1)
+                  .padding(0)
+                  .backgroundColor(Color.Transparent)
                   .focusable(true)
                   .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清），键分音轨/字幕轨
-      .border({
-        width: this.focusKey === 'detail-subtitle' ? TvMode.focusRingWidth() : 0,
-        color: this.focusKey === 'detail-subtitle'
-          ? this.colors().brandPrimary
-          : Color.Transparent,
-        radius: 4
-      })
-      .onFocus(() => {
-        this.focusKey = 'detail-subtitle';
-      })
-      .onBlur(() => {
-        if (this.focusKey === 'detail-subtitle') {
-          this.focusKey = '';
-        }
-      })
+                  })
+                  // 焦点环显式驱动（stateStyles.focused 本平台只加不清），键分音轨/字幕轨
+                  .border({
+                    width: this.focusKey === 'detail-subtitle' ? TvMode.focusRingWidth() : 0,
+                    color: this.focusKey === 'detail-subtitle'
+                      ? this.colors().brandPrimary
+                      : Color.Transparent,
+                    radius: 4
+                  })
+                  .onFocus(() => {
+                    this.focusKey = 'detail-subtitle';
+                  })
+                  .onBlur(() => {
+                    if (this.focusKey === 'detail-subtitle') {
+                      this.focusKey = '';
+                    }
+                  })
                   .onKeyEvent((event: KeyEvent) => {
                     if (TvMode.handleConfirmKey(event, () => {
                       this.cycleSubtitleTrack();

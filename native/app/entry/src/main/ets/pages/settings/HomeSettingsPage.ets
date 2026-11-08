@@ -11,6 +11,7 @@ import { SectionCard } from '../../components/SectionCard';
 import { SettingCell } from '../../components/SettingCell';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
+import { PrimaryButton } from '../../components/PrimaryButton';
 
 /** 一个用户可见的媒体库视图（`GET /Users/{id}/Views` 的一项） */
 class ViewEntry {
@@ -42,11 +43,10 @@ const SHEET_GROUPED = 'grouped';
 @Component
 struct HomeSettingsPage {
 
-  @State private focusedRing: boolean = false;
   /**
    * 排序箭头的焦点键（`order-up-<viewId>` / `order-down-<viewId>`）。
    *
-   * 不能再用共享的 `focusedRing`：那是"只加不清"的单布尔 —— 只要有一个节点聚焦，
+   * 不能用单布尔：那是"只加不清"的共享状态 —— 只要有一个节点聚焦，
    * 同页所有绑它的节点会一起亮焦点环。排序行有 2×N 个箭头，共享状态必然错乱。
    */
   @State private focusKey: string = '';
@@ -432,45 +432,51 @@ struct HomeSettingsPage {
       List({ space: 2 }) {
         ForEach(this.views, (view: ViewEntry) => {
           ListItem() {
-            Row({ space: 8 }) {
-              Column({ space: 2 }) {
-                Text(view.name)
-                  .fontSize(ThemeConstants.BODY_MEDIUM)
-                  .fontColor(this.colors().textPrimary)
-                if (view.collectionType.length > 0) {
-                  Text(view.collectionType)
-                    .fontSize(ThemeConstants.META_SMALL)
-                    .fontColor(this.colors().textTertiary)
+            // 外层 Button：本平台不把 Row 登记为焦点目标
+            Button({ type: ButtonType.Normal, stateEffect: false }) {
+              Row({ space: 8 }) {
+                Column({ space: 2 }) {
+                  Text(view.name)
+                    .fontSize(ThemeConstants.BODY_MEDIUM)
+                    .fontColor(this.colors().textPrimary)
+                  if (view.collectionType.length > 0) {
+                    Text(view.collectionType)
+                      .fontSize(ThemeConstants.META_SMALL)
+                      .fontColor(this.colors().textTertiary)
+                  }
                 }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                Checkbox()
+                  .select(this.contains(this.sheetSelected(), view.id))
+                  .selectedColor(this.colors().brandPrimary)
+                  // 焦点由整行承担：Checkbox 处理不了遥控器确定键
+                  .focusable(false)
+                  .onChange((value: boolean) => {
+                    this.applySheetSelection(view.id, value);
+                  })
               }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-              Checkbox()
-                .select(this.contains(this.sheetSelected(), view.id))
-                .selectedColor(this.colors().brandPrimary)
-                // 焦点由整行承担：Checkbox 处理不了遥控器确定键
-                .focusable(false)
-                .onChange((value: boolean) => {
-                  this.applySheetSelection(view.id, value);
-                })
+              .width('100%')
             }
             .width('100%')
             .padding({ top: 8, bottom: 8 })
+            .backgroundColor(Color.Transparent)
             .focusable(true)
             .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
-        radius: 8
-      })
-      .onFocus(() => {
-        this.focusedRing = true;
-      })
-      .onBlur(() => {
-        this.focusedRing = false;
-      })
+            })
+            .border({
+              width: this.focusKey === `sheet-view-${view.id}` ? TvMode.focusRingWidth() : 0,
+              color: this.colors().brandPrimary,
+              radius: 8
+            })
+            .onFocus(() => {
+              this.focusKey = `sheet-view-${view.id}`;
+            })
+            .onBlur(() => {
+              if (this.focusKey === `sheet-view-${view.id}`) {
+                this.focusKey = '';
+              }
+            })
             .onKeyEvent((event: KeyEvent) => {
               if (TvMode.handleConfirmKey(event, () => {
                 this.applySheetSelection(view.id, !this.contains(this.sheetSelected(), view.id));
@@ -494,15 +500,17 @@ struct HomeSettingsPage {
       })
       // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        width: this.focusKey === 'home-sheet-done' ? TvMode.focusRingWidth() : 0,
+        color: this.colors().textPrimary,
         radius: 8
       })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = 'home-sheet-done';
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === 'home-sheet-done') {
+          this.focusKey = '';
+        }
       })
         .onClick(() => {
           this.sheet = '';
@@ -666,36 +674,15 @@ struct HomeSettingsPage {
         } else {
           this.Body()
           Row({ space: 10 }) {
-            Button('保存')
-              .layoutWeight(1)
-              .height(44)
-              .backgroundColor(this.colors().brandPrimary)
-              .fontColor(this.colors().onBrand)
-              .enabled(!this.saving && this.isDirty())
-              .stateStyles({
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
-        radius: 8
-      })
-      .onFocus(() => {
-        this.focusedRing = true;
-      })
-      .onBlur(() => {
-        this.focusedRing = false;
-      })
-              .onClick(() => {
+            // busy 而不是 .enabled(false)：禁用会退出焦点树，电视上光标停在保存键时整页遥控器失灵
+            PrimaryButton({
+              label: this.saving ? '保存中...' : '保存', fullWidth: false,
+              busy: this.saving || !this.isDirty(),
+              controlId: 'home-settings-save',
+              onTap: () => {
                 this.save();
-              })
-              .onKeyEvent((event: KeyEvent) => {
-                if (TvMode.handleConfirmKey(event, () => {
-                  this.save();
-                })) {
-                  event.stopPropagation();
-                }
-              })
+              }
+            }).layoutWeight(1)
           }
           .width('100%')
           .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,

@@ -8,6 +8,11 @@ import { PageHeader } from '../../components/PageHeader';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
 import { SettingCell } from '../../components/SettingCell';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SecondaryButton } from '../../components/SecondaryButton';
+import { DangerButton } from '../../components/DangerButton';
+import { ChipButton } from '../../components/ChipButton';
+import { TvMode } from '../../common/TvMode';
 
 interface PluginPackageInfo {
   name: string;
@@ -94,6 +99,23 @@ struct PluginsPage {
     return AppViewModel.getInstance().colors();
   }
 
+  /** 弹层关闭后光标回哪（默认列表首张卡片的按钮） */
+  private focusReturnId: string = '';
+
+  private refocus(id: string = ''): void {
+    const target: string = id.length > 0 ? id : this.focusReturnId;
+    if (target.length > 0) {
+      TvMode.requestFocusRetry(target);
+    }
+  }
+
+  private closeConfirm(): void {
+    this.showInstallConfirm = false;
+    this.showCancelConfirm = false;
+    // 弹层节点随 if 卸载，焦点不会自己回来 —— 不还焦点整页遥控器就哑了
+    this.refocus();
+  }
+
   aboutToAppear(): void {
     this.reload();
   }
@@ -142,14 +164,14 @@ struct PluginsPage {
     return path;
   }
 
-  private requestInstall(pkg: PluginPackageInfo): void {
+  private requestInstall(pkg: PluginPackageInfo, index: number): void {
     if (this.actionBusy || pkg.name.length === 0 || pkg.installing) {
       return;
     }
     this.pendingPackage = pkg;
+    this.focusReturnId = `plugin-card-${index}`;
     this.showInstallConfirm = true;
   }
-
   private async installPackage(): Promise<void> {
     if (this.actionBusy || this.pendingPackage.name.length === 0) {
       return;
@@ -163,19 +185,22 @@ struct PluginsPage {
     if (message.length > 0) {
       this.actionFailed = true;
       this.actionMessage = message;
+      this.refocus();
       return;
     }
     this.actionFailed = false;
     this.actionMessage = `插件“${this.pendingPackage.name}”已开始安装`;
     this.pendingPackage = { name: '', overview: '', version: '', assemblyGuid: '', installing: false, installationId: '' };
     this.reload();
+    this.refocus();
   }
 
-  private requestCancelInstall(pkg: PluginPackageInfo): void {
+  private requestCancelInstall(pkg: PluginPackageInfo, index: number): void {
     if (this.actionBusy || !pkg.installing || pkg.installationId.length === 0) {
       return;
     }
     this.pendingPackage = pkg;
+    this.focusReturnId = `plugin-card-${index}`;
     this.showCancelConfirm = true;
   }
 
@@ -192,16 +217,18 @@ struct PluginsPage {
     if (message.length > 0) {
       this.actionFailed = true;
       this.actionMessage = message;
+      this.refocus();
       return;
     }
     this.actionFailed = false;
     this.actionMessage = `插件“${this.pendingPackage.name}”的安装已取消`;
     this.pendingPackage = { name: '', overview: '', version: '', assemblyGuid: '', installing: false, installationId: '' };
     this.reload();
+    this.refocus();
   }
 
   @Builder
-  PackageCard(pkg: PluginPackageInfo) {
+  PackageCard(pkg: PluginPackageInfo, index: number) {
     Row({ space: 10 }) {
       Column({ space: 4 }) {
         Text(pkg.name)
@@ -227,25 +254,23 @@ struct PluginsPage {
       }
       .layoutWeight(1)
       if (pkg.installing) {
-        Button(this.actionBusy ? '处理中...' : '取消安装')
-          .height(36)
-          .padding({ left: 12, right: 12 })
-          .backgroundColor(this.colors().errorLight)
-          .fontColor(this.colors().onBrand)
-          .enabled(!this.actionBusy && pkg.installationId.length > 0)
-          .onClick(() => {
-            this.requestCancelInstall(pkg);
-          })
+        ChipButton({
+          label: this.actionBusy ? '处理中...' : '取消安装',
+          tone: 'danger',
+          controlId: `plugin-card-${index}`,
+          onTap: () => {
+            this.requestCancelInstall(pkg, index);
+          }
+        })
       } else {
-        Button(this.actionBusy ? '安装中...' : '安装')
-          .height(36)
-          .padding({ left: 12, right: 12 })
-          .backgroundColor(this.colors().brandPrimary)
-          .fontColor(this.colors().onBrand)
-          .enabled(!this.actionBusy)
-          .onClick(() => {
-            this.requestInstall(pkg);
-          })
+        ChipButton({
+          label: this.actionBusy ? '安装中...' : '安装',
+          selected: true,
+          controlId: `plugin-card-${index}`,
+          onTap: () => {
+            this.requestInstall(pkg, index);
+          }
+        })
       }
     }
     .width('100%')
@@ -274,26 +299,38 @@ struct PluginsPage {
           .width('100%')
       }
       Row({ space: 8 }) {
-        Button('取消')
-          .layoutWeight(1)
-          .backgroundColor(this.colors().surfacePressed)
-          .fontColor(this.colors().textPrimary)
-          .onClick(() => {
-            this.showInstallConfirm = false;
-            this.showCancelConfirm = false;
-          })
-        Button(this.actionBusy ? '处理中...' : (this.showInstallConfirm ? '安装' : '取消安装'))
-          .layoutWeight(1)
-          .backgroundColor(this.showInstallConfirm ? this.colors().brandPrimary : this.colors().errorLight)
-          .fontColor(this.colors().onBrand)
-          .enabled(!this.actionBusy)
-          .onClick(() => {
-            if (this.showInstallConfirm) {
+        SecondaryButton({
+          label: '取消',
+          fullWidth: false,
+          controlId: 'plugin-confirm-cancel',
+          onTap: () => {
+            this.closeConfirm();
+          }
+        })
+        .layoutWeight(1)
+        if (this.showInstallConfirm) {
+          PrimaryButton({
+            label: this.actionBusy ? '处理中...' : '安装',
+            fullWidth: false,
+            busy: this.actionBusy,
+            controlId: 'plugin-confirm-submit',
+            onTap: () => {
               this.installPackage();
-            } else {
+            }
+          })
+          .layoutWeight(1)
+        } else {
+          DangerButton({
+            label: this.actionBusy ? '处理中...' : '取消安装',
+            fullWidth: false,
+            busy: this.actionBusy,
+            controlId: 'plugin-confirm-submit',
+            onTap: () => {
               this.cancelInstall();
             }
           })
+          .layoutWeight(1)
+        }
       }
       .width('100%')
     }
@@ -350,9 +387,9 @@ struct PluginsPage {
           }
         } else {
           List({ space: 8 }) {
-            ForEach(this.packages, (pkg: PluginPackageInfo) => {
+            ForEach(this.packages, (pkg: PluginPackageInfo, index: number) => {
               ListItem() {
-                this.PackageCard(pkg)
+                this.PackageCard(pkg, index)
               }
             }, (pkg: PluginPackageInfo) => `${pkg.name}-${pkg.version}-${pkg.installationId}`)
           }
@@ -376,9 +413,12 @@ struct PluginsPage {
         .backgroundColor(this.colors().scrim)
         // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
         .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
+        // 弹层节点随 if 新建，焦点不会自己落进来
+        .onAppear(() => {
+          this.refocus('plugin-confirm-cancel');
+        })
         .onClick(() => {
-          this.showInstallConfirm = false;
-          this.showCancelConfirm = false;
+          this.closeConfirm();
         })
       }
     }

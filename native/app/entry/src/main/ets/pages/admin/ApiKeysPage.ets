@@ -7,6 +7,11 @@ import { AppViewModel } from '../../viewmodel/AppViewModel';
 import { PageHeader } from '../../components/PageHeader';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SecondaryButton } from '../../components/SecondaryButton';
+import { DangerButton } from '../../components/DangerButton';
+import { ChipButton } from '../../components/ChipButton';
+import { TvMode } from '../../common/TvMode';
 
 interface ApiKeyInfo {
   token: string;
@@ -44,6 +49,19 @@ struct ApiKeysPage {
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
+  }
+
+  /** 弹层关闭后光标回哪（默认顶栏的「应用名称」输入框） */
+  private focusReturnId: string = 'apikey-app';
+
+  private refocus(id: string = ''): void {
+    TvMode.requestFocusRetry(id.length > 0 ? id : this.focusReturnId);
+  }
+
+  private closeRevoke(): void {
+    this.showRevokeConfirm = false;
+    // 弹层节点随 if 卸载，焦点不会自己回来 —— 不还焦点整页遥控器就哑了
+    this.refocus();
   }
 
   aboutToAppear(): void {
@@ -96,9 +114,10 @@ struct ApiKeysPage {
     this.reload();
   }
 
-  private requestRevoke(key: ApiKeyInfo): void {
+  private requestRevoke(key: ApiKeyInfo, index: number): void {
     if (this.actionBusy) return;
     this.pendingKey = key;
+    this.focusReturnId = `apikey-revoke-card-${index}`;
     this.showRevokeConfirm = true;
   }
 
@@ -112,15 +131,17 @@ struct ApiKeysPage {
     this.actionBusy = false;
     if (message.length > 0) {
       this.actionMessage = message;
+      this.refocus();
       return;
     }
     this.actionMessage = `应用“${this.pendingKey.app}”的 API Key 已撤销`;
     this.pendingKey = { token: '', app: '', created: '', lastActivity: '' };
     this.reload();
+    this.refocus();
   }
 
   @Builder
-  KeyCard(key: ApiKeyInfo) {
+  KeyCard(key: ApiKeyInfo, index: number) {
     Row({ space: 10 }) {
       Column({ space: 4 }) {
         Text(key.app)
@@ -148,15 +169,15 @@ struct ApiKeysPage {
         }
       }
       .layoutWeight(1)
-      Button('撤销')
-        .height(36)
-        .padding({ left: 12, right: 12 })
-        .backgroundColor(this.colors().errorLight)
-        .fontColor(this.colors().onBrand)
-        .enabled(!this.actionBusy)
-        .onClick(() => {
-          this.requestRevoke(key);
-        })
+      // 用 ChipButton 而不是裸 Button：裸 Button 在电视上按确定键没反应
+      ChipButton({
+        label: '撤销',
+        tone: 'danger',
+        controlId: `apikey-revoke-card-${index}`,
+        onTap: () => {
+          this.requestRevoke(key, index);
+        }
+      })
     }
     .width('100%')
     .padding(14)
@@ -175,19 +196,26 @@ struct ApiKeysPage {
         })
         Row({ space: 8 }) {
           TextInput({ text: this.appName, placeholder: '应用名称' })
+            .id('apikey-app')
             .layoutWeight(1)
             .height(44)
             .onChange((value: string) => {
               this.appName = value;
             })
-          Button(this.actionBusy ? '创建中...' : '创建')
-            .height(44)
-            .backgroundColor(this.colors().brandPrimary)
-            .fontColor(this.colors().onBrand)
-            .enabled(!this.actionBusy)
-            .onClick(() => {
-              this.createKey();
+            // 输入框会吞掉方向键，不显式改道，遥控器进了输入框就出不来
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleInputVerticalNav(
+                this.getUIContext(), event, '', 'apikey-create', true)) {
+                event.stopPropagation();
+              }
             })
+          PrimaryButton({
+            label: this.actionBusy ? '创建中...' : '创建', fullWidth: false, busy: this.actionBusy,
+            controlId: 'apikey-create',
+            onTap: () => {
+              this.createKey();
+            }
+          })
         }
         .width('100%')
         .padding({ left: 16, right: 16, bottom: 8 })
@@ -214,9 +242,9 @@ struct ApiKeysPage {
           }
         } else {
           List({ space: 8 }) {
-            ForEach(this.keys, (key: ApiKeyInfo) => {
+            ForEach(this.keys, (key: ApiKeyInfo, index: number) => {
               ListItem() {
-                this.KeyCard(key)
+                this.KeyCard(key, index)
               }
             }, (key: ApiKeyInfo) => key.token)
           }
@@ -246,21 +274,20 @@ struct ApiKeysPage {
               .fontColor(this.colors().textSecondary)
               .width('100%')
             Row({ space: 8 }) {
-              Button('取消')
-                .layoutWeight(1)
-                .backgroundColor(this.colors().surfacePressed)
-                .fontColor(this.colors().textPrimary)
-                .onClick(() => {
-                  this.showRevokeConfirm = false;
-                })
-              Button(this.actionBusy ? '处理中...' : '撤销')
-                .layoutWeight(1)
-                .backgroundColor(this.colors().errorLight)
-                .fontColor(this.colors().onBrand)
-                .enabled(!this.actionBusy)
-                .onClick(() => {
+              SecondaryButton({
+                label: '取消', fullWidth: false, controlId: 'apikey-revoke-cancel',
+                onTap: () => {
+                  this.closeRevoke();
+                }
+              }).layoutWeight(1)
+              DangerButton({
+                label: this.actionBusy ? '处理中...' : '撤销', fullWidth: false,
+                busy: this.actionBusy,
+                controlId: 'apikey-revoke-submit',
+                onTap: () => {
                   this.revokeKey();
-                })
+                }
+              }).layoutWeight(1)
             }
             .width('100%')
           }
@@ -278,8 +305,12 @@ struct ApiKeysPage {
         .backgroundColor(this.colors().scrim)
         // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
         .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
+        // 弹层节点随 if 新建，焦点不会自己落进来
+        .onAppear(() => {
+          this.refocus('apikey-revoke-cancel');
+        })
         .onClick(() => {
-          this.showRevokeConfirm = false;
+          this.closeRevoke();
         })
       }
     }

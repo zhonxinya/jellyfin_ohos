@@ -51,7 +51,7 @@ const DRAFT_KEYWORD: string = 'search.keyword';
 @Component
 struct SearchPage {
 
-  @State private focusedRing: boolean = false;
+  @State private focusKey: string = '';
   @State private query: string = '';
   /**
    * 实时输入值（普通成员，不触发重建）。
@@ -353,7 +353,8 @@ struct SearchPage {
 
         Flex({ wrap: FlexWrap.Wrap }) {
           ForEach(this.history, (term: string) => {
-            Row() {
+            // 根用 `Button`：容器 `.focusable(true)` 在本平台登记不进焦点树
+            Button({ type: ButtonType.Normal, stateEffect: false }) {
               Text(term)
                 .fontSize(ThemeConstants.META_MEDIUM)
                 .fontColor(this.colors().textPrimary)
@@ -370,19 +371,20 @@ struct SearchPage {
               pressed: {
                 .backgroundColor(this.colors().chipBackgroundPressed)
               }
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
-        radius: ThemeConstants.CHIP_RADIUS
-      })
-      .onFocus(() => {
-        this.focusedRing = true;
-      })
-      .onBlur(() => {
-        this.focusedRing = false;
-      })
+            })
+            .border({
+              width: this.focusKey === `history-${term}` ? TvMode.focusRingWidth() : 0,
+              color: this.colors().brandPrimary,
+              radius: ThemeConstants.CHIP_RADIUS
+            })
+            .onFocus(() => {
+              this.focusKey = `history-${term}`;
+            })
+            .onBlur(() => {
+              if (this.focusKey === `history-${term}`) {
+                this.focusKey = '';
+              }
+            })
             .onClick(() => {
               this.query = term;
               this.hintItems = [];
@@ -525,16 +527,20 @@ struct SearchPage {
     List() {
       ForEach(this.hintItems, (hint: MediaItem) => {
         ListItem() {
-          Row() {
-            Text(hint.displayTitle())
-              .fontSize(ThemeConstants.BODY_MEDIUM)
-              .fontColor(this.colors().textPrimary)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            Text(hint.typeLabel())
-              .fontSize(ThemeConstants.META_SMALL)
-              .fontColor(this.colors().textTertiary)
+          // 根用 `Button`：容器 `.focusable(true)` 在本平台登记不进焦点树
+          Button({ type: ButtonType.Normal, stateEffect: false }) {
+            Row() {
+              Text(hint.displayTitle())
+                .fontSize(ThemeConstants.BODY_MEDIUM)
+                .fontColor(this.colors().textPrimary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              Text(hint.typeLabel())
+                .fontSize(ThemeConstants.META_SMALL)
+                .fontColor(this.colors().textTertiary)
+            }
+            .width('100%')
           }
           .width('100%')
           .padding({
@@ -550,19 +556,20 @@ struct SearchPage {
             pressed: {
               .backgroundColor(this.colors().surfacePressed)
             }
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
-        radius: 8
-      })
-      .onFocus(() => {
-        this.focusedRing = true;
-      })
-      .onBlur(() => {
-        this.focusedRing = false;
-      })
+          })
+          .border({
+            width: this.focusKey === `hint-${hint.id}` ? TvMode.focusRingWidth() : 0,
+            color: this.colors().brandPrimary,
+            radius: 8
+          })
+          .onFocus(() => {
+            this.focusKey = `hint-${hint.id}`;
+          })
+          .onBlur(() => {
+            if (this.focusKey === `hint-${hint.id}`) {
+              this.focusKey = '';
+            }
+          })
           .onClick(() => {
             // 直达条目：原实现把建议名当关键词再搜一次，用户得多点一步才能进详情
             this.rememberQuery(hint.name);

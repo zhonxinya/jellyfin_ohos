@@ -4,6 +4,7 @@ import { SessionStore } from '../../services/SessionStore';
 import { AppViewModel } from '../../viewmodel/AppViewModel';
 import { ThemeColors, ThemeConstants } from '../../common/ThemeConstants';
 import { PageHeader } from '../../components/PageHeader';
+import { SettingRadioRow } from '../../components/SettingRadioRow';
 import { JsonUtil } from '../../common/JsonUtil';
 
 /**
@@ -90,45 +91,13 @@ export struct ThemeSettingsPage {
   /** Flutter RadioListTile：dense、contentPadding h16、选中项强调 */
   @Builder
   RadioRow(selected: boolean, title: string, subtitle: string, onTap: () => void) {
-    Row({ space: 16 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        Circle()
-          .width(20)
-          .height(20)
-          .fill(Color.Transparent)
-          .stroke(this.selectedStroke(selected))
-          .strokeWidth(2)
-        if (selected) {
-          Circle()
-            .width(10)
-            .height(10)
-            .fill(this.colors().brandPrimary)
-        }
-      }
-      .width(40)
-      .height(40)
-      Column({ space: 2 }) {
-        Text(title)
-          .fontSize(ThemeConstants.BODY_MEDIUM)
-          .fontColor(this.colors().textPrimary)
-        if (subtitle.length > 0) {
-          Text(subtitle)
-            .fontSize(ThemeConstants.LABEL_SMALL)
-            .fontColor(this.colors().textSecondary)
-        }
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-    }
-    .width('100%')
-    .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-    .onClick(() => {
-      onTap();
+    // 单选行统一走 SettingRadioRow：本平台 Row 根节点进不了焦点树，遥控器选不中
+    SettingRadioRow({
+      selected: selected,
+      title: title,
+      subtitle: subtitle,
+      onTap: onTap
     })
-  }
-
-  private selectedStroke(selected: boolean): ResourceColor {
-    return selected ? this.colors().brandPrimary : this.colors().textSecondary;
   }
 
   /** Flutter _SectionHeader：icon18 primary + 14 bold 标题 + 12 副标题 */

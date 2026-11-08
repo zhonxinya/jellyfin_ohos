@@ -35,7 +35,8 @@ const kSyncMs: number = 500;
 @Component
 struct MusicPlayerPage {
 
-  @State private focusedRing: boolean = false;
+  /** 哪个控件持有焦点（单 bool 会让三个控制键同时亮焦点环） */
+  @State private focusKey: string = '';
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private note: string = '';
@@ -182,15 +183,18 @@ struct MusicPlayerPage {
       })
       // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        width: this.focusKey === 'music-prev' ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === 'music-prev'
+          ? this.colors().textPrimary : Color.Transparent,
         radius: 26
       })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = 'music-prev';
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === 'music-prev') {
+          this.focusKey = '';
+        }
       })
       .onClick(() => {
         this.service.playPrev();
@@ -218,15 +222,18 @@ struct MusicPlayerPage {
       })
       // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        width: this.focusKey === 'music-play' ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === 'music-play'
+          ? this.colors().textPrimary : Color.Transparent,
         radius: 34
       })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = 'music-play';
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === 'music-play') {
+          this.focusKey = '';
+        }
       })
       .onAppear(() => {
         TvMode.requestFocus(this.getUIContext(), 'music-play');
@@ -256,15 +263,18 @@ struct MusicPlayerPage {
       })
       // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
       .border({
-        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
-        color: this.focusedRing ? this.colors().textPrimary : Color.Transparent,
+        width: this.focusKey === 'music-next' ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === 'music-next'
+          ? this.colors().textPrimary : Color.Transparent,
         radius: 26
       })
       .onFocus(() => {
-        this.focusedRing = true;
+        this.focusKey = 'music-next';
       })
       .onBlur(() => {
-        this.focusedRing = false;
+        if (this.focusKey === 'music-next') {
+          this.focusKey = '';
+        }
       })
       .onClick(() => {
         this.service.playNext();
