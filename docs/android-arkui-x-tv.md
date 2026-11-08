@@ -360,24 +360,74 @@ v1001138：网络页「自动创建端口映射」关→开（出现未保存）
   `PluginRepositoriesPage`、`SubtitleSettingsPage`、`HomeSettingsPage` 的卡片/设置行统一走
   `SettingCell` 或同款"视觉层 + 透明 `Button(' ')`"结构；上机验证了焦点环、确定键、
   Picker 循环与多选勾选。
-- **同类的 `@Builder` 取值行还没审计完**：`TranscodingSettingsPage.ToggleRow(on)`、
-  `LibraryOptionsPage.ToggleCell(on)` 仍是按值接收状态（见上文「值改了画面不变」），
-  应直接换用 `components/SettingsToggleRow.ets`；`UsersPage.SwitchRowBody(label, on)`
-  的行在 ForEach 里，且当前登录管理员受保护、开关禁用，暂无法上机验证，需换普通账号复测。
-  `ShortVideoSettingsPage` 的媒体库开关用"key 带选中态"规避了陈旧值，但选中后会重建行，
-  焦点可能丢失，需确认是否要补 `requestFocus` 回焦。
+- **`@Builder` 取值行（2026-11 全量收口）**：`TranscodingSettingsPage`（14 处）、
+  `LibraryOptionsPage`（13 处）、`NetworkSettingsPage`（10 处）、`ControlsSettingsPage`、
+  `ShortVideoSettingsPage`、`ItemMetadataPage`（5 处）的开关行都改成直接实例化
+  `components/SettingsToggleRow.ets`（`@Component + @Prop`），不再经过页面内 `@Builder`。
+  勾选行与抓取器列表改用新增的 `components/SettingsCheckRow.ets`：整行透明焦点层 + 行内
+  `@State` 镜像，`ForEach` 的 key 不再带勾选态（重建会丢焦点），勾选立即重绘。
+  `MetadataSettingsPage` 的保存器/抓取器勾选行、按条目类型的 chip、`LibrariesAdminPage`
+  添加媒体库的类型 chip 同样收口；`ItemMetadataPage` 的开关行已迁移，但该页输入框仍属盲区（见下）。
+- **选中态重建后的回焦（2026-11）**：只要 `ForEach` 的 key 里带选中态（否则选中底/下划线
+  不会重画），选择后整行/整排会被重建、焦点随旧节点销毁。统一在动作后
+  `setTimeout(120ms)` + `TvMode.requestFocus(UIContext, id)` 把焦点还给同一项：
+  `ThemeSettingsPage`、`ShortVideoSettingsPage`（媒体库开关与清晰度）、`HomeSettingsPage`
+  的媒体库排序（移动后回到同方向按钮）、`SubtitleSettingsPage` 的文本颜色色块、
+  `LibraryPage` 的分类 chip、`DetailPage` 的季标签、`PlayerPage` 的轨道行（补了
+  `track-<kind>-<value>` 的 id）、`MetadataSettingsPage` 与 `LibrariesAdminPage` 的类型 chip。
+- **`UsersPage` 仍需普通账号复测**：策略/偏好开关是「参数按值 + 页面内读状态」的两层
+  `@Builder`，当前登录管理员受保护、开关禁用，无法在测试服上验证开关图形是否跟随刷新；
+  换一个非管理员账号后需要复测 `SwitchRowBody` 的取值是否陈旧。
 - **输入框之间仍偶发失败**：软键盘打开时 `requestFocus` 另一个 `TextInput` 在 ArkUI-X Android 上
   会抛 `150003` 或返回 false，`handOffFromInput` 的 40/220/600ms 重试只能缓解；
   真机上表现为"新输入框要再按一次 DOWN 才进得去"。属平台限制，未找到稳定规避手段。
 - **`ItemMetadataPage` 仍是表单盲区**：名称/简介/评分/外部 ID 等 20 多个输入框尚未接
   `handleInputVerticalNav`（该页行按条目类型条件渲染，邻接关系不稳定，未盲改），
   电视上进入后仍只有软键盘「完成」一条出路；
-- **从压栈页返回后的焦点恢复**：已改为 `restoreTick` 机制（见上文「从压栈页返回后的焦点恢复」），
-  **尚未上机确认**；若设备上 `onPageShow` 早于焦点节点可用，可能需要延后一帧再 `requestFocus`；
+- **从压栈页返回后的焦点恢复（2026-11 已上机确认）**：`restoreTick` 机制在 v1001141 实测有效 ——
+  `HomeSettingsPage`、`播放（服务器）`、`品牌`、设置中心返回时焦点都回到触发卡片
+  （设备实测 id 分别为 `settings-local-4`、`settings-server-2`/`7` 等）；若个别页面
+  `onPageShow` 早于焦点节点可用，仍可能需要延后一帧再 `requestFocus`；
 - **自绘筛选面板不限制焦点越界**：面板打开时焦点已能进入，但从底部 chip 按 DOWN 仍可能落到
   遮罩后的卡片上（ArkUI 的几何导航不理会 z 序）。彻底隔离需要 `focusScopeId`（API 12+，
   ArkUI-X Android 上未验证），当前先按"不引入未验证焦点作用域"处理；
 - `MediaItemMenu`（系统 ActionMenu）弹出后的 D-pad 行为未上机验证 —— 系统菜单与 ArkUI 焦点是两套体系。
+
+### 详情页与播放页遥控收口（2026-11 真机，v1001141）
+
+- **详情页进入即落在「播放」**：`DetailPage` 的 `detail-play` 是首屏唯一主操作，进入页面后
+  直接拥有焦点；收藏（`detail-favorite`）、已看（`detail-mark-played`）、元数据
+  （`detail-metadata`）与每张分集卡（`episode-<id>`）都有 id，方向键可达、确定键生效。
+- **收藏/已看图标不刷新**：`MediaItem` 不是 `@Observed`，原地改字段不会重绘。详情页改为
+  `@State favorite/played` 镜像，`loadDetail` 与切换动作同时写两份；设备实测点按后图标
+  与「已加入我的最爱 / 已取消收藏」提示同步变化，焦点停在原按钮。
+- **已看确认弹层回焦**：`sheet-mark-confirm` 确认后弹层卸载，焦点自动回到 `detail-mark-played`；
+  取消（`sheet-mark-cancel`/BACK）同理。
+- **从播放页返回要重载**：播放期间服务端更新进度与「已看」，`PlayerPage.aboutToDisappear`
+  通过 `common/PlaybackReturnSignal` 登记 `itemId`，详情页 `onPageShow` 只认领同一 id
+  并 `reloadKeepingSeason()`，随后 160ms 回焦 `detail-play`。设备实测：播放 20s 后返回，
+  分集列表出现进度条、焦点在「播放」；从别的条目返回不会误触发。
+- **季标签切换后回焦**：季 chip 的 `ForEach` key 带选中态（`<id>_<index>_<selected?1:0>`），
+  切换会重建整排；动作后 120ms 回焦 `season-<index>`。设备实测切到「第二季」后焦点仍在
+  同一 chip，分集列表随之刷新。
+- **播放页返回键此前完全无效（已修）**：`PlayerPage` 没有任何 BACK 处理，控制条按钮又把
+  按键吃在自己那层，TCL 实测连按三次返回仍停在播放页 —— 用户只剩左上角 48vp 箭头，
+  而遥控器点不到它。现在页面根与待机锚点都接 `TvMode.KEY_BACK`：先 `flushStop()` 补报
+  最终进度再 `router.back()`；设备实测控制条显示/隐藏两种状态下都能一次返回详情页。
+
+**已上机验证（v1001141）**：详情页初始焦点/收藏/已看（含确认弹层）/季切换/播放返回重载与回焦；
+`HomeSettingsPage` 媒体库排序上移与还原（行内容、序号、脏标记、焦点环全部跟随）；
+`TranscodingSettingsPage` 开关；`LibraryOptionsPage` 开关与勾选行；`MetadataSettingsPage`
+勾选行与按条目类型 chip（依赖面板同步刷新）。`ShortVideoSettingsPage`、`SubtitleSettingsPage`
+色块、`LibraryPage` chip 已在 v1001139 验证。
+
+### 仍待补（v1001141 新发现）
+
+- **播放页底部工具行遥控不可达**：从中央「播放/暂停」按 DOWN 焦点仍停在原按钮（控制条
+  自动隐藏时另当别论），`PlayerToolButton` 那一排（适应/方向/音频字幕/倍速/画中画/软解）
+  用遥控器进不去 —— 音轨字幕切换因此走不通。`PlayerToolButton` 本身有 `focusable(true)`，
+  且同样写法的 `MediaCard`/`EpisodeCard` 在本机可聚焦，所以不是简单的"标签 Button 不登记"；
+  下一轮先加 `onFocus` 日志/截图确认节点是否注册，再决定换焦点层还是补显式 `requestFocus`。
 
 ## 5. 验证手段与设备限制
 

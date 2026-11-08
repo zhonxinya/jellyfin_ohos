@@ -22,6 +22,7 @@ import {
 import { PageHeader } from '../components/PageHeader';
 import { SectionCard } from '../components/SectionCard';
 import { SettingCell } from '../components/SettingCell';
+import { SettingsToggleRow } from '../components/SettingsToggleRow';
 import { ChipButton } from '../components/ChipButton';
 import { PrimaryButton } from '../components/PrimaryButton';
 import { TvMode } from '../common/TvMode';
@@ -880,19 +881,10 @@ struct ItemMetadataPage {
    * （`Button({type}) { 自定义子节点 }` 同样拿不到焦点）。`SettingCell` 用「内容层 + 透明
    * 标签按钮焦点层」的叠层实现，是设置类页面的既有解法。
    */
-  @Builder
-  ToggleRow(title: string, hint: string, value: boolean, onToggle: (value: boolean) => void) {
-    SettingCell({
-      title: title,
-      subtitle: hint,
-      showToggle: true,
-      toggleOn: value,
-      controlId: `meta-toggle-${title}`,
-      onToggle: (isOn: boolean) => {
-        onToggle(isOn);
-      }
-    })
-  }
+  // 开关行直接实例化 SettingsToggleRow（@Component + @Prop）：
+  // 页面内 @Builder 按值收状态，父级重渲染不会刷新开关图形。
+
+
 
   @Builder
   BasicSection() {
@@ -1095,10 +1087,15 @@ struct ItemMetadataPage {
           this.countries, this.preferredMetadataCountryCode, (value: string) => {
             this.preferredMetadataCountryCode = value;
           })
-        this.ToggleRow('锁定条目', '锁定后服务端不再用抓取结果覆盖它（`LockData`）', this.lockData,
-          (value: boolean) => {
+        SettingsToggleRow({
+          title: '锁定条目',
+          subtitle: '锁定后服务端不再用抓取结果覆盖它（`LockData`）',
+          isOn: this.lockData,
+          controlId: 'meta-toggle-lock',
+          onChange: (value: boolean) => {
             this.lockData = value;
-          })
+          }
+        })
         Column({ space: 8 }) {
           Text('锁定的字段')
             .fontSize(ThemeConstants.TITLE_MEDIUM)
@@ -1143,11 +1140,15 @@ struct ItemMetadataPage {
           (value: string) => {
             this.searchYear = value;
           })
-        this.ToggleRow('用当前外部 ID 精确搜索',
-          '按 ID 查比按名字查准得多（改错 ID 后纠正时用）', this.searchByIdentifier,
-          (value: boolean) => {
+        SettingsToggleRow({
+          title: '用当前外部 ID 精确搜索',
+          subtitle: '按 ID 查比按名字查准得多（改错 ID 后纠正时用）',
+          isOn: this.searchByIdentifier,
+          controlId: 'meta-toggle-search-id',
+          onChange: (value: boolean) => {
             this.searchByIdentifier = value;
-          })
+          }
+        })
         Row({ space: 12 }) {
           SecondaryButton({
             label: this.searching ? '搜索中…' : '开始搜索',
@@ -1192,10 +1193,15 @@ struct ItemMetadataPage {
             .width('100%')
             .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,
               bottom: 4 })
-          this.ToggleRow('同时替换图片', this.replaceImagesHint(),
-            this.replaceImagesOnApply, (value: boolean) => {
+          SettingsToggleRow({
+            title: '同时替换图片',
+            subtitle: this.replaceImagesHint(),
+            isOn: this.replaceImagesOnApply,
+            controlId: 'meta-toggle-replace-images',
+            onChange: (value: boolean) => {
               this.replaceImagesOnApply = value;
-            })
+            }
+          })
           ForEach(this.candidates, (candidate: RemoteSearchCandidate) => {
             this.CandidateRow(candidate)
           }, (candidate: RemoteSearchCandidate) => `${candidate.name}-${candidate.raw.length}`)
@@ -1289,14 +1295,24 @@ struct ItemMetadataPage {
         .width('100%')
         .padding(ThemeConstants.PAGE_PADDING)
 
-        this.ToggleRow('替换全部元数据', '仅在「完全刷新」下生效：会覆盖你手改过的字段',
-          this.replaceAllMetadata, (value: boolean) => {
+        SettingsToggleRow({
+          title: '替换全部元数据',
+          subtitle: '仅在「完全刷新」下生效：会覆盖你手改过的字段',
+          isOn: this.replaceAllMetadata,
+          controlId: 'meta-toggle-replace-all-meta',
+          onChange: (value: boolean) => {
             this.replaceAllMetadata = value;
-          })
-        this.ToggleRow('替换全部图片', '仅在「完全刷新」下生效：会删除并重新抓取图片',
-          this.replaceAllImages, (value: boolean) => {
+          }
+        })
+        SettingsToggleRow({
+          title: '替换全部图片',
+          subtitle: '仅在「完全刷新」下生效：会删除并重新抓取图片',
+          isOn: this.replaceAllImages,
+          controlId: 'meta-toggle-replace-all-images',
+          onChange: (value: boolean) => {
             this.replaceAllImages = value;
-          })
+          }
+        })
         Row({ space: 12 }) {
           SecondaryButton({
             label: this.refreshing ? '已请求…' : '刷新这个条目',

@@ -8,6 +8,7 @@ import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
 import { TvMode } from '../common/TvMode';
 import { PageHeader } from '../components/PageHeader';
 import { SettingCell } from '../components/SettingCell';
+import { SettingRadioRow } from '../components/SettingRadioRow';
 import { SettingMenuRow } from '../components/SettingMenuRow';
 import { SettingsTile, TvTileData } from '../components/SettingsTile';
 import { SettingsTileGroup } from '../components/SettingsTileGroup';
@@ -618,69 +619,14 @@ export struct SettingsPage {
           .fontColor(this.colors().textPrimary)
           .width('100%')
         ForEach(PLAYER_OPTIONS, (player: PlayerOption) => {
-          // 根用 `Button`：容器 `.focusable(true)` 在本平台登记不进焦点树
-          Button({ type: ButtonType.Normal, stateEffect: false }) {
-            Row({ space: 16 }) {
-              Stack({ alignContent: Alignment.Center }) {
-                Circle()
-                  .width(20)
-                  .height(20)
-                  .fill(Color.Transparent)
-                  .stroke(this.defaultPlayer === player.value ? this.colors().brandPrimary : this.colors().textSecondary)
-                  .strokeWidth(2)
-                if (this.defaultPlayer === player.value) {
-                  Circle()
-                    .width(10)
-                    .height(10)
-                    .fill(this.colors().brandPrimary)
-                }
-              }
-              .width(40)
-              .height(40)
-              Column({ space: 2 }) {
-                Text(player.label)
-                  .fontSize(ThemeConstants.BODY_MEDIUM)
-                  .fontColor(this.colors().textPrimary)
-                Text(player.description)
-                  .fontSize(ThemeConstants.LABEL_SMALL)
-                  .fontColor(this.colors().textSecondary)
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-            }
-            .width('100%')
-          }
-          .width('100%')
-          .padding({ top: 4, bottom: 4 })
-          .backgroundColor(Color.Transparent)
-          // 可聚焦：默认播放器是单选列表，遥控器要能切换
-          .id(`player-option-${player.value}`)
-          .focusable(true)
-          .stateStyles({
-          })
-          // 焦点环显式驱动（stateStyles.focused 本平台只加不清），键按选项区分
-          .border({
-            width: this.focusKey === `player-option-${player.value}` ? TvMode.focusRingWidth() : 0,
-            color: this.focusKey === `player-option-${player.value}`
-              ? this.colors().brandPrimary : Color.Transparent,
-            radius: 8
-          })
-          .onFocus(() => {
-            this.focusKey = `player-option-${player.value}`;
-          })
-          .onBlur(() => {
-            if (this.focusKey === `player-option-${player.value}`) {
-              this.focusKey = '';
-            }
-          })
-          .onClick(() => {
-            this.selectDefaultPlayer(player.value);
-          })
-          .onKeyEvent((event: KeyEvent) => {
-            if (TvMode.handleConfirmKey(event, () => {
+          // 单选行统一走 SettingRadioRow：`Button({type}){子节点}` 在本平台进不了焦点树
+          SettingRadioRow({
+            selected: this.defaultPlayer === player.value,
+            title: player.label,
+            subtitle: player.description,
+            controlId: `player-option-${player.value}`,
+            onTap: () => {
               this.selectDefaultPlayer(player.value);
-            })) {
-              event.stopPropagation();
             }
           })
         }, (player: PlayerOption) => player.value)

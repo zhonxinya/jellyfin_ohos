@@ -21,6 +21,7 @@ import { AppIconButton } from '../components/AppIconButton';
 import { PlayerToolButton } from '../components/PlayerToolButton';
 import { EmptyState } from '../components/EmptyState';
 import { PlaybackState } from '../common/PlaybackState';
+import { PlaybackReturnSignal } from '../common/PlaybackReturnSignal';
 import { SubtitleCue, parseSubtitleVtt, subtitleTextAt } from '../common/SubtitleTrack';
 
 /** 控制条自动隐藏延时（毫秒）：给用户留出"看到并点中控件"的时间 */
@@ -712,6 +713,8 @@ struct PlayerPage {
   }
 
   aboutToDisappear(): void {
+    // 告诉详情页：这个条目刚播过，返回后要刷新进度与「已看」标记
+    PlaybackReturnSignal.mark(this.itemId);
     // 页面销毁必须退出画中画：小窗与页面共用同一个 XComponent surface，
     // 页面没了小窗就成了孤儿（系统也会因此报错）
     this.stopPiP();
@@ -952,6 +955,14 @@ struct PlayerPage {
       })
       .onKeyEvent((event: KeyEvent) => {
         if (!TvMode.isKeyPress(event)) {
+          return;
+        }
+        // 返回键：控制条隐藏时焦点就停在本锚点上，页面根的 onKeyEvent 是否收到
+        // 依赖事件冒泡（本平台实测并不可靠），这里直接退出，避免用户困在播放页。
+        if (event.keyCode === TvMode.KEY_BACK) {
+          this.flushStop();
+          router.back();
+          event.stopPropagation();
           return;
         }
         if (this.controlsLocked) {
@@ -2511,6 +2522,7 @@ struct PlayerPage {
 
       // ② 焦点层：透明标签按钮（高度写 48 而不是 '100%'：本平台 '100%' 会反向撑高父容器）
       Button(' ')
+        .id(`track-${kind}-${value}`)
         .position({ x: 0, y: 0 })
         .width('100%')
         .height(48)
@@ -2557,6 +2569,11 @@ struct PlayerPage {
     } else if (kind === 'suboff') {
       this.clearSubtitle();
     }
+    // 轨道列表的 ForEach key 带选中态（不带标记不会移动），切换会重建行、丢焦点；
+    // 面板不关的情况下把焦点还给刚选的行
+    setTimeout(() => {
+      TvMode.requestFocus(this.getUIContext(), `track-${kind}-${value}`);
+    }, 120);
   }
 
   /** 某条字幕流的编码（用于决定请求格式与是否图形字幕） */
@@ -4973,6 +4990,18 @@ struct PlayerPage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.colors().videoBackground)
+    // 遥控器「返回」：pushUrl 进来的本页本该由系统路由弹出，但控制条上的按钮会把按键事件
+    // 吃在自己那层，实测按返回既收不起面板也不退出页面（TCL 连按三次仍停在播放页）——
+    // 用户只剩画面左上角那个 48vp 的箭头，而遥控器点不到它。这里在页面根统一接管：
+    // 先 flushStop() 补报最终进度，再回详情页（详情页据此刷新进度与已看标记）。
+    .onKeyEvent((event: KeyEvent) => {
+      if (!TvMode.isKeyPress(event) || event.keyCode !== TvMode.KEY_BACK) {
+        return;
+      }
+      this.flushStop();
+      router.back();
+      event.stopPropagation();
+    })
     // 播放区实测尺寸：按比例算视频面尺寸时用实测值而不是屏幕尺寸
     //（分屏/悬浮窗/系统栏占位时两者并不相等，用屏幕尺寸会把画面算大导致被裁）
     .onAreaChange((_oldArea: Area, newArea: Area) => {

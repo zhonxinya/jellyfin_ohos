@@ -701,11 +701,16 @@ struct LibrariesAdminPage {
               controlId: `library-add-type-${index}`,
               onTap: () => {
                 this.newTypeIndex = index;
+                // key 带选中态：chip 会重建，重建后把焦点还给刚点的那个
+                setTimeout(() => {
+                  TvMode.requestFocus(this.getUIContext(), `library-add-type-${index}`);
+                }, 120);
               }
             })
           }
           .margin({ right: 8, bottom: 8 })
-        }, (item: LibraryCollectionType) => item.value)
+        }, (item: LibraryCollectionType, index: number) =>
+          `${item.value}_${this.newTypeIndex === index ? 1 : 0}`)
       }
       .width('100%')
       TextInput({ text: this.newPath, placeholder: '媒体路径（服务器上的绝对路径，可留空稍后添加）' })

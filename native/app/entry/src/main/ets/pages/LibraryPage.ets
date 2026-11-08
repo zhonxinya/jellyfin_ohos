@@ -631,9 +631,15 @@ export struct LibraryContentView {
         onTap: () => {
           this.libraryTabIndex = index;
           this.reload();
+          // key 里带选中态（不带的话 chip 的选中底不会重画），切换会重建 chip，
+          // 重建后把焦点还给刚点的那个
+          setTimeout(() => {
+            TvMode.requestFocus(this.getUIContext(), `library-chip-${index}`);
+          }, 120);
         }
       })
-    }, (label: string, index: number) => `${label}_${index}`)
+    }, (label: string, index: number) =>
+      `${label}_${index}_${this.libraryTabIndex === index ? 1 : 0}`)
   }
 
   /**

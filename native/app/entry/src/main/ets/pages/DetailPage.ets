@@ -8,6 +8,7 @@ import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { MediaItem } from '../models/MediaItem';
 import { ItemMetadataRefreshSignal } from '../common/ItemMetadataModels';
+import { PlaybackReturnSignal } from '../common/PlaybackReturnSignal';
 import { formatTicks } from '../common/format';
 import { PageHeader } from '../components/PageHeader';
 import { LoadingState } from '../components/LoadingState';
@@ -86,6 +87,15 @@ struct DetailPage {
   @State private errorMsg: string = '';
   @State private itemId: string = '';
   @State private item: MediaItem = new MediaItem();
+  /**
+   * 收藏 / 已看的独立状态副本。
+   *
+   * 不能直接读 `this.item.isFavorite` 画图标：`item` 是普通类实例（非 `@Observed`），
+   * 切收藏时只改字段不会触发重渲染 —— 真机上表现为「按了星标，提示说已收藏，星星却没变」。
+   * 这两个是 `@State`，切换成功后再赋值，图标和颜色才会跟着变。
+   */
+  @State private favorite: boolean = false;
+  @State private played: boolean = false;
   @State private seasons: MediaItem[] = [];
   @State private similar: MediaItem[] = [];
   @State private people: Object[] = [];
@@ -155,9 +165,35 @@ struct DetailPage {
    * 而用户从播放页返回详情页时已选中的季不该被清掉（信号按 itemId 精确匹配、取走即清）。
    */
   onPageShow(): void {
-    if (this.itemId.length > 0 && ItemMetadataRefreshSignal.consume(this.itemId)) {
-      this.reloadKeepingSeason();
+    if (this.itemId.length === 0) {
+      return;
     }
+    if (ItemMetadataRefreshSignal.consume(this.itemId)) {
+      this.refreshAfterReturn();
+      return;
+    }
+    // 从播放页返回：服务端已更新进度与「已看」标记，不重载的话用户看到的是开播前的状态
+    if (PlaybackReturnSignal.consume(this.itemId)) {
+      this.refreshAfterReturn();
+    }
+  }
+
+  /**
+   * 从子页面返回后的重载 + 回焦。
+   *
+   * 重载会替换 `item`/`episodes`，分集列表的 ForEach key 含「已看」一位，整排会被重建，
+   * 返回前停着的旧分集节点已销毁 —— 不补焦的话遥控器没有落点，用户会以为页面卡死。
+   * 必须等重载完成再补焦，否则 160ms 后焦点又被随后的列表重建抖掉。
+   */
+  private async refreshAfterReturn(): Promise<void> {
+    await this.reloadKeepingSeason();
+    if (!TvMode.isTv()) {
+      return;
+    }
+    // 等一帧让重建后的节点挂上焦点树
+    setTimeout(() => {
+      TvMode.requestFocus(this.getUIContext(), 'detail-play');
+    }, 160);
   }
 
   /** 元数据改过后的重载：保留当前选中的季（否则会被重置回第 1 季） */
@@ -236,6 +272,8 @@ struct DetailPage {
       return;
     }
     this.item = MediaItem.fromJson(result.data);
+    this.favorite = this.item.isFavorite;
+    this.played = this.item.isPlayed;
     this.people = JsonUtil.getArray(result.data, 'People');
 
     // 音乐条目转交专用页面。
@@ -277,6 +315,16 @@ struct DetailPage {
       return;
     }
     await this.loadSeasonEpisodes(index);
+  }
+
+  /**
+   * 切季后回焦。季标签的 ForEach key 带选中态（不带的话选中下划线/字色不会重画），
+   * 切换会重建整排标签，旧焦点节点销毁；重建完成后把焦点还给刚点的季。
+   */
+  private refocusSeason(index: number): void {
+    setTimeout(() => {
+      TvMode.requestFocus(this.getUIContext(), `season-${index}`);
+    }, 120);
   }
 
   /** 分集加载失败后的重试入口（重新请求当前季） */
@@ -354,6 +402,7 @@ struct DetailPage {
     const result: NativeResult = JellyfinNative.parseResult(raw);
     if (result.ok) {
       this.item.isFavorite = next;
+      this.favorite = next;
       this.showActionToast(next ? '已加入我的最爱' : '已取消收藏');
     } else {
       // 失败必须说出来：此前只在成功时更新图标，服务端 404 时用户看到的是
@@ -370,6 +419,7 @@ struct DetailPage {
     const result: NativeResult = JellyfinNative.parseResult(raw);
     if (result.ok) {
       this.item.isPlayed = next;
+      this.played = next;
       this.showActionToast(next ? '已标记为已播放' : '已标记为未播放');
     } else {
       this.showActionToast(result.message.length > 0 ? `标记失败：${result.message}`
@@ -1292,17 +1342,20 @@ struct DetailPage {
             })
             .onClick(() => {
               this.selectSeason(index);
+              this.refocusSeason(index);
             })
             // 遥控器确定键（ArkUI-X 不会把 DPAD_CENTER 交给 onClick）
             .onKeyEvent((event: KeyEvent) => {
               if (TvMode.handleConfirmKey(event, () => {
                 this.selectSeason(index);
+                this.refocusSeason(index);
               })) {
                 event.stopPropagation();
               }
             })
         }
-      }, (season: MediaItem, index: number) => `${season.id}_${index}`)
+      }, (season: MediaItem, index: number) =>
+        `${season.id}_${index}_${this.activeSeasonIndex === index ? 1 : 0}`)
     }
     .listDirection(Axis.Horizontal)
     .scrollBar(BarState.Off)
@@ -1605,9 +1658,10 @@ struct DetailPage {
                   })
                     .margin({ right: 4, bottom: 4 })
                   AppIconButton({
-                    icon: this.item.isFavorite ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'),
-                    variant: this.item.isFavorite ? 'soft' : 'surface',
+                    icon: this.favorite ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'),
+                    variant: this.favorite ? 'soft' : 'surface',
                     iconSize: 19,
+                    controlId: 'detail-favorite',
                     onTap: () => {
                       this.toggleFavorite();
                     }
@@ -1617,7 +1671,7 @@ struct DetailPage {
                     icon: $r('sys.symbol.clock'),
                     variant: 'surface',
                     iconSize: 18,
-                    iconColorOverride: this.item.isPlayed ? this.colors().success : '',
+                    iconColorOverride: this.played ? this.colors().success : '',
                     controlId: 'detail-mark-played',
                     onTap: () => {
                       this.openSheet('markPlayed', 'detail-mark-played');
@@ -1629,6 +1683,7 @@ struct DetailPage {
                       icon: $r('sys.symbol.doc_text'),
                       variant: 'surface',
                       iconSize: 18,
+                      controlId: 'detail-metadata',
                       onTap: () => {
                         this.openMetadataEditor();
                       }
@@ -1871,6 +1926,7 @@ struct DetailPage {
                         EpisodeCard({
                           item: ep,
                           cardWidth: episodeCardWidth(),
+                          controlId: `episode-${ep.id}`,
                           onTap: (target: MediaItem) => {
                             this.playItem(target.id);
                           }

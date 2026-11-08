@@ -7,6 +7,7 @@ import { AppViewModel } from '../../viewmodel/AppViewModel';
 import { PageHeader } from '../../components/PageHeader';
 import { SectionCard } from '../../components/SectionCard';
 import { SettingCell } from '../../components/SettingCell';
+import { SettingsToggleRow } from '../../components/SettingsToggleRow';
 import { ChipButton } from '../../components/ChipButton';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
@@ -612,21 +613,8 @@ struct TranscodingSettingsPage {
     .padding(ThemeConstants.PAGE_PADDING)
   }
 
-  @Builder
-  ToggleRow(title: string, hint: string, on: boolean, onChange: (value: boolean) => void,
-            controlId: string = '') {
-    SettingCell({
-      title: title,
-      subtitle: hint,
-      showToggle: true,
-      toggleOn: on,
-      controlId: controlId,
-      onToggle: (value: boolean) => {
-        onChange(value);
-        this.touch();
-      }
-    })
-  }
+  // 开关行统一用 components/SettingsToggleRow（@Component + @Prop）：
+  // 页面内 @Builder 按值收状态，父级重渲染不会刷新开关图形（实测连按不生效）。
 
   build() {
     Stack() {
@@ -688,35 +676,71 @@ struct TranscodingSettingsPage {
                     }
                   })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('启用硬件编码', '用显卡编码（需要上面的类型可用）',
-                    this.hwEncoding, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '启用硬件编码',
+                    subtitle: '用显卡编码（需要上面的类型可用）',
+                    isOn: this.hwEncoding,
+                    controlId: 'trans-toggle-hw-encoding',
+                    onChange: (value: boolean) => {
                       this.hwEncoding = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('优先系统原生硬解', '解码时优先用系统接口而不是 ffmpeg 的 hwaccel',
-                    this.preferNativeHw, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '优先系统原生硬解',
+                    subtitle: '解码时优先用系统接口而不是 ffmpeg 的 hwaccel',
+                    isOn: this.preferNativeHw,
+                    controlId: 'trans-toggle-prefer-native',
+                    onChange: (value: boolean) => {
                       this.preferNativeHw = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('10bit HEVC 硬解', '允许硬件解码 10bit HEVC',
-                    this.depth10Hevc, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '10bit HEVC 硬解',
+                    subtitle: '允许硬件解码 10bit HEVC',
+                    isOn: this.depth10Hevc,
+                    controlId: 'trans-toggle-10bit-hevc',
+                    onChange: (value: boolean) => {
                       this.depth10Hevc = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('10bit VP9 硬解', '允许硬件解码 10bit VP9',
-                    this.depth10Vp9, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '10bit VP9 硬解',
+                    subtitle: '允许硬件解码 10bit VP9',
+                    isOn: this.depth10Vp9,
+                    controlId: 'trans-toggle-10bit-vp9',
+                    onChange: (value: boolean) => {
                       this.depth10Vp9 = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('Intel 低功耗 H.264 编码', '仅 Intel 核显；可能牺牲一点质量换功耗',
-                    this.intelH264, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: 'Intel 低功耗 H.264 编码',
+                    subtitle: '仅 Intel 核显；可能牺牲一点质量换功耗',
+                    isOn: this.intelH264,
+                    controlId: 'trans-toggle-intel-h264',
+                    onChange: (value: boolean) => {
                       this.intelH264 = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('Intel 低功耗 HEVC 编码', '仅 Intel 核显',
-                    this.intelHevc, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: 'Intel 低功耗 HEVC 编码',
+                    subtitle: '仅 Intel 核显',
+                    isOn: this.intelHevc,
+                    controlId: 'trans-toggle-intel-hevc',
+                    onChange: (value: boolean) => {
                       this.intelHevc = value;
-                    }, 'trans-toggle-intel-hevc')
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.ListRow('硬件解码编码器', '允许硬解的编码格式，每行一个（例如 h264）',
                     this.decodingCodecs, 'h264\nhevc', 'trans-decode-codecs',
@@ -725,10 +749,16 @@ struct TranscodingSettingsPage {
                       this.decodingCodecs = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('增强 NVDEC 解码', 'NVIDIA 显卡上使用增强版 NVDEC 解码器（部分驱动需要关闭）',
-                    this.enhancedNvdec, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '增强 NVDEC 解码',
+                    subtitle: 'NVIDIA 显卡上使用增强版 NVDEC 解码器（部分驱动需要关闭）',
+                    isOn: this.enhancedNvdec,
+                    controlId: 'trans-toggle-nvdec',
+                    onChange: (value: boolean) => {
                       this.enhancedNvdec = value;
-                    }, 'trans-toggle-nvdec')
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.TextRow('VAAPI 设备', '仅 VAAPI 用得到（例如 /dev/dri/renderD128）',
                     this.vaapiDevice, '/dev/dri/renderD128', 'trans-vaapi-device',
@@ -774,20 +804,32 @@ struct TranscodingSettingsPage {
                       this.threadCount = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('允许 HEVC 编码', '关闭后客户端要 HEVC 时也会用 H.264',
-                    this.allowHevc, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '允许 HEVC 编码',
+                    subtitle: '关闭后客户端要 HEVC 时也会用 H.264',
+                    isOn: this.allowHevc,
+                    controlId: 'trans-toggle-allow-hevc',
+                    onChange: (value: boolean) => {
                       this.allowHevc = value;
-                    }, 'trans-toggle-allow-hevc')
+                      this.touch();
+                    }
+                  })
                 }
                 .width('100%')
               }
 
               SectionCard({ title: '转码行为', icon: $r('sys.symbol.timer'), showHeaderIcon: true }) {
                 Column() {
-                  this.ToggleRow('启用限速', '转码进度追上播放进度后暂停编码，省 CPU',
-                    this.throttling, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '启用限速',
+                    subtitle: '转码进度追上播放进度后暂停编码，省 CPU',
+                    isOn: this.throttling,
+                    controlId: 'trans-toggle-throttling',
+                    onChange: (value: boolean) => {
                       this.throttling = value;
-                    }, 'trans-toggle-throttling')
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('限速延迟（秒）', '落后这么多秒之后才开始限速',
                     this.throttleDelay, false, 'trans-throttle-delay', 'trans-toggle-throttling',
@@ -801,10 +843,16 @@ struct TranscodingSettingsPage {
                       this.downMixBoost = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('提取字幕', '把内嵌字幕抽出来单独传送（否则只能烧录进画面）',
-                    this.subtitleExtraction, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '提取字幕',
+                    subtitle: '把内嵌字幕抽出来单独传送（否则只能烧录进画面）',
+                    isOn: this.subtitleExtraction,
+                    controlId: 'trans-toggle-subtitle-extract',
+                    onChange: (value: boolean) => {
                       this.subtitleExtraction = value;
-                    }, 'trans-toggle-subtitle-extract')
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('复用队列上限', '网络慢时可适当调大；过大更吃内存',
                     this.muxingQueue, false, 'trans-muxing-queue', 'trans-toggle-subtitle-extract',
@@ -825,10 +873,16 @@ struct TranscodingSettingsPage {
                     }
                   })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('隔行扫描倍帧', '按两倍帧率输出（更顺滑，也更吃性能）',
-                    this.deinterlaceDoubleRate, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '隔行扫描倍帧',
+                    subtitle: '按两倍帧率输出（更顺滑，也更吃性能）',
+                    isOn: this.deinterlaceDoubleRate,
+                    controlId: 'trans-toggle-deinterlace-double',
+                    onChange: (value: boolean) => {
                       this.deinterlaceDoubleRate = value;
-                    }, 'trans-toggle-deinterlace-double')
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.ListRow('按需提取关键帧的容器',
                     '这些容器里的视频会从元数据里找关键帧，而不是整段扫一遍，每行一个（例如 mkv）',
@@ -844,10 +898,16 @@ struct TranscodingSettingsPage {
               SectionCard({ title: 'HDR 转 SDR（色调映射）', icon: $r('sys.symbol.sun_max'),
                 showHeaderIcon: true }) {
                 Column() {
-                  this.ToggleRow('启用色调映射', '把 HDR 片源转成 SDR 时不至于发灰/过曝',
-                    this.tonemapping, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '启用色调映射',
+                    subtitle: '把 HDR 片源转成 SDR 时不至于发灰/过曝',
+                    isOn: this.tonemapping,
+                    controlId: 'trans-toggle-tonemapping',
+                    onChange: (value: boolean) => {
                       this.tonemapping = value;
-                    }, 'trans-toggle-tonemapping')
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   SettingCell({
                     title: '算法',
@@ -906,10 +966,16 @@ struct TranscodingSettingsPage {
                       this.tonemapParam = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('VPP 色调映射', 'Intel VAAPI 的 VPP 色调映射（仅部分硬件支持）',
-                    this.vppTonemapping, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: 'VPP 色调映射',
+                    subtitle: 'Intel VAAPI 的 VPP 色调映射（仅部分硬件支持）',
+                    isOn: this.vppTonemapping,
+                    controlId: 'trans-toggle-vpp',
+                    onChange: (value: boolean) => {
                       this.vppTonemapping = value;
-                    }, 'trans-toggle-vpp')
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('VPP 亮度', '仅 VPP 色调映射生效',
                     this.vppBrightness, false, 'trans-vpp-brightness', 'trans-toggle-vpp',
@@ -935,10 +1001,16 @@ struct TranscodingSettingsPage {
                       this.tempPath = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('启用回退字体', 'ASS/SSA 字幕缺字体时用回退字体渲染',
-                    this.fallbackFont, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '启用回退字体',
+                    subtitle: 'ASS/SSA 字幕缺字体时用回退字体渲染',
+                    isOn: this.fallbackFont,
+                    controlId: 'trans-toggle-fallback-font',
+                    onChange: (value: boolean) => {
                       this.fallbackFont = value;
-                    }, 'trans-toggle-fallback-font')
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.TextRow('回退字体路径', '留空则用服务器默认',
                     this.fallbackFontPath, '/usr/share/fonts/truetype/noto',

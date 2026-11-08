@@ -23,6 +23,8 @@ import {
 import { PageHeader } from '../../components/PageHeader';
 import { SectionCard } from '../../components/SectionCard';
 import { SettingCell } from '../../components/SettingCell';
+import { SettingsToggleRow } from '../../components/SettingsToggleRow';
+import { SettingsCheckRow } from '../../components/SettingsCheckRow';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
 import { PrimaryButton } from '../../components/PrimaryButton';
@@ -133,6 +135,13 @@ struct LibraryOptionsPage {
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
+  }
+
+  /** 行被重建后（key 变化）把焦点还给同一行，否则遥控器掉回页头 */
+  private refocusRow(id: string): void {
+    setTimeout(() => {
+      TvMode.requestFocus(this.getUIContext(), id);
+    }, 120);
   }
 
   aboutToAppear(): void {
@@ -541,51 +550,32 @@ struct LibraryOptionsPage {
   CheckList(title: string, items: CheckItem[], kind: string, isImage: boolean, typeIndex: number) {
     Column() {
       ForEach(items, (item: CheckItem, index: number) => {
-        Row({ space: 8 }) {
-          Column({ space: 2 }) {
-            Text(item.name)
-              .fontSize(ThemeConstants.BODY_MEDIUM)
-              .fontColor(this.colors().textPrimary)
-            Text(item.defaultEnabled ? '服务器默认为启用' : '服务器默认为关闭')
-              .fontSize(ThemeConstants.META_SMALL)
-              .fontColor(this.colors().textTertiary)
+        // 行内自带 @State 镜像：key 稳定（重建会丢焦点），勾选态由行自己翻
+        SettingsCheckRow({
+          title: item.name,
+          subtitle: item.defaultEnabled ? '服务器默认为启用' : '服务器默认为关闭',
+          checked: item.checked,
+          controlId: typeIndex >= 0
+            ? `options-check-type-${typeIndex}-${isImage ? 'i' : 'm'}-${index}`
+            : `options-check-${kind}-${index}`,
+          onToggle: (value: boolean) => {
+            if (typeIndex >= 0) {
+              this.setTypeFetcher(typeIndex, index, isImage, value);
+              // 按类型的列表在外层 key 里带 typeRev：改一次就整段重建，
+              // 不补焦的话遥控器会掉回页头
+              this.refocusRow(`options-check-type-${typeIndex}-${isImage ? 'i' : 'm'}-${index}`);
+            } else {
+              this.applyCheck(kind, index, value);
+            }
           }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
-
-          Checkbox()
-            .select(item.checked)
-            .selectedColor(this.colors().brandPrimary)
-            .onChange((value: boolean) => {
-              if (typeIndex >= 0) {
-                this.setTypeFetcher(typeIndex, index, isImage, value);
-              } else {
-                this.applyCheck(kind, index, value);
-              }
-            })
-        }
-        .width('100%')
-        .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING, top: 10, bottom: 10 })
-      }, (item: CheckItem) => `${title}-${item.name}-${item.checked ? 1 : 0}`)
+        })
+      }, (item: CheckItem) => `${title}-${item.name}`)
     }
     .width('100%')
   }
 
-  @Builder
-  ToggleCell(title: string, subtitle: string, on: boolean, onToggle: (value: boolean) => void,
-             controlId: string = '') {
-    SettingCell({
-      title: title,
-      subtitle: subtitle,
-      showToggle: true,
-      toggleOn: on,
-      controlId: controlId,
-      onToggle: (value: boolean) => {
-        onToggle(value);
-        this.touch();
-      }
-    })
-  }
+  // 开关行统一用 components/SettingsToggleRow（@Component + @Prop）：
+  // 页面内 @Builder 按值收状态，父级重渲染不会刷新开关图形（实测连按不生效）。
 
   @Builder
   SectionHeaderText(text: string) {
@@ -846,50 +836,104 @@ struct LibraryOptionsPage {
         SectionCard({ title: '媒体库行为', icon: $r('sys.symbol.list_bullet'),
           showHeaderIcon: true }) {
           Column() {
-            this.ToggleCell('实时监控', '文件变化后自动更新媒体库（服务器需支持目录监控）',
-              this.realtimeMonitor, (value: boolean) => {
+            SettingsToggleRow({
+              title: '实时监控',
+              subtitle: '文件变化后自动更新媒体库（服务器需支持目录监控）',
+              isOn: this.realtimeMonitor,
+              controlId: 'options-toggle-realtime',
+              onChange: (value: boolean) => {
                 this.realtimeMonitor = value;
-              }, 'options-toggle-realtime')
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('提取章节图片', '为每个章节生成预览图（占用磁盘与 CPU）',
-              this.chapterImageExtraction, (value: boolean) => {
+            SettingsToggleRow({
+              title: '提取章节图片',
+              subtitle: '为每个章节生成预览图（占用磁盘与 CPU）',
+              isOn: this.chapterImageExtraction,
+              controlId: 'options-toggle-chapter-images',
+              onChange: (value: boolean) => {
                 this.chapterImageExtraction = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('扫描时提取章节图片', '关闭则只在后台任务里做',
-              this.chapterImagesDuringScan, (value: boolean) => {
+            SettingsToggleRow({
+              title: '扫描时提取章节图片',
+              subtitle: '关闭则只在后台任务里做',
+              isOn: this.chapterImagesDuringScan,
+              controlId: 'options-toggle-chapter-scan',
+              onChange: (value: boolean) => {
                 this.chapterImagesDuringScan = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('图片保存到媒体文件夹', '把抓到的图片写回媒体目录，而不是只放在服务器元数据目录',
-              this.saveLocalMetadata, (value: boolean) => {
+            SettingsToggleRow({
+              title: '图片保存到媒体文件夹',
+              subtitle: '把抓到的图片写回媒体目录，而不是只放在服务器元数据目录',
+              isOn: this.saveLocalMetadata,
+              controlId: 'options-toggle-save-local-metadata',
+              onChange: (value: boolean) => {
                 this.saveLocalMetadata = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('自动剧集分组', '按文件名自动把视频归到剧集下',
-              this.seriesGrouping, (value: boolean) => {
+            SettingsToggleRow({
+              title: '自动剧集分组',
+              subtitle: '按文件名自动把视频归到剧集下',
+              isOn: this.seriesGrouping,
+              controlId: 'options-toggle-series-grouping',
+              onChange: (value: boolean) => {
                 this.seriesGrouping = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('使用内嵌标题', '优先使用文件内嵌的标题',
-              this.embeddedTitles, (value: boolean) => {
+            SettingsToggleRow({
+              title: '使用内嵌标题',
+              subtitle: '优先使用文件内嵌的标题',
+              isOn: this.embeddedTitles,
+              controlId: 'options-toggle-embedded-titles',
+              onChange: (value: boolean) => {
                 this.embeddedTitles = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('使用内嵌剧集信息', '优先使用文件内嵌的季/集号',
-              this.embeddedEpisodeInfos, (value: boolean) => {
+            SettingsToggleRow({
+              title: '使用内嵌剧集信息',
+              subtitle: '优先使用文件内嵌的季/集号',
+              isOn: this.embeddedEpisodeInfos,
+              controlId: 'options-toggle-embedded-episodes',
+              onChange: (value: boolean) => {
                 this.embeddedEpisodeInfos = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('显示照片', '把图片文件也作为媒体条目',
-              this.enablePhotos, (value: boolean) => {
+            SettingsToggleRow({
+              title: '显示照片',
+              subtitle: '把图片文件也作为媒体条目',
+              isOn: this.enablePhotos,
+              controlId: 'options-toggle-photos',
+              onChange: (value: boolean) => {
                 this.enablePhotos = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('自动加入合集', '属于同一合集时自动建立合集条目',
-              this.addToCollection, (value: boolean) => {
+            SettingsToggleRow({
+              title: '自动加入合集',
+              subtitle: '属于同一合集时自动建立合集条目',
+              isOn: this.addToCollection,
+              controlId: 'options-toggle-collections',
+              onChange: (value: boolean) => {
                 this.addToCollection = value;
-              })
+                this.touch();
+              }
+            })
           }
           .width('100%')
         }
@@ -897,25 +941,49 @@ struct LibraryOptionsPage {
         // ── 字幕 ─────────────────────────────────────────────
         SectionCard({ title: '字幕', icon: $r('sys.symbol.message'), showHeaderIcon: true }) {
           Column() {
-            this.ToggleCell('有内嵌字幕时跳过下载', '已经内嵌了字幕就不再下载外挂字幕',
-              this.skipIfEmbeddedSubtitles, (value: boolean) => {
+            SettingsToggleRow({
+              title: '有内嵌字幕时跳过下载',
+              subtitle: '已经内嵌了字幕就不再下载外挂字幕',
+              isOn: this.skipIfEmbeddedSubtitles,
+              controlId: 'options-toggle-skip-embedded-subs',
+              onChange: (value: boolean) => {
                 this.skipIfEmbeddedSubtitles = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('音轨匹配时跳过下载', '按音频语言判断是否还需要字幕',
-              this.skipIfAudioMatches, (value: boolean) => {
+            SettingsToggleRow({
+              title: '音轨匹配时跳过下载',
+              subtitle: '按音频语言判断是否还需要字幕',
+              isOn: this.skipIfAudioMatches,
+              controlId: 'options-toggle-skip-audio-match',
+              onChange: (value: boolean) => {
                 this.skipIfAudioMatches = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('只下载完美匹配的字幕', '关闭后允许下载相似匹配的字幕',
-              this.requirePerfectSubtitleMatch, (value: boolean) => {
+            SettingsToggleRow({
+              title: '只下载完美匹配的字幕',
+              subtitle: '关闭后允许下载相似匹配的字幕',
+              isOn: this.requirePerfectSubtitleMatch,
+              controlId: 'options-toggle-perfect-subs',
+              onChange: (value: boolean) => {
                 this.requirePerfectSubtitleMatch = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('字幕保存到媒体文件夹', '把字幕文件写回媒体目录',
-              this.saveSubtitlesWithMedia, (value: boolean) => {
+            SettingsToggleRow({
+              title: '字幕保存到媒体文件夹',
+              subtitle: '把字幕文件写回媒体目录',
+              isOn: this.saveSubtitlesWithMedia,
+              controlId: 'options-toggle-save-subs',
+              onChange: (value: boolean) => {
                 this.saveSubtitlesWithMedia = value;
-              })
+                this.touch();
+              }
+            })
 
             if (this.subtitleFetchers.length > 0) {
               Divider().color(this.colors().divider).strokeWidth(0.5)

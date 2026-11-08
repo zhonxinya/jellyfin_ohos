@@ -26,6 +26,8 @@ export struct EpisodeCard {
   @State private focusedRing: boolean = false;
   /** 卡片宽度；剧照高度按 16:9 由宽度推出 */
   @Prop cardWidth: number = 176;
+  /** 焦点 id：详情页在分集列表重建后按它回焦 */
+  @Prop controlId: string = '';
   onTap: (item: MediaItem) => void = (_item: MediaItem) => {};
 
   private colors(): ThemeColors {
@@ -114,6 +116,7 @@ export struct EpisodeCard {
     .padding(0)
     .backgroundColor(Color.Transparent)
     .borderRadius(ThemeConstants.CARD_RADIUS)
+    .id(this.controlId)
     // 可聚焦：遥控器光标要能停在剧集卡上（电视形态）
     .focusable(true)
     .border({

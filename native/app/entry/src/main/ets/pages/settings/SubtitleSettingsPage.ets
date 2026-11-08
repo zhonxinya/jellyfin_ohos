@@ -199,6 +199,18 @@ export struct SubtitleSettingsPage {
     SessionStore.saveSession(JellyfinNative.getSession());
   }
 
+  /**
+   * 选文本颜色。色块的 ForEach key 带选中态（不带的话选中描边不会移动），
+   * 选择后色块会重建，重建完成再把焦点还给刚选的色块。
+   */
+  private pickTextColor(color: string): void {
+    this.textColor = color;
+    this.saveLocal('subtitleTextColor', color);
+    setTimeout(() => {
+      TvMode.requestFocus(this.getUIContext(), `swatch-${color}`);
+    }, 120);
+  }
+
   private async saveServerField(patch: Record<string, Object>): Promise<void> {
     if (this.saving) {
       return;
@@ -449,13 +461,11 @@ export struct SubtitleSettingsPage {
                             }
                           })
                           .onClick(() => {
-                            this.textColor = color;
-                            this.saveLocal('subtitleTextColor', color);
+                            this.pickTextColor(color);
                           })
                           .onKeyEvent((event: KeyEvent) => {
                             if (TvMode.handleConfirmKey(event, () => {
-                              this.textColor = color;
-                              this.saveLocal('subtitleTextColor', color);
+                              this.pickTextColor(color);
                             })) {
                               event.stopPropagation();
                             }
@@ -472,7 +482,8 @@ export struct SubtitleSettingsPage {
                         this.saveLocal('subtitleTextColor', color);
                       }
                     })
-                  }, (color: string) => color)
+                  }, (color: string) =>
+                    `${color}_${this.textColor === color ? 1 : 0}`)
                 }
                 .width('100%')
                 Text(`\u5f53\u524d\u503c\uff1a${this.textColor}`)

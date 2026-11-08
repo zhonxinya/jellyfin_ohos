@@ -252,6 +252,17 @@ struct HomeSettingsPage {
     this.actionMessage = '';
   }
 
+  /**
+   * 排序行的 ForEach key 带位置（不带上移/下移后行内容不刷新），移动会重建整行、
+   * 旧焦点节点销毁；移完把焦点还给同一方向按钮，否则遥控器会掉回页头。
+   */
+  private moveAndRefocus(id: string, index: number, delta: number): void {
+    this.move(index, delta);
+    setTimeout(() => {
+      TvMode.requestFocus(this.getUIContext(), `${delta < 0 ? 'order-up' : 'order-down'}-${id}`);
+    }, 120);
+  }
+
   private contains(list: string[], id: string): boolean {
     return list.indexOf(id) >= 0;
   }
@@ -352,6 +363,7 @@ struct HomeSettingsPage {
        * 系统符号里没有 chevron_up（只有 chevron_down），所以直接用箭头字形。
        */
       Button('▲')
+        .id(`order-up-${id}`)
         .fontSize(ThemeConstants.META_SMALL)
         .fontColor(index === 0 ? this.colors().textTertiary : this.colors().brandPrimary)
         .backgroundColor(Color.Transparent)
@@ -372,16 +384,17 @@ struct HomeSettingsPage {
           }
         })
         .onClick(() => {
-          this.move(index, -1);
+          this.moveAndRefocus(id, index, -1);
         })
         .onKeyEvent((event: KeyEvent) => {
           if (TvMode.handleConfirmKey(event, () => {
-            this.move(index, -1);
+            this.moveAndRefocus(id, index, -1);
           })) {
             event.stopPropagation();
           }
         })
       Button('▼')
+        .id(`order-down-${id}`)
         .fontSize(ThemeConstants.META_SMALL)
         .fontColor(index === this.ordered.length - 1
           ? this.colors().textTertiary : this.colors().brandPrimary)
@@ -404,11 +417,11 @@ struct HomeSettingsPage {
           }
         })
         .onClick(() => {
-          this.move(index, 1);
+          this.moveAndRefocus(id, index, 1);
         })
         .onKeyEvent((event: KeyEvent) => {
           if (TvMode.handleConfirmKey(event, () => {
-            this.move(index, 1);
+            this.moveAndRefocus(id, index, 1);
           })) {
             event.stopPropagation();
           }
