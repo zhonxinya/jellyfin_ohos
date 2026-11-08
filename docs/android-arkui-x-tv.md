@@ -258,6 +258,42 @@ DOWN 键交给下面的列表/按钮，否则遥控器会卡在输入框里。
 两段开关与输入框，焦点环与滚动跟随；BACK 关闭弹层、页面不弹出、光标回到「编辑」。
 `LibrariesAdminPage` 的重命名弹层同样验证了 BACK 收弹层 + 回焦「重命名」。
 
+### "值改了画面不变"：`@Builder` 参数与 ForEach 稳定 key 的坑（2026-11 真机）
+
+电视走查时反复出现"状态明明改了、界面不动、再按又回到原样"，根因是同一个：
+**ArkUI 只在首次构建时给 `@Builder` 传参；ForEach 的 key 不变时也不重跑 item 构建函数。**
+两种写法都会让界面（以及后续回调算出的新值）永久停在旧值。
+
+1. **`@Builder` 参数按值传入、只求值一次**。`SubtitleSettingsPage` 的 `PickerRow(title,
+   displayValue, ...)` 把它改成 `@Component SubtitlePickerRow` + `@Prop displayValue` 后
+   才随父级刷新。判据：父级 `@State` 变了、`Text` 还是旧字符串，就是这个问题。
+   跨行复用的、依赖状态的设置行一律用 `@Component`，不要用 `@Builder` 省事。
+2. **ForEach 用稳定 key 保焦点，就要接受 item 不重建**。`PluginRepositoriesPage` 与
+   `HomeSettingsPage` 的弹层都用 `key = url / id`（换 key 会销毁焦点层、焦点掉进输入框），
+   结果行里的 `@Prop toggleOn` / `@Prop checked` 停在首次值：
+   - 仓库开关第一次按下把 `false` 传给页面，第二次仍用旧的 `toggleOn=true` 算出 `false`
+     再传一遍 —— 开关永远关不掉、"有未保存的修改"也一直不消；
+   - 多选行同理，`!this.checked` 恒为同一个值，勾不上也取消不掉。
+   修法分两种，选哪个取决于状态归谁：
+   - **状态在子对象上**：`@Observed class RepoEntry` + 行组件 `@ObjectLink repo`，
+     行内直接改字段，只有这一行重绘、焦点不丢；页面再 `this.repos = this.repos.slice()`
+     换一次数组引用，让 `isDirty()`/保存按钮这些页面级表达式重算。
+   - **状态在页面数组里**：行内留 `@State checkedLocal` 镜像，`aboutToAppear` 从 `@Prop`
+     初始化，确定键/点击走同一个 `flip()`（先改镜像→立即重绘，再把新值交给页面）。
+     弹层关闭即销毁、重开重建，不会积累脏镜像。
+
+配套的两条确定键结论（v1001118 起）：`TvMode.handleConfirmKey` **只认 `KeyType.Down`** ——
+一次 `DPAD_CENTER` 会依次送来 `2016/0`、`2016/3`、`2016/1`，按 `type !== Up` 判断会执行两次
+（循环选择跳两格、开关连按两次等于没按）；而 `ENTER`（2054，依次 `3/1`）由平台转成默认点击，
+走 `onClick`，`DPAD_CENTER` 不会走 `onClick`，所以焦点层的两条路径都要接、且不能互相重复。
+滚动容器用 `.layoutWeight(1)` 而不是 `.height('100%')`，否则焦点自动滚动会把行对齐到视口外。
+
+已上机验证（TCL m7642，v1001136，adb 键值）：插件仓库开关一次一档
+（开→关并出现"有未保存的修改"→开并回到"与服务器一致"），首页多选弹层勾选/取消各一次生效、
+焦点与"完成"回焦均正常；字幕 PickerRow 在 v1001134 验证为每次一格、开关行单次切换。
+
+
+
 ### 从压栈页返回后的焦点恢复
 
 详情页/播放页等压栈期间，下层页面的焦点节点会失活，`router.back()` 回来后若没有落点，
@@ -307,10 +343,14 @@ DOWN 键交给下面的列表/按钮，否则遥控器会卡在输入框里。
   逐个 `.id(...)` + `onKeyEvent`，按真实的从上到下顺序串成 `handleInputVerticalNav(prev, next)`，
   最后一环落到页面「保存」按钮。`prevIsButton/nextIsButton` 现在只用于标注两侧控件类型；
   实现上文本→文本与文本→按钮都走 `handOffFromInput`（软键盘未收时直接 `requestFocus` 会失败）。
-- **仍有 `Button({type}) { 子节点 }` 整行未换成焦点层**：`AdminHubPage`、`PluginRepositoriesPage`、
-  `SubtitleSettingsPage`、`HomeSettingsPage` 的卡片/设置行还是这种根节点（弹层内的 `UsersPage`
-  两处已改）。按 `SettingCell` / `UsersPage.ToggleRow` 的透明标签按钮方案迁移前，不要假定它们
-  在电视上可聚焦；后续逐页 `uiautomator dump` 看 `focused` 归属再决定。
+- **整行 `Button({type}) { 子节点 }` 已并到焦点层（2026-11）**：`AdminHubPage`、
+  `PluginRepositoriesPage`、`SubtitleSettingsPage`、`HomeSettingsPage` 的卡片/设置行统一走
+  `SettingCell` 或同款"视觉层 + 透明 `Button(' ')`"结构；上机验证了焦点环、确定键、
+  Picker 循环与多选勾选。
+- **同类的 `@Builder` 取值行还没审计完**：`ControlsSettingsPage.SwitchRow(isOn)` 与
+  `UsersPage.SwitchRowBody(label, on)` 仍按值接收状态（见上文「值改了画面不变」）。
+  `UsersPage` 的行在 ForEach 里、`ControlsSettingsPage` 在条件块里，都可能出现开关图形不刷新；
+  迁移到 `@Component + @Prop`（或 `@Observed/@ObjectLink`）后需逐页上机确认。
 - **输入框之间仍偶发失败**：软键盘打开时 `requestFocus` 另一个 `TextInput` 在 ArkUI-X Android 上
   会抛 `150003` 或返回 false，`handOffFromInput` 的 40/220/600ms 重试只能缓解；
   真机上表现为"新输入框要再按一次 DOWN 才进得去"。属平台限制，未找到稳定规避手段。

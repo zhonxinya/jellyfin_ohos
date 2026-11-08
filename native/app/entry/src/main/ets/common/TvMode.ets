@@ -360,7 +360,9 @@ export class TvMode {
    * INTENTION_SELECT 意图，ArkUI-X 的 Android 桥（KeyCodeToAceKeyCode）只翻译键码、不填意图，
    * 于是引擎收到了键却走不到 OnClick —— 电视上表现为"方向键能把光标挪到按钮上，按确定没反应"。
    *
-   * 只认 DPAD_CENTER：ENTER / NUMPAD_ENTER / SPACE 引擎自己会激活，这里再拦就变成点两次。
+   * 只认 DPAD_CENTER 的 **Down** 事件：ENTER / NUMPAD_ENTER / SPACE 引擎自己会激活，这里再拦就变成
+   * 点两次；同一个 DPAD_CENTER 一次按键在 ArkUI-X 上会依次送来 type=0、3、1 三个事件
+   * （实测：只判 `!== Up` 会让动作执行两遍 —— 循环选择跳两格、开关互相抵消）。
    * 不按 isTv() 过滤：这个键本来就是"遥控器/键盘确定键"，触屏设备上不会出现；
    * 万一设备形态判错，也不该让用户失去确定键。
    *
@@ -368,7 +370,7 @@ export class TvMode {
    * @returns true 表示已消费，调用方应在 onKeyEvent 里 stopPropagation
    */
   static handleConfirmKey(event: KeyEvent, action: () => void): boolean {
-    if (!TvMode.isKeyPress(event) || event.keyCode !== TvMode.KEY_DPAD_CENTER) {
+    if (event.type !== KeyType.Down || event.keyCode !== TvMode.KEY_DPAD_CENTER) {
       return false;
     }
     action();

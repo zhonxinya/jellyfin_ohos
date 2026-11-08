@@ -223,82 +223,6 @@ export struct SubtitleSettingsPage {
     }
   }
 
-  /** Flutter PopupMenu 行：标题 + 当前值副标题 + Select */
-  @Builder
-  PickerRow(title: string, displayValue: string, options: SelectEntry[],
-    selectedIndex: number, onPick: (entry: SelectEntry) => void) {
-    // 根用 `Button`：行容器 `.focusable(true)` 在本平台登记不进焦点树（同 SettingCell）
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Row() {
-        Column({ space: 2 }) {
-          Text(title)
-            .fontSize(ThemeConstants.BODY_MEDIUM)
-            .fontColor(this.colors().textPrimary)
-          Text(displayValue)
-            .fontSize(ThemeConstants.LABEL_SMALL)
-            .fontColor(this.colors().textSecondary)
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-        Select([{ value: displayValue }] as SelectOption[])
-          .fontColor(this.colors().textPrimary)
-          .height(36)
-          // 遥控器确定键打不开 Select 的弹层（ArkUI-X 不把 DPAD_CENTER 转成点击），
-          // 焦点交给整行，确定键改为循环切换取值（电视上最直接的单值选择方式）
-          .focusable(false)
-          .onSelect((index: number, _v: string) => {
-            if (index >= 0 && index < options.length) {
-              onPick(options[index]);
-            }
-          })
-      }
-      .width('100%')
-    }
-    .width('100%')
-    .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-    .backgroundColor(Color.Transparent)
-    .focusable(true)
-    .border({
-      width: this.focusKey === `picker-${title}` ? TvMode.focusRingWidth() : 0,
-      color: this.colors().brandPrimary,
-      radius: 8
-    })
-    .onFocus(() => {
-      this.focusKey = `picker-${title}`;
-    })
-    .onBlur(() => {
-      if (this.focusKey === `picker-${title}`) {
-        this.focusKey = '';
-      }
-    })
-    .onKeyEvent((event: KeyEvent) => {
-      if (TvMode.handleConfirmKey(event, () => {
-        if (options.length > 0) {
-          onPick(options[(selectedIndex + 1) % options.length]);
-        }
-      })) {
-        event.stopPropagation();
-      }
-    })
-  }
-
-  /** 开关行走 `SettingCell`：`Row().focusable(true)` 在本平台进不了焦点树。 */
-  @Builder
-  SwitchRow(title: string, subtitle: string, isOn: boolean, onChange: (v: boolean) => void) {
-    SettingCell({
-      title: title,
-      subtitle: subtitle,
-      showToggle: true,
-      toggleOn: isOn,
-      controlId: `subtitle-${title}`,
-      onToggle: (v: boolean) => {
-        onChange(v);
-      }
-    })
-  }
-
   /** Flutter _SettingCard 头部 */
   @Builder
   CardHead(iconRes: Resource, title: string) {
@@ -344,20 +268,28 @@ export struct SubtitleSettingsPage {
             // 字幕卡
             Column() {
               this.CardHead($r('sys.symbol.doc_text'), '\u5b57\u5e55')
-              this.PickerRow('\u9996\u9009\u5b57\u5e55\u8bed\u8a00',
-                labelOf(SUBTITLE_LANGUAGES, this.subtitleLanguage), SUBTITLE_LANGUAGES,
-                indexOfValue(SUBTITLE_LANGUAGES, this.subtitleLanguage), (entry: SelectEntry) => {
+              SubtitlePickerRow({
+                title: '\u9996\u9009\u5b57\u5e55\u8bed\u8a00',
+                displayValue: labelOf(SUBTITLE_LANGUAGES, this.subtitleLanguage),
+                options: SUBTITLE_LANGUAGES,
+                selectedIndex: indexOfValue(SUBTITLE_LANGUAGES, this.subtitleLanguage),
+                onPick: (entry: SelectEntry) => {
                   this.subtitleLanguage = entry.value;
                   this.saveServerField({ 'SubtitleLanguagePreference': entry.value });
-                })
+                }
+              })
               Divider().color(this.colors().divider).strokeWidth(1)
               Column() {
-                this.PickerRow('\u5b57\u5e55\u6a21\u5f0f',
-                  labelOf(SUBTITLE_MODES, this.subtitleMode), SUBTITLE_MODES,
-                  indexOfValue(SUBTITLE_MODES, this.subtitleMode), (entry: SelectEntry) => {
+                SubtitlePickerRow({
+                  title: '\u5b57\u5e55\u6a21\u5f0f',
+                  displayValue: labelOf(SUBTITLE_MODES, this.subtitleMode),
+                  options: SUBTITLE_MODES,
+                  selectedIndex: indexOfValue(SUBTITLE_MODES, this.subtitleMode),
+                  onPick: (entry: SelectEntry) => {
                     this.subtitleMode = entry.value;
                     this.saveServerField({ 'SubtitleMode': entry.value });
-                  })
+                  }
+                })
                 Text('\u5b57\u5e55\u5c06\u57fa\u4e8e\u5185\u5d4c\u5143\u6570\u636e\u4e2d\u7684\u300c\u9ed8\u8ba4\u300d\u6807\u5fd7\u548c\u300c\u5f3a\u5236\u300d\u6807\u5fd7\u6765\u8f7d\u5165\u3002\u5f53\u591a\u4e2a\u9009\u9879\u53ef\u7528\u65f6\uff0c\u5c06\u6839\u636e\u8bed\u8a00\u504f\u597d\u51b3\u5b9a\u3002')
                   .fontSize(ThemeConstants.LABEL_SMALL)
                   .fontColor(this.colors().textSecondary)
@@ -367,32 +299,52 @@ export struct SubtitleSettingsPage {
               .width('100%')
               .padding({ bottom: 6 })
               Divider().color(this.colors().divider).strokeWidth(1)
-              this.SwitchRow('\u8bb0\u4f4f\u5b57\u5e55\u9009\u62e9', '\u81ea\u52a8\u9009\u62e9\u4e0a\u6b21\u4f7f\u7528\u7684\u5b57\u5e55',
-                this.rememberSubtitleSelections, (v: boolean) => {
+              SettingCell({
+                title: '\u8bb0\u4f4f\u5b57\u5e55\u9009\u62e9',
+                subtitle: '\u81ea\u52a8\u9009\u62e9\u4e0a\u6b21\u4f7f\u7528\u7684\u5b57\u5e55',
+                showToggle: true,
+                toggleOn: this.rememberSubtitleSelections,
+                controlId: 'subtitle-\u8bb0\u4f4f\u5b57\u5e55\u9009\u62e9',
+                onToggle: (v: boolean) => {
                   this.rememberSubtitleSelections = v;
                   this.saveServerField({ 'RememberSubtitleSelections': v });
-                })
+                }
+              })
               Divider().color(this.colors().divider).strokeWidth(1)
-              this.PickerRow('\u70e7\u5f55\u5b57\u5e55',
-                labelOf(BURN_MODES, this.burnMode), BURN_MODES,
-                indexOfValue(BURN_MODES, this.burnMode), (entry: SelectEntry) => {
+              SubtitlePickerRow({
+                title: '\u70e7\u5f55\u5b57\u5e55',
+                displayValue: labelOf(BURN_MODES, this.burnMode),
+                options: BURN_MODES,
+                selectedIndex: indexOfValue(BURN_MODES, this.burnMode),
+                onPick: (entry: SelectEntry) => {
                   this.burnMode = entry.value;
                   this.saveLocal('subtitleBurnMode', entry.value);
-                })
+                }
+              })
               Divider().color(this.colors().divider).strokeWidth(1)
-              this.SwitchRow('\u5b9e\u9a8c\u6027 PGS \u5b57\u5e55\u6e32\u67d3',
-                '\u5728\u5ba2\u6237\u7aef\u6e32\u67d3 PGS \u5b57\u5e55\uff0c\u800c\u4e0d\u662f\u70e7\u5f55\u5b57\u5e55\u3002\u8fd9\u4ee5\u964d\u4f4e\u5ba2\u6237\u7aef\u6e32\u67d3\u6027\u80fd\u4e3a\u4ee3\u4ef7\u6765\u907f\u514d\u670d\u52a1\u5668\u7aef\u8f6c\u7801\u3002',
-                this.renderPgs, (v: boolean) => {
+              SettingCell({
+                title: '\u5b9e\u9a8c\u6027 PGS \u5b57\u5e55\u6e32\u67d3',
+                subtitle: '\u5728\u5ba2\u6237\u7aef\u6e32\u67d3 PGS \u5b57\u5e55\uff0c\u800c\u4e0d\u662f\u70e7\u5f55\u5b57\u5e55\u3002\u8fd9\u4ee5\u964d\u4f4e\u5ba2\u6237\u7aef\u6e32\u67d3\u6027\u80fd\u4e3a\u4ee3\u4ef7\u6765\u907f\u514d\u670d\u52a1\u5668\u7aef\u8f6c\u7801\u3002',
+                showToggle: true,
+                toggleOn: this.renderPgs,
+                controlId: 'subtitle-\u5b9e\u9a8c\u6027 PGS \u5b57\u5e55\u6e32\u67d3',
+                onToggle: (v: boolean) => {
                   this.renderPgs = v;
                   this.saveLocal('subtitleRenderPgs', v);
-                })
+                }
+              })
               Divider().color(this.colors().divider).strokeWidth(1)
-              this.SwitchRow('\u8f6c\u7801\u65f6\u603b\u662f\u70e7\u5f55\u5b57\u5e55',
-                '\u5f53\u8f6c\u7801\u89e6\u53d1\u65f6\u70e7\u5f55\u6240\u6709\u5b57\u5e55\u3002\u8fd9\u6837\u53ef\u4ee5\u4fdd\u8bc1\u8f6c\u7801\u540e\u7684\u5b57\u5e55\u540c\u6b65\uff0c\u4f46\u8f6c\u7801\u901f\u5ea6\u4f1a\u964d\u4f4e\u3002',
-                this.alwaysBurnWhenTranscoding, (v: boolean) => {
+              SettingCell({
+                title: '\u8f6c\u7801\u65f6\u603b\u662f\u70e7\u5f55\u5b57\u5e55',
+                subtitle: '\u5f53\u8f6c\u7801\u89e6\u53d1\u65f6\u70e7\u5f55\u6240\u6709\u5b57\u5e55\u3002\u8fd9\u6837\u53ef\u4ee5\u4fdd\u8bc1\u8f6c\u7801\u540e\u7684\u5b57\u5e55\u540c\u6b65\uff0c\u4f46\u8f6c\u7801\u901f\u5ea6\u4f1a\u964d\u4f4e\u3002',
+                showToggle: true,
+                toggleOn: this.alwaysBurnWhenTranscoding,
+                controlId: 'subtitle-\u8f6c\u7801\u65f6\u603b\u662f\u70e7\u5f55\u5b57\u5e55',
+                onToggle: (v: boolean) => {
                   this.alwaysBurnWhenTranscoding = v;
                   this.saveLocal('alwaysBurnInSubtitleWhenTranscoding', v);
-                })
+                }
+              })
             }
             .width('100%')
             .padding({ bottom: 8 })
@@ -410,33 +362,49 @@ export struct SubtitleSettingsPage {
                 .fontColor(this.colors().textSecondary)
                 .padding({ left: 16, right: 16, top: 4, bottom: 8 })
                 .width('100%')
-              this.PickerRow('\u5b57\u5e55\u6837\u5f0f',
-                labelOf(STYLING_OPTIONS, this.styling), STYLING_OPTIONS,
-                indexOfValue(STYLING_OPTIONS, this.styling), (entry: SelectEntry) => {
+              SubtitlePickerRow({
+                title: '\u5b57\u5e55\u6837\u5f0f',
+                displayValue: labelOf(STYLING_OPTIONS, this.styling),
+                options: STYLING_OPTIONS,
+                selectedIndex: indexOfValue(STYLING_OPTIONS, this.styling),
+                onPick: (entry: SelectEntry) => {
                   this.styling = entry.value;
                   this.saveLocal('subtitleStyling', entry.value);
-                })
+                }
+              })
               Divider().color(this.colors().divider).strokeWidth(1)
-              this.PickerRow('\u6587\u672c\u5927\u5c0f',
-                labelOf(TEXT_SIZES, this.textSize), TEXT_SIZES,
-                indexOfValue(TEXT_SIZES, this.textSize), (entry: SelectEntry) => {
+              SubtitlePickerRow({
+                title: '\u6587\u672c\u5927\u5c0f',
+                displayValue: labelOf(TEXT_SIZES, this.textSize),
+                options: TEXT_SIZES,
+                selectedIndex: indexOfValue(TEXT_SIZES, this.textSize),
+                onPick: (entry: SelectEntry) => {
                   this.textSize = entry.value;
                   this.saveLocal('subtitleTextSize', entry.value);
-                })
+                }
+              })
               Divider().color(this.colors().divider).strokeWidth(1)
-              this.PickerRow('\u6587\u672c\u7c97\u7ec6',
-                labelOf(TEXT_WEIGHTS, this.textWeight), TEXT_WEIGHTS,
-                indexOfValue(TEXT_WEIGHTS, this.textWeight), (entry: SelectEntry) => {
+              SubtitlePickerRow({
+                title: '\u6587\u672c\u7c97\u7ec6',
+                displayValue: labelOf(TEXT_WEIGHTS, this.textWeight),
+                options: TEXT_WEIGHTS,
+                selectedIndex: indexOfValue(TEXT_WEIGHTS, this.textWeight),
+                onPick: (entry: SelectEntry) => {
                   this.textWeight = entry.value;
                   this.saveLocal('subtitleTextWeight', entry.value);
-                })
+                }
+              })
               Divider().color(this.colors().divider).strokeWidth(1)
-              this.PickerRow('\u5b57\u4f53',
-                labelOf(FONT_OPTIONS, this.font), FONT_OPTIONS,
-                indexOfValue(FONT_OPTIONS, this.font), (entry: SelectEntry) => {
+              SubtitlePickerRow({
+                title: '\u5b57\u4f53',
+                displayValue: labelOf(FONT_OPTIONS, this.font),
+                options: FONT_OPTIONS,
+                selectedIndex: indexOfValue(FONT_OPTIONS, this.font),
+                onPick: (entry: SelectEntry) => {
                   this.font = entry.value;
                   this.saveLocal('subtitleFont', entry.value);
-                })
+                }
+              })
               Divider().color(this.colors().divider).strokeWidth(1)
 
               // 文本颜色色块
@@ -446,8 +414,8 @@ export struct SubtitleSettingsPage {
                   .fontColor(this.colors().textPrimary)
                 Flex({ wrap: FlexWrap.Wrap }) {
                   ForEach(TEXT_COLORS, (color: string) => {
-                    // 根用 `Button`：`Column().focusable(true)` 在本平台登记不进焦点树
-                    Button({ type: ButtonType.Normal, stateEffect: false }) {
+                    // 色块 = 视觉层 + 电视焦点层（24~32vp 固定尺寸，无需测量）
+                    Stack({ alignContent: Alignment.Center }) {
                       Column()
                         .width(32)
                         .height(32)
@@ -457,40 +425,53 @@ export struct SubtitleSettingsPage {
                           width: this.textColor === color ? 3 : 1,
                           color: this.textColor === color ? this.colors().brandPrimary : this.colors().divider
                         })
+                      if (TvMode.isTv()) {
+                        // 选中态边框是 3vp 品牌色；焦点环用 textPrimary 区分
+                        Button(' ')
+                          .id(`swatch-${color}`)
+                          .width(32)
+                          .height(32)
+                          .backgroundColor(Color.Transparent)
+                          .borderRadius(16)
+                          // 与 SettingCell 一致：显式 focusable，否则确定键不会走到 onClick
+                          .focusable(true)
+                          .border({
+                            width: this.focusKey === `swatch-${color}` ? TvMode.focusRingWidth() : 0,
+                            color: this.colors().textPrimary,
+                            radius: 16
+                          })
+                          .onFocus(() => {
+                            this.focusKey = `swatch-${color}`;
+                          })
+                          .onBlur(() => {
+                            if (this.focusKey === `swatch-${color}`) {
+                              this.focusKey = '';
+                            }
+                          })
+                          .onClick(() => {
+                            this.textColor = color;
+                            this.saveLocal('subtitleTextColor', color);
+                          })
+                          .onKeyEvent((event: KeyEvent) => {
+                            if (TvMode.handleConfirmKey(event, () => {
+                              this.textColor = color;
+                              this.saveLocal('subtitleTextColor', color);
+                            })) {
+                              event.stopPropagation();
+                            }
+                          })
+                      }
                     }
-                      .width(32)
-                      .height(32)
-                      .padding(0)
-                      .backgroundColor(Color.Transparent)
-                      .borderRadius(16)
-                      .margin({ right: 8, bottom: 8 })
-                      .focusable(true)
-                      // 选中态边框是 3vp 品牌色；焦点环画在外圈，用 textPrimary 区分
-                      .border({
-                        width: this.focusKey === `swatch-${color}` ? TvMode.focusRingWidth() : 0,
-                        color: this.colors().textPrimary,
-                        radius: 16
-                      })
-                      .onFocus(() => {
-                        this.focusKey = `swatch-${color}`;
-                      })
-                      .onBlur(() => {
-                        if (this.focusKey === `swatch-${color}`) {
-                          this.focusKey = '';
-                        }
-                      })
-                      .onClick(() => {
+                    .width(32)
+                    .height(32)
+                    .margin({ right: 8, bottom: 8 })
+                    // 手机没有焦点层，整块照旧可点
+                    .onClick(() => {
+                      if (!TvMode.isTv()) {
                         this.textColor = color;
                         this.saveLocal('subtitleTextColor', color);
-                      })
-                      .onKeyEvent((event: KeyEvent) => {
-                        if (TvMode.handleConfirmKey(event, () => {
-                          this.textColor = color;
-                          this.saveLocal('subtitleTextColor', color);
-                        })) {
-                          event.stopPropagation();
-                        }
-                      })
+                      }
+                    })
                   }, (color: string) => color)
                 }
                 .width('100%')
@@ -503,12 +484,16 @@ export struct SubtitleSettingsPage {
               .alignItems(HorizontalAlign.Start)
               Divider().color(this.colors().divider).strokeWidth(1)
 
-              this.PickerRow('\u5b57\u4f53\u63cf\u8fb9',
-                labelOf(DROP_SHADOWS, this.dropShadow), DROP_SHADOWS,
-                indexOfValue(DROP_SHADOWS, this.dropShadow), (entry: SelectEntry) => {
+              SubtitlePickerRow({
+                title: '\u5b57\u4f53\u63cf\u8fb9',
+                displayValue: labelOf(DROP_SHADOWS, this.dropShadow),
+                options: DROP_SHADOWS,
+                selectedIndex: indexOfValue(DROP_SHADOWS, this.dropShadow),
+                onPick: (entry: SelectEntry) => {
                   this.dropShadow = entry.value;
                   this.saveLocal('subtitleDropShadow', entry.value);
-                })
+                }
+              })
               Divider().color(this.colors().divider).strokeWidth(1)
 
               // 垂直位置 Slider
@@ -583,7 +568,9 @@ export struct SubtitleSettingsPage {
           .alignItems(HorizontalAlign.Center)
         }
         .width('100%')
-        .height('100%')
+        // 不能写 '100%'：PageHeader 已占掉顶部高度，Scroll 视口会越过屏幕底部，
+        // 焦点自动滚动把行对到屏幕外的"视口底" —— 表现就是焦点行被裁掉/看不见
+        .layoutWeight(1)
         .align(Alignment.Top)
         .scrollBar(BarState.Off)
       }
@@ -591,5 +578,89 @@ export struct SubtitleSettingsPage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.colors().pageBackground)
+  }
+}
+
+/**
+ * 一行「标题 + 当前值 + 选择」。
+ *
+ * 为什么是组件而不是页面里的 `@Builder`：`@Builder` 的参数按值传递、只在首次构建时
+ * 求值，父级状态变化不会刷新它（实测：字幕模式改完后行上仍显示旧值，之后再点也没反应）。
+ * 组件用 `@Prop` 才会跟着父级更新。
+ *
+ * 电视上仍走 `SettingCell`（焦点与确定键由它内部的透明标签按钮焦点层承担）；
+ * `Select` 在电视上打不开弹层，换成"值文本 + 确定键循环切换"。
+ * 手机保留原生下拉选择。
+ */
+@Component
+struct SubtitlePickerRow {
+  @Prop title: string = '';
+  @Prop displayValue: string = '';
+  options: SelectEntry[] = [];
+  selectedIndex: number = 0;
+  onPick: (entry: SelectEntry) => void = () => {};
+
+  private colors(): ThemeColors {
+    return AppViewModel.getInstance().colors();
+  }
+
+  /** 用当前显示值反查下标再取下一项：闭包里的旧下标不可靠，值文本是 `@Prop` 总是新的 */
+  private nextEntry(currentLabel: string): SelectEntry {
+    let idx: number = this.selectedIndex;
+    for (let i = 0; i < this.options.length; i++) {
+      if (this.options[i].label === currentLabel) {
+        idx = i;
+        break;
+      }
+    }
+    return this.options[(idx + 1) % this.options.length];
+  }
+
+  build() {
+    Column() {
+      if (TvMode.isTv()) {
+        SettingCell({
+          title: this.title,
+          valueText: this.displayValue,
+          showChevron: true,
+          controlId: `picker-${this.title}`,
+          onTap: (currentLabel: string) => {
+            if (this.options.length > 0) {
+              this.onPick(this.nextEntry(currentLabel));
+            }
+          }
+        })
+      } else {
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          Row() {
+            Column({ space: 2 }) {
+              Text(this.title)
+                .fontSize(ThemeConstants.BODY_MEDIUM)
+                .fontColor(this.colors().textPrimary)
+              Text(this.displayValue)
+                .fontSize(ThemeConstants.LABEL_SMALL)
+                .fontColor(this.colors().textSecondary)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Select([{ value: this.displayValue }] as SelectOption[])
+              .fontColor(this.colors().textPrimary)
+              .height(36)
+              .onSelect((index: number, _v: string) => {
+                if (index >= 0 && index < this.options.length) {
+                  this.onPick(this.options[index]);
+                }
+              })
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+        .backgroundColor(Color.Transparent)
+      }
+    }
+    .width('100%')
   }
 }

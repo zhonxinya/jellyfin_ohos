@@ -38,7 +38,12 @@ export struct SettingCell {
   @Prop controlId: string = '';
   icon: Resource | null = null;
   onToggle: (value: boolean) => void = () => {};
-  onTap: () => void = () => {};
+  /**
+   * 整行点击。**必须带当前值文本**：本平台父组件重渲染不会刷新子组件的普通成员，
+   * 调用方闭包里捕获的旧状态会一直是首次构建时的值（实测：字幕模式循环切换永远只
+   * 跳到同一个选项）。`valueText` 是 `@Prop`，会随父级更新，用它反查当前下标才准确。
+   */
+  onTap: (valueText: string) => void = () => {};
   /** 是否持有遥控器焦点（`stateStyles.focused` 在本平台只加不清，改用显式状态） */
   @State private focused: boolean = false;
   /**
@@ -152,6 +157,8 @@ export struct SettingCell {
           .height(this.bodyHeight)
           .backgroundColor(Color.Transparent)
           .borderRadius(8)
+          // 显式 focusable：与 SettingsTile 保持一致（本平台只有文字标签 Button 进焦点树）
+          .focusable(true)
           .onFocus(() => {
             this.focused = true;
           })
@@ -159,8 +166,12 @@ export struct SettingCell {
             this.focused = false;
           })
           .onClick(() => {
-            if (!this.showToggle) {
-              this.onTap();
+            // 开关行也让确定键/点击生效：电视上 Toggle 在焦点层下面，摸不到；
+            // ENTER 走的是平台默认点击，DPAD_CENTER 走下面的 onKeyEvent，两条路都覆盖
+            if (this.showToggle) {
+              this.onToggle(!this.toggleOn);
+            } else {
+              this.onTap(this.valueText);
             }
           })
           // 遥控器确定键：开关行就地切换，其余行等同点击（ArkUI-X 不把 DPAD_CENTER 交给 onClick）
@@ -169,7 +180,7 @@ export struct SettingCell {
               if (this.showToggle) {
                 this.onToggle(!this.toggleOn);
               } else {
-                this.onTap();
+                this.onTap(this.valueText);
               }
             })) {
               event.stopPropagation();
@@ -182,7 +193,7 @@ export struct SettingCell {
     // 手机端整行可点（电视由上层透明按钮接管，这里不重复触发）
     .onClick(() => {
       if (!TvMode.isTv() && !this.showToggle) {
-        this.onTap();
+        this.onTap(this.valueText);
       }
     })
   }

@@ -432,60 +432,18 @@ struct HomeSettingsPage {
       List({ space: 2 }) {
         ForEach(this.views, (view: ViewEntry) => {
           ListItem() {
-            // 外层 Button：本平台不把 Row 登记为焦点目标
-            Button({ type: ButtonType.Normal, stateEffect: false }) {
-              Row({ space: 8 }) {
-                Column({ space: 2 }) {
-                  Text(view.name)
-                    .fontSize(ThemeConstants.BODY_MEDIUM)
-                    .fontColor(this.colors().textPrimary)
-                  if (view.collectionType.length > 0) {
-                    Text(view.collectionType)
-                      .fontSize(ThemeConstants.META_SMALL)
-                      .fontColor(this.colors().textTertiary)
-                  }
-                }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                Checkbox()
-                  .select(this.contains(this.sheetSelected(), view.id))
-                  .selectedColor(this.colors().brandPrimary)
-                  // 焦点由整行承担：Checkbox 处理不了遥控器确定键
-                  .focusable(false)
-                  .onChange((value: boolean) => {
-                    this.applySheetSelection(view.id, value);
-                  })
-              }
-              .width('100%')
-            }
-            .width('100%')
-            .padding({ top: 8, bottom: 8 })
-            .backgroundColor(Color.Transparent)
-            .focusable(true)
-            .stateStyles({
-            })
-            .border({
-              width: this.focusKey === `sheet-view-${view.id}` ? TvMode.focusRingWidth() : 0,
-              color: this.colors().brandPrimary,
-              radius: 8
-            })
-            .onFocus(() => {
-              this.focusKey = `sheet-view-${view.id}`;
-            })
-            .onBlur(() => {
-              if (this.focusKey === `sheet-view-${view.id}`) {
-                this.focusKey = '';
-              }
-            })
-            .onKeyEvent((event: KeyEvent) => {
-              if (TvMode.handleConfirmKey(event, () => {
-                this.applySheetSelection(view.id, !this.contains(this.sheetSelected(), view.id));
-              })) {
-                event.stopPropagation();
+            HomeViewCheckRow({
+              name: view.name,
+              collectionType: view.collectionType,
+              checked: this.contains(this.sheetSelected(), view.id),
+              controlId: `sheet-view-${view.id}`,
+              onToggle: (value: boolean) => {
+                this.applySheetSelection(view.id, value);
               }
             })
           }
-        }, (view: ViewEntry) => `${view.id}-${this.contains(this.sheetSelected(), view.id) ? 1 : 0}`)
+          // key 只用 id：勾选状态变化时重建行会销毁焦点层，遥控器焦点随之丢失
+        }, (view: ViewEntry) => view.id)
       }
       .width('100%')
       .height(300)
@@ -717,5 +675,123 @@ struct HomeSettingsPage {
     }
     .width('100%')
     .height('100%')
+  }
+}
+
+/**
+ * 多选弹层的一行：名称（+ 合集类型）+ 复选框。
+ *
+ * 电视上视觉层不参与焦点，上面盖透明的 `Button(' ')` 焦点层 —— 本平台只有
+ * 文字标签 Button 会被登记进焦点树，`Button({type}){子节点}` 与可聚焦容器都不行。
+ * 焦点层高度由内容 `onAreaChange` 实测（写 `'100%'` 会撑满 List 视口）。
+ */
+@Component
+struct HomeViewCheckRow {
+  @Prop name: string = '';
+  @Prop collectionType: string = '';
+  @Prop checked: boolean = false;
+  controlId: string = '';
+  onToggle: (value: boolean) => void = () => {};
+  /**
+   * 行内镜像的勾选态。
+   *
+   * ForEach 用 id 当 key（重建行会丢遥控器焦点），代价是 key 不变时 item 不重建、
+   * `@Prop checked` 永远停在本行首次构建的值 —— 直接用 `!this.checked` 会把同一个值
+   * 反复传回页面（实测第二次按确定键等于重设 false，勾不上）。行内自己翻转让显示立即
+   * 正确；弹层关闭即销毁，重开时按父级最新状态重新初始化。
+   */
+  @State private checkedLocal: boolean = false;
+  @State private focused: boolean = false;
+  @State private bodyHeight: number = 0;
+
+  private colors(): ThemeColors {
+    return AppViewModel.getInstance().colors();
+  }
+
+  aboutToAppear(): void {
+    this.checkedLocal = this.checked;
+  }
+
+  /** 电视焦点层的确定键/点击：先翻行内镜像（立即重绘），再把新值交给页面落状态 */
+  private flip(): void {
+    const next: boolean = !this.checkedLocal;
+    this.checkedLocal = next;
+    this.onToggle(next);
+  }
+
+  @Builder
+  RowBody() {
+    Row({ space: 8 }) {
+      Column({ space: 2 }) {
+        Text(this.name)
+          .fontSize(ThemeConstants.BODY_MEDIUM)
+          .fontColor(this.colors().textPrimary)
+        if (this.collectionType.length > 0) {
+          Text(this.collectionType)
+            .fontSize(ThemeConstants.META_SMALL)
+            .fontColor(this.colors().textTertiary)
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      Checkbox()
+        .select(this.checkedLocal)
+        .selectedColor(this.colors().brandPrimary)
+        // 焦点由整行承担：Checkbox 处理不了遥控器确定键
+        .focusable(false)
+        .onChange((value: boolean) => {
+          this.checkedLocal = value;
+          this.onToggle(value);
+        })
+    }
+    .width('100%')
+    .padding({ top: 8, bottom: 8 })
+    .backgroundColor(this.focused ? this.colors().surfacePressed : Color.Transparent)
+    .borderRadius(8)
+    .border({
+      width: this.focused ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: 8
+    })
+    .onAreaChange((_old: Area, now: Area) => {
+      const h: number = Number(now.height);
+      if (h > 0 && Math.abs(h - this.bodyHeight) > 1) {
+        this.bodyHeight = h;
+      }
+    })
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      this.RowBody()
+
+      if (TvMode.isTv()) {
+        Button(' ')
+          .id(this.controlId)
+          .width('100%')
+          .height(this.bodyHeight)
+          .backgroundColor(Color.Transparent)
+          .borderRadius(8)
+          // 与 SettingCell 一致：显式 focusable，否则确定键不会走到 onClick
+          .focusable(true)
+          .onFocus(() => {
+            this.focused = true;
+          })
+          .onBlur(() => {
+            this.focused = false;
+          })
+          .onClick(() => {
+            this.flip();
+          })
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => {
+              this.flip();
+            })) {
+              event.stopPropagation();
+            }
+          })
+      }
+    }
+    .width('100%')
   }
 }
