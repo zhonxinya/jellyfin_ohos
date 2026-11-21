@@ -141,6 +141,8 @@ struct DetailPage {
   @State private playlistItems: MediaItem[] = [];
   @State private playlistName: string = '';
   @State private playlistMessage: string = '';
+  /** 播放列表行实测高度（焦点层透明按钮用，见 PlaylistSheet） */
+  @State private playlistRowHeight: number = 0;
   @State private favoriting: boolean = false;
 
   aboutToAppear(): void {
@@ -1127,45 +1129,68 @@ struct DetailPage {
         List({ space: 4 }) {
           ForEach(this.playlistItems, (playlist: MediaItem) => {
             ListItem() {
-              // 根用 `Button`：`Text().focusable(true)` 在本平台登记不进焦点树
-              Button({ type: ButtonType.Normal, stateEffect: false }) {
-                Text(playlist.name)
+              /*
+               * 叠层结构（同 PlayOptionsSheet 的强制转码行、UserSwitchRow、TrackRow）：
+               * bindSheet 内容在 Android 侧是独立 APPLICATION_PANEL 子窗口，
+               * `Button({type}) { 子节点 }` 在弹层里不登记进焦点树
+               * （v1001085 转码行、UsersPage 编辑弹层两次实测），所以视觉行不参与焦点，
+               * 上面盖透明**标签**按钮承担焦点/确定键，并登记 id（弹层内
+               * requestFocus 只能按 id 直达，见 docs「弹层关闭后焦点失效」）。
+               */
+              Stack({ alignContent: Alignment.TopStart }) {
+                // ① 视觉层
+                Row() {
+                  Text(playlist.name)
+                    .fontSize(ThemeConstants.BODY_MEDIUM)
+                    .fontColor(this.colors().textPrimary)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .width('100%')
+                .padding({ top: 10, bottom: 10 })
+                .borderRadius(ThemeConstants.CHIP_RADIUS)
+                .onAreaChange((_old: Area, now: Area) => {
+                  // 焦点层不能用 '100%'（List 里会解析成整个列表视口，同 SettingCell 在 Scroll 的坑）
+                  const h: number = Number(now.height);
+                  if (h > 0 && Math.abs(h - this.playlistRowHeight) > 1) {
+                    this.playlistRowHeight = h;
+                  }
+                })
+
+                // ② 焦点层：透明标签按钮
+                Button(' ')
+                  .id(`sheet-pl-${playlist.id}`)
                   .width('100%')
-                  .fontSize(ThemeConstants.BODY_MEDIUM)
-                  .fontColor(this.colors().textPrimary)
+                  .height(this.playlistRowHeight > 0 ? this.playlistRowHeight : TvMode.sz(44))
+                  .padding({ left: 0, right: 0 })
+                  .backgroundColor(Color.Transparent)
+                  .borderRadius(ThemeConstants.CHIP_RADIUS)
+                  .border({
+                    width: this.focusKey === `sheet-pl-${playlist.id}` ? TvMode.focusRingWidth() : 0,
+                    color: this.colors().brandPrimary,
+                    radius: ThemeConstants.CHIP_RADIUS
+                  })
+                  .focusable(true)
+                  .onFocus(() => {
+                    this.focusKey = `sheet-pl-${playlist.id}`;
+                  })
+                  .onBlur(() => {
+                    if (this.focusKey === `sheet-pl-${playlist.id}`) {
+                      this.focusKey = '';
+                    }
+                  })
+                  .onClick(() => {
+                    this.addToPlaylist(playlist.id);
+                  })
+                  .onKeyEvent((event: KeyEvent) => {
+                    if (TvMode.handleConfirmKey(event, () => {
+                      this.addToPlaylist(playlist.id);
+                    })) {
+                      event.stopPropagation();
+                    }
+                  })
               }
               .width('100%')
-              .padding({ top: 10, bottom: 10 })
-              .backgroundColor(Color.Transparent)
-              .focusable(true)
-              .stateStyles({
-              })
-              // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
-              .border({
-                width: this.focusKey === `playlist-${playlist.id}` ? TvMode.focusRingWidth() : 0,
-                color: this.focusKey === `playlist-${playlist.id}`
-                  ? this.colors().brandPrimary
-                  : Color.Transparent,
-                radius: ThemeConstants.CHIP_RADIUS
-              })
-              .onFocus(() => {
-                this.focusKey = `playlist-${playlist.id}`;
-              })
-              .onBlur(() => {
-                if (this.focusKey === `playlist-${playlist.id}`) {
-                  this.focusKey = '';
-                }
-              })
-              .onClick(() => {
-                this.addToPlaylist(playlist.id);
-              })
-              .onKeyEvent((event: KeyEvent) => {
-                if (TvMode.handleConfirmKey(event, () => {
-                  this.addToPlaylist(playlist.id);
-                })) {
-                  event.stopPropagation();
-                }
-              })
             }
           }, (playlist: MediaItem) => playlist.id)
         }

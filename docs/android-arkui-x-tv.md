@@ -469,6 +469,17 @@ v1001138：网络页「自动创建端口映射」关→开（出现未保存）
   这些控件的 `focusKey`/`clearFocused` 环状态已无人消费，一并删除
   （`PlayerPage`/`AlbumDetailPage` 的 `focusKey` 仍服务其余主体内容控件，保留）。
   上机要验：锁定→单击显锁→确定键解锁；播放结束重播一键可达；音乐页三键走位与初始焦点。
+- **弹层形态审计（同批第三项）**：对 `bindSheet` 与自绘 `if` 覆盖层逐行核查交互控件形态：
+  `PlayOptionsSheet` 转码行、`TrackRow`（音轨/字幕行）、UsersPage 各行、各 `SettingCell`
+  均已是叠层形态 ✓；唯一漏网的是 **DetailPage `PlaylistSheet` 的播放列表行** ——
+  bindSheet 内容在 Android 侧是独立 `APPLICATION_PANEL` 子窗口，自定义子节点 Button
+  在其中同样不登记（转码行 v1001085 实测），且这些行**连 id 都没登记**，
+  遥控器在「新建并添加」按钮下就断了路（列表再多也选不到已有播放列表）。
+  改为「视觉 Row + 透明标签按钮焦点层」并登记 `sheet-pl-<id>`；
+  焦点层高度取 `onAreaChange` 实测（List 里 `'100%'` 会解析成整个列表视口，
+  同 SettingCell 在 `Scroll` 里的坑）。
+  其余合规保留：主体内容里的 `Button{children}`（PeopleRow、音频/字幕 Select 包裹、
+  SectionTitle「更多」、ItemMetadataPage Select 行）与 `MediaCard` 同形、实测可登记。
 
 ## 5. 验证手段与设备限制
 
