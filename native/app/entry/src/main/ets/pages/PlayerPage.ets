@@ -3952,6 +3952,9 @@ struct PlayerPage {
           buttonSize: 48,
           backgroundOverride: this.colors().overlayControlStrong,
           iconColorOverride: this.colors().onOverlay,
+          // v1001142 实测：UP 的几何搜索落不到顶栏（停在进度条 Slider 上），
+          // 顶栏两端的按钮在电视上完全不可达 —— 给 id 供显式接力停靠。
+          controlId: 'player-topbar-back',
           onTap: () => {
             this.flushStop();
             router.back();
@@ -4003,6 +4006,9 @@ struct PlayerPage {
           backgroundOverride: this.colors().overlayControlStrong,
           // 锁定态用品牌色高亮（原来用 🔒/🔓 两个 emoji 区分）
           iconColorOverride: this.controlsLocked ? this.colors().brandPrimary : this.colors().onOverlay,
+          // 锁定入口在电视上必须可达（否则整个锁功能在电视上不可用）：
+          // 由中央播放键的 UP 接力把光标送到这里（见 player-play 焦点层 onKeyEvent）。
+          controlId: 'player-topbar-lock',
           onTap: () => {
             this.controlsLocked = !this.controlsLocked;
             if (this.controlsLocked) {
@@ -4076,6 +4082,11 @@ struct PlayerPage {
           // Slider 自身高度决定拖动热区（视觉上仍是细轨道）：40vp ≥ 最小触达标准的一半以上，
           // 竖屏单手拖进度条时不容易滑脱。
           .height(TvMode.isTv() ? 56 : 40)
+          // 电视上把 Slider 请出焦点树（v1001142 实测）：它其实会被登记为焦点目标
+          // （此前"Slider 不登记"的结论有误），但焦点环渲染成一个横贯屏幕的怪框，
+          // 且 LEFT/RIGHT 直接触发 seek —— HLS 转码流 seek 会崩（what=-38）。
+          // 电视上的进度调整本来就走 ±10s 键，Slider 只保留触摸/指针拖动。
+          .focusable(!TvMode.isTv())
           .onChange((value: number, mode: SliderChangeMode) => {
             // 拖动**过程中**只更新界面位置，抬手才真正 seek。
             //
@@ -4332,6 +4343,14 @@ struct PlayerPage {
             // 焦点原地不动）—— 几何导航没有可落的中继点，只能自己把光标送下去。
             if (TvMode.isTv() && TvMode.isKeyPress(event) && event.keyCode === TvMode.KEY_DPAD_DOWN) {
               TvMode.requestFocus(this.getUIContext(), 'player-tool-aspect');
+              event.stopPropagation();
+              return;
+            }
+            // UP 显式接力到顶栏锁按钮：顶栏与中央键之间隔着标题区（不可聚焦），
+            // 几何搜索会先撞上进度条 Slider（v1001142 实测 UP 落 Slider、LEFT 误触 seek
+            // 直接把 HLS 会话 seek 崩 what=-38）—— 锁入口必须够得到，只能自己送。
+            if (TvMode.isTv() && TvMode.isKeyPress(event) && event.keyCode === TvMode.KEY_DPAD_UP) {
+              TvMode.requestFocus(this.getUIContext(), 'player-topbar-lock');
               event.stopPropagation();
               return;
             }
