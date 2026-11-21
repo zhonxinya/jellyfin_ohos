@@ -6,6 +6,7 @@ import { AppViewModel } from '../viewmodel/AppViewModel';
 import { formatTicks } from '../common/format';
 import { MusicPlayback, MusicPlaybackState } from '../common/MusicPlayback';
 import { PageHeader } from '../components/PageHeader';
+import { AppIconButton } from '../components/AppIconButton';
 import { EmptyState } from '../components/EmptyState';
 import { JellyfinImage } from '../components/JellyfinImage';
 import { TvMode } from '../common/TvMode';
@@ -35,8 +36,6 @@ const kSyncMs: number = 500;
 @Component
 struct MusicPlayerPage {
 
-  /** 哪个控件持有焦点（单 bool 会让三个控制键同时亮焦点环） */
-  @State private focusKey: string = '';
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private note: string = '';
@@ -167,121 +166,52 @@ struct MusicPlayerPage {
   @Builder
   Controls() {
     Row({ space: 28 }) {
+      /*
+       * 圆形图标键一律走 `AppIconButton`（「视觉层 + 透明标签按钮焦点层」）：
+       * `Button({ type: Circle }) { SymbolGlyph }` 这种自定义子节点 Button
+       * 已两次实测不登记进焦点树（PageHeader 返回键、播放页中央播放键 v1001092，
+       * 见 docs/android-arkui-x-tv.md「焦点树登记的三条平台限制」）。
+       */
       // 上一首
-      Button({ type: ButtonType.Circle, stateEffect: true }) {
-        SymbolGlyph($r('sys.symbol.backward_end_fill'))
-          .fontSize(30)
-          .fontColor([this.colors().textPrimary])
-      }
-      .width(52)
-      .height(52)
-      .backgroundColor(this.colors().surfacePressed)
-      .id('music-prev')
-      .focusable(true)
-      .stateStyles({
-        // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusKey === 'music-prev' ? TvMode.focusRingWidth() : 0,
-        color: this.focusKey === 'music-prev'
-          ? this.colors().textPrimary : Color.Transparent,
-        radius: 26
-      })
-      .onFocus(() => {
-        this.focusKey = 'music-prev';
-      })
-      .onBlur(() => {
-        if (this.focusKey === 'music-prev') {
-          this.focusKey = '';
-        }
-      })
-      .onClick(() => {
-        this.service.playPrev();
-      })
-      .onKeyEvent((event: KeyEvent) => {
-        if (TvMode.handleConfirmKey(event, () => { this.service.playPrev(); })) {
-          event.stopPropagation();
+      AppIconButton({
+        icon: $r('sys.symbol.backward_end_fill'),
+        iconSize: 30,
+        buttonSize: 52,
+        backgroundOverride: this.colors().surfacePressed,
+        iconColorOverride: this.colors().textPrimary,
+        controlId: 'music-prev',
+        onTap: () => {
+          this.service.playPrev();
         }
       })
 
       // 播放 / 暂停
-      Button({ type: ButtonType.Circle, stateEffect: true }) {
-        SymbolGlyph(this.playing ? $r('sys.symbol.pause') : $r('sys.symbol.play_fill'))
-          .fontSize(34)
-          .fontColor([this.colors().onBrand])
-      }
-      .width(68)
-      .height(68)
-      .backgroundColor(this.colors().brandPrimary)
-      // 进入播放页时遥控器先落在主操作上，否则整页只有一个模糊焦点位置
-      .id('music-play')
-      .focusable(true)
-      .stateStyles({
-        // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusKey === 'music-play' ? TvMode.focusRingWidth() : 0,
-        color: this.focusKey === 'music-play'
-          ? this.colors().textPrimary : Color.Transparent,
-        radius: 34
-      })
-      .onFocus(() => {
-        this.focusKey = 'music-play';
-      })
-      .onBlur(() => {
-        if (this.focusKey === 'music-play') {
-          this.focusKey = '';
+      AppIconButton({
+        icon: this.playing ? $r('sys.symbol.pause') : $r('sys.symbol.play_fill'),
+        iconSize: 34,
+        buttonSize: 68,
+        backgroundOverride: this.colors().brandPrimary,
+        iconColorOverride: this.colors().onBrand,
+        controlId: 'music-play',
+        onTap: () => {
+          this.service.togglePlay();
         }
       })
+      // 进入播放页时遥控器先落在主操作上，否则整页只有一个模糊焦点位置
       .onAppear(() => {
         TvMode.requestFocus(this.getUIContext(), 'music-play');
       })
-      .onClick(() => {
-        this.service.togglePlay();
-      })
-      .onKeyEvent((event: KeyEvent) => {
-        if (TvMode.handleConfirmKey(event, () => { this.service.togglePlay(); })) {
-          event.stopPropagation();
-        }
-      })
 
       // 下一首
-      Button({ type: ButtonType.Circle, stateEffect: true }) {
-        SymbolGlyph($r('sys.symbol.forward_end_fill'))
-          .fontSize(30)
-          .fontColor([this.colors().textPrimary])
-      }
-      .width(52)
-      .height(52)
-      .backgroundColor(this.colors().surfacePressed)
-      .id('music-next')
-      .focusable(true)
-      .stateStyles({
-        // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusKey === 'music-next' ? TvMode.focusRingWidth() : 0,
-        color: this.focusKey === 'music-next'
-          ? this.colors().textPrimary : Color.Transparent,
-        radius: 26
-      })
-      .onFocus(() => {
-        this.focusKey = 'music-next';
-      })
-      .onBlur(() => {
-        if (this.focusKey === 'music-next') {
-          this.focusKey = '';
-        }
-      })
-      .onClick(() => {
-        this.service.playNext();
-      })
-      .onKeyEvent((event: KeyEvent) => {
-        if (TvMode.handleConfirmKey(event, () => { this.service.playNext(); })) {
-          event.stopPropagation();
+      AppIconButton({
+        icon: $r('sys.symbol.forward_end_fill'),
+        iconSize: 30,
+        buttonSize: 52,
+        backgroundOverride: this.colors().surfacePressed,
+        iconColorOverride: this.colors().textPrimary,
+        controlId: 'music-next',
+        onTap: () => {
+          this.service.playNext();
         }
       })
     }

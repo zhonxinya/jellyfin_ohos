@@ -405,41 +405,18 @@ struct AlbumDetailPage {
 
       // 随机播放：专辑较长时比"从头听"更常用。
       // 复用同一份曲目列表，只随机一个起始下标，不新增播放器能力。
-      Button({ type: ButtonType.Circle, stateEffect: false }) {
-        SymbolGlyph($r('sys.symbol.shuffle'))
-          .fontSize(ThemeConstants.ICON_MEDIUM)
-          .fontColor([this.colors().textPrimary])
-      }
-      .width(48)
-      .height(48)
-      .backgroundColor(this.colors().surfacePressed)
-      .id('album-shuffle')
-      .focusable(true)
-      .stateStyles({
-        pressed: {
-          .backgroundColor(this.colors().chipBackgroundPressed)
-        }
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
-      .border({
-        width: this.focusKey === 'album-shuffle' ? TvMode.focusRingWidth() : 0,
-        color: this.colors().textPrimary,
-        radius: 24
-      })
-      .onFocus(() => {
-        this.focusKey = 'album-shuffle';
-      })
-      .onBlur(() => {
-        if (this.focusKey === 'album-shuffle') {
-          this.focusKey = '';
-        }
-      })
-      .onClick(() => {
-        this.playRandom();
-      })
-      .onKeyEvent((event: KeyEvent) => {
-        if (TvMode.handleConfirmKey(event, () => { this.playRandom(); })) {
-          event.stopPropagation();
+      // 走 `AppIconButton`（透明标签按钮焦点层叠层）：`Circle { SymbolGlyph }`
+      // 自定义子节点 Button 拿不到焦点（PageHeader 返回键/中央播放键两处实测），
+      // 而音乐页控件都靠 LEFT/RIGHT 从播放键横向走位进来，形态必须与验证过的一致。
+      AppIconButton({
+        icon: $r('sys.symbol.shuffle'),
+        iconSize: ThemeConstants.ICON_MEDIUM,
+        buttonSize: 48,
+        backgroundOverride: this.colors().surfacePressed,
+        iconColorOverride: this.colors().textPrimary,
+        controlId: 'album-shuffle',
+        onTap: () => {
+          this.playRandom();
         }
       })
     }

@@ -4424,57 +4424,28 @@ struct PlayerPage {
       Text('播放结束')
         .fontSize(ThemeConstants.TITLE_MEDIUM)
         .fontColor(this.colors().onOverlayMuted)
-      Button({ type: ButtonType.Circle, stateEffect: false }) {
-        SymbolGlyph($r('sys.symbol.arrow_2_circlepath'))
-          .fontSize(ThemeConstants.ICON_XXL)
-          .fontColor([this.colors().onBrand])
-      }
-        .width(72)
-        .height(72)
-        .backgroundColor(this.colors().brandPrimary)
-        .shadow({
-          radius: 12,
-          color: this.colors().buttonShadow,
-          offsetX: 0,
-          offsetY: 4
-        })
-        .stateStyles({
-          pressed: {
-            .backgroundColor(this.colors().brandPrimaryPressed)
-          }
-      })
-      // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
-      .border({
-        width: this.focusKey === 'player-replay' ? TvMode.focusRingWidth() : 0,
-        color: this.focusKey === 'player-replay' ? this.colors().onOverlay : Color.Transparent,
-        radius: 36
-      })
-      .shadow(this.focusKey === 'player-replay'
-        ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor)
-        : { radius: 12, color: this.colors().buttonShadow, offsetX: 0, offsetY: 4 })
-      .onFocus(() => {
-        this.focusKey = 'player-replay';
-      })
-      .onBlur(() => {
-        if (this.focusKey === 'player-replay') {
-          this.focusKey = '';
+      /*
+       * 重播键走 `AppIconButton`（「视觉层 + 透明标签按钮焦点层」）：原来的
+       * `Button({type: Circle}) { SymbolGlyph }` 自定义子节点形态在
+       * `if (isCompleted)` 条件覆盖层里不登记进焦点树 —— 与中央播放键 v1001092
+       * 的实测根因相同（docs/android-arkui-x-tv.md「焦点树登记的三条平台限制」）。
+       */
+      AppIconButton({
+        icon: $r('sys.symbol.arrow_2_circlepath'),
+        iconSize: ThemeConstants.ICON_XXL,
+        buttonSize: 72,
+        backgroundOverride: this.colors().brandPrimary,
+        iconColorOverride: this.colors().onBrand,
+        controlId: 'player-replay',
+        onTap: () => {
+          this.replayAfterCompleted();
         }
       })
-        .margin({ top: 8 })
-        // 播放结束后焦点落到"重播"：否则遥控器只能摸黑回退
-        .id('player-replay')
-        .focusable(true)
-        .onAppear(() => {
-          TvMode.requestFocus(this.getUIContext(), 'player-replay');
-        })
-        .onClick(() => {
-          this.replayAfterCompleted();
-        })
-        .onKeyEvent((event: KeyEvent) => {
-          if (TvMode.handleConfirmKey(event, () => { this.replayAfterCompleted(); })) {
-            event.stopPropagation();
-          }
-        })
+      .margin({ top: 8 })
+      // 播放结束后焦点落到"重播"：否则遥控器只能摸黑回退
+      .onAppear(() => {
+        TvMode.requestFocus(this.getUIContext(), 'player-replay');
+      })
     }
     .width('100%')
     .height('100%')
@@ -4490,34 +4461,23 @@ struct PlayerPage {
     // ② 单击只**显示**锁，只有点锁本身才解锁 —— 避免"想看看进度却把锁解掉了"。
     Column({ space: 10 }) {
       // 解锁按钮：锁图标 + 品牌色描边，让"下一步该点哪里"一目了然。
-      // 根用 `Button`：容器 `.focusable(true)` 在本平台登记不进焦点树（遥控器进不来）
-      Button({ type: ButtonType.Circle, stateEffect: false }) {
-        SymbolGlyph($r('sys.symbol.lock'))
-          .fontSize(30)
-          .fontColor([this.colors().onOverlay])
-      }
-      .width(72)
-      .height(72)
-      .padding(0)
-      .backgroundColor(this.colors().overlayControlStrong)
-      .border({
-        width: 1.5,
-        color: this.colors().brandPrimary,
-        radius: 36
+      // 走 `AppIconButton` 叠层：`Button({type: Circle}) { SymbolGlyph }` 自定义子节点
+      // 形态在 `if (lockBadgeVisible)` 条件覆盖层里不进焦点树（与中央播放键同根因），
+      // 而它是锁定态下电视唯一的交互入口 —— 够不到就只能退出播放，解不了锁。
+      AppIconButton({
+        icon: $r('sys.symbol.lock'),
+        iconSize: 30,
+        buttonSize: 72,
+        backgroundOverride: this.colors().overlayControlStrong,
+        iconColorOverride: this.colors().onOverlay,
+        controlId: 'player-unlock',
+        onTap: () => {
+          this.unlockByUser();
+        }
       })
       // 电视上进入锁定态后唯一的交互入口，必须能被遥控器停靠并激活
-      .id('player-unlock')
-      .focusable(true)
       .onAppear(() => {
         TvMode.requestFocus(this.getUIContext(), 'player-unlock');
-      })
-      .onClick(() => {
-        this.unlockByUser();
-      })
-      .onKeyEvent((event: KeyEvent) => {
-        if (TvMode.handleConfirmKey(event, () => { this.unlockByUser(); })) {
-          event.stopPropagation();
-        }
       })
 
       Text('已锁定 · 点锁图标解锁')

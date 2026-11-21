@@ -32,9 +32,8 @@ export struct SearchBar {
     return AppViewModel.getInstance().colors();
   }
 
-  /** 输入框/清除按钮焦点态（stateStyles.focused 本平台只加不清，显式驱动） */
+  /** 输入框焦点态（stateStyles.focused 本平台只加不清，显式驱动） */
   @State private inputFocused: boolean = false;
-  @State private clearFocused: boolean = false;
 
   build() {
     Row({ space: 8 }) {
@@ -84,45 +83,19 @@ export struct SearchBar {
       if (this.showClear) {
         // 清除按钮常驻：keyword 只在提交搜索后才会更新，若按"有内容才显示"，
         // 输入过程中按钮不出现，电视上位置会跳变、焦点也会跟着乱跳。
-        // 清除按钮：原来用 '✕' 文本字符当图标，改用系统符号
-        Button({ type: ButtonType.Circle, stateEffect: false }) {
-          SymbolGlyph($r('sys.symbol.xmark_circle_fill'))
-            .fontSize(ThemeConstants.ICON_MEDIUM)
-            .fontColor([this.colors().textTertiary])
-        }
-          .width(32)
-          .height(32)
-          .padding(0)
-          .backgroundColor(Color.Transparent)
-          // 可聚焦：遥控器要能选中「清除」
-          .focusable(true)
-          .stateStyles({
-            pressed: {
-              .backgroundColor(this.colors().surfacePressed)
-            }
-          })
-          .border({
-            width: this.clearFocused ? TvMode.focusRingWidth() : 0,
-            color: this.colors().brandPrimary,
-            radius: 16
-          })
-          .onFocus(() => {
-            this.clearFocused = true;
-          })
-          .onBlur(() => {
-            this.clearFocused = false;
-          })
-          .onClick(() => {
+        // 清除按钮：原来用 '✕' 文本字符当图标，改用系统符号；
+        // 形态走 AppIconButton 叠层 —— 上方注释写着"统一走 AppIconButton"，
+        // 但这里漏转换了（`Circle { SymbolGlyph }` 在焦点树上登记不进，见其头注释）
+        AppIconButton({
+          icon: $r('sys.symbol.xmark_circle_fill'),
+          iconSize: ThemeConstants.ICON_MEDIUM,
+          buttonSize: 32,
+          variant: 'ghost',
+          iconColorOverride: this.colors().textTertiary,
+          onTap: () => {
             this.onClear();
-          })
-          // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
-          .onKeyEvent((event: KeyEvent) => {
-            if (TvMode.handleConfirmKey(event, () => {
-              this.onClear();
-            })) {
-              event.stopPropagation();
-            }
-          })
+          }
+        })
       }
       AppIconButton({
         icon: $r('sys.symbol.magnifyingglass'),

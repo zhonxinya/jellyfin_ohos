@@ -454,6 +454,21 @@ v1001138：网络页「自动创建端口映射」关→开（出现未保存）
   两个已知妥协：① 锁字段/刷新模式 chip 排不入链（与输入框隔着整块面板，
   焦点一旦落到 chip 上几何导航能继续走）；② Select 行外层仍是自定义子节点 Button
   （与 `MediaCard` 同形态、主体内容里预期可登记），若上机发现落点失效就换 `SettingCell` 叠层。
+- **`Circle { SymbolGlyph }` 图标键批量换形（同批第二项）**：按平台限制对全工程做形态排查，
+  把剩余的 `Button({type: Circle}) { SymbolGlyph }` + `focusable(true)` 统一换成
+  `AppIconButton`（±10s 键同款形态，真机验证过可走位）：
+  - **`PlayerPage` 解锁按钮（player-unlock）是本轮最实的发现**：它挂在
+    `if (lockBadgeVisible)` 条件覆盖层里，遥控器此前根本够不到 —— 锁定态下
+    待机锚点把 BACK 转成退出播放，用户实际只剩"退出"一条路，**解不了锁**；
+  - `PlayerPage` 重播键（player-replay）：「播放结束落重播」的初始焦点此前静默失败；
+  - `MusicPlayerPage` 上一首/播放/暂停/下一首（music-prev/play/next）：
+    整页控制全押在 `requestFocus('music-play')` + 左右走位上，形态不换等于整页不可操作；
+  - `AlbumDetailPage` 随机播放（album-shuffle）、`SearchBar` 清除按钮 ——
+    后者注释写着"统一走 AppIconButton"但代码**漏转换**：
+    排查这类问题不能信注释，要认形态。
+  这些控件的 `focusKey`/`clearFocused` 环状态已无人消费，一并删除
+  （`PlayerPage`/`AlbumDetailPage` 的 `focusKey` 仍服务其余主体内容控件，保留）。
+  上机要验：锁定→单击显锁→确定键解锁；播放结束重播一键可达；音乐页三键走位与初始焦点。
 
 ## 5. 验证手段与设备限制
 
