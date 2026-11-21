@@ -481,6 +481,33 @@ v1001138：网络页「自动创建端口映射」关→开（出现未保存）
   其余合规保留：主体内容里的 `Button{children}`（PeopleRow、音频/字幕 Select 包裹、
   SectionTitle「更多」、ItemMetadataPage Select 行）与 `MediaCard` 同形、实测可登记。
 
+### v1001142 真机走查结果（2026-11-21，TCL m7642）
+
+- **播放页工具行全链路通过**（《功夫》《进击的刘备》双片验证）：DOWN 进工具行 ✓、
+  左右移 ✓、确定开「音频/字幕」面板且焦点自动落「关闭」✓、面板行 UP/DOWN 可达、
+  ENTER 生效（关字幕出 toast、切音轨行变蓝打勾）✓、UP 回中央 ✓。
+  v1001141 的"DOWN 失败"实为《双瞳》播放崩溃态（`MediaPlayer what=-2147483648`）
+  造成的假象 —— **走查必须先确认播放本身稳定，再判焦点**。
+- **修正上一条的"Slider 不登记焦点目标"结论：它其实会被登记**。实测 UP 的几何搜索
+  落在进度条 Slider 上：焦点环渲染成横贯屏幕的怪框（两条水平线），LEFT/RIGHT 直接
+  触发 seek —— 而 HLS 转码流 seek 会崩（`MediaPlayer what=-38`，重试也拉不回，
+  只能软解/退出）。v1001143 起电视上 `Slider.focusable(false)`，进度调整走 ±10s 键。
+- **顶栏锁/返回键不可达（CP2 阻塞点）**：UP 被 Slider 截住，根本到不了顶栏 ——
+  锁定功能在电视上整体不可用。v1001143 修复：锁/返回键登记 `player-topbar-lock` /
+  `player-topbar-back`，`player-play` 焦点层 UP 显式接力 `requestFocus('player-topbar-lock')`。
+  锁定→显锁→解锁的链路**待 v1001143 上机验证**。
+- 观察项（未改）：
+  - BACK 从音轨面板**直接退出播放页**而非先关面板（一次 BACK 穿透两层）；
+  - 切音轨后进度回 0:00 —— 转码会话重建，与面板文案「切换即时生效，不中断播放」不符；
+  - **软解按钮 ENTER 无反应**（《双瞳》《进击的刘备》两种错误态均复现）：
+    `startSoftPlay` 疑似静默失败，功能性 bug，与 TV UI 无关但阻塞"软解兜底"链路；
+  - Slider 聚焦态下按 ENTER 会把滑块描成蓝环（v1001143 focusable(false) 后应消失）。
+- **TCL 安装通道新坑**：第一次调用 extras 用错（`-d` + `--ei version_code`）不报错、
+  静默无效，且**污染服务意图队列**（`mIntentList.size != 1` 后每次调用都走 "is installing"
+  跳过分支）——重试必须等 4 分钟超时或按文档完整 extras（`--es uri`/`--es version_code`/
+  `--es currentPackageName`/`--es install_flag`）重新起序列。走查中途电视失联
+  （No route to host，疑待机），恢复后需先验证版本号再走查。
+
 ## 5. 验证手段与设备限制
 
 - 目标机型 TCL m7642（`armeabi-v7a`、API 28、1920×1080、`android.hardware.type.television`）。
