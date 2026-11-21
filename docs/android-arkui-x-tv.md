@@ -375,15 +375,17 @@ v1001138：网络页「自动创建端口映射」关→开（出现未保存）
   的媒体库排序（移动后回到同方向按钮）、`SubtitleSettingsPage` 的文本颜色色块、
   `LibraryPage` 的分类 chip、`DetailPage` 的季标签、`PlayerPage` 的轨道行（补了
   `track-<kind>-<value>` 的 id）、`MetadataSettingsPage` 与 `LibrariesAdminPage` 的类型 chip。
-- **`UsersPage` 仍需普通账号复测**：策略/偏好开关是「参数按值 + 页面内读状态」的两层
-  `@Builder`，当前登录管理员受保护、开关禁用，无法在测试服上验证开关图形是否跟随刷新；
-  换一个非管理员账号后需要复测 `SwitchRowBody` 的取值是否陈旧。
+- **`UsersPage` 仍需普通账号复测**：策略/偏好开关的嵌套 `@Builder`（取值陈旧的根因）已改为
+  页内 `@Component UserSwitchRow`（`@Prop on` 随父级刷新，见 2026-11-21 一节）；
+  当前登录管理员受保护、开关禁用，测试服上仍未实测过非管理员账号的开关图形跟随。
 - **输入框之间仍偶发失败**：软键盘打开时 `requestFocus` 另一个 `TextInput` 在 ArkUI-X Android 上
   会抛 `150003` 或返回 false，`handOffFromInput` 的 40/220/600ms 重试只能缓解；
   真机上表现为"新输入框要再按一次 DOWN 才进得去"。属平台限制，未找到稳定规避手段。
-- **`ItemMetadataPage` 仍是表单盲区**：名称/简介/评分/外部 ID 等 20 多个输入框尚未接
-  `handleInputVerticalNav`（该页行按条目类型条件渲染，邻接关系不稳定，未盲改），
-  电视上进入后仍只有软键盘「完成」一条出路；
+- **`ItemMetadataPage` 表单盲区（2026-11-21 已接链，待上机）**：17 个输入行 + 6 个 Select 行
+  + 外部 ID ForEach 输入框全部登记了 id，按渲染条件动态组链（`inputChain()`），
+  UP/DOWN 经 `handleInputVerticalNav` 逐站走，末站是「保存」。
+  注意：Select 行外层是 `Button({type}) { 子节点 }`（与 MediaCard 同形态，主体内容里
+  预期可登记），若上机发现链在该站落空（焦点真空），按 `SettingCell` 换叠层；
 - **从压栈页返回后的焦点恢复（2026-11 已上机确认）**：`restoreTick` 机制在 v1001141 实测有效 ——
   `HomeSettingsPage`、`播放（服务器）`、`品牌`、设置中心返回时焦点都回到触发卡片
   （设备实测 id 分别为 `settings-local-4`、`settings-server-2`/`7` 等）；若个别页面
@@ -421,13 +423,37 @@ v1001138：网络页「自动创建端口映射」关→开（出现未保存）
 勾选行与按条目类型 chip（依赖面板同步刷新）。`ShortVideoSettingsPage`、`SubtitleSettingsPage`
 色块、`LibraryPage` chip 已在 v1001139 验证。
 
-### 仍待补（v1001141 新发现）
+### 播放页工具行 / 元数据表单 / 用户开关行收口（2026-11-21，**待上机**）
 
-- **播放页底部工具行遥控不可达**：从中央「播放/暂停」按 DOWN 焦点仍停在原按钮（控制条
-  自动隐藏时另当别论），`PlayerToolButton` 那一排（适应/方向/音频字幕/倍速/画中画/软解）
-  用遥控器进不去 —— 音轨字幕切换因此走不通。`PlayerToolButton` 本身有 `focusable(true)`，
-  且同样写法的 `MediaCard`/`EpisodeCard` 在本机可聚焦，所以不是简单的"标签 Button 不登记"；
-  下一轮先加 `onFocus` 日志/截图确认节点是否注册，再决定换焦点层还是补显式 `requestFocus`。
+- **播放页底部工具行遥控不可达（v1001141 遗留，本轮修复）**：根因与弹层一节相同 ——
+  `PlayerToolButton` 是 `Button({type}) { Row{图标+文字} }`（自定义子节点 Button），
+  在 `if (showControls)` 条件覆盖层里**不登记进焦点树**；`MediaCard`/`EpisodeCard` 同形态
+  可聚焦是因为它们在主体内容里，不在条件覆盖层。中央播放键早在 v1001092 就因同一根因
+  换成了叠层（代码注释可查）。修法：
+  - `PlayerToolButton` 改「视觉层 + 透明 `Button(' ')` 焦点层」，焦点层尺寸取内容
+    `onAreaChange` 实测的**宽和高**（按钮宽度按内容自适应，`'100%'` 会在 `Flex` 换行
+    布局里反向撑坏父容器）；焦点环/发光画在视觉层上，与内容尺寸天然对齐；
+  - 6 个按钮登记 id：`player-tool-aspect/orientation/track/speed/pip/soft`；
+  - `player-play` 焦点层显式接管 **DOWN** → `requestFocus('player-tool-aspect')`：
+    中央簇与工具行之间只有进度条与点击穿透区，而 **Slider 在本平台不登记焦点目标**，
+    几何导航没有可落的中继点（这解释了 v1001141 实测"DOWN 后焦点原地不动"）。
+  上机要验的点：DOWN 进工具行、左右走完 6 个按钮、确定键生效（尤其「音频/字幕」开面板）、
+  UP 从工具行回中央簇（这一跳仍走几何导航，未显式接线）。
+- **`UsersPage` 策略/偏好开关行**：嵌套 `@Builder`（`ToggleRow` → `SwitchRowBody(label, on)`）
+  正是文档"取值行"一节的病根 —— `on` 按值传进嵌套层只求值一次，开关图形停在初始值。
+  改为页内 `@Component UserSwitchRow`（`@Prop on/disabled` 随父级刷新；`flip` 回调只捕获
+  稳定的 `key`，当前状态由页面方法现读，规避"父级重渲染不刷新子组件普通成员"）。
+  焦点层从页面级 `focusedRow` 状态改回组件内部 `@State focused`（同 SettingCell），
+  删掉了全页共享的 `switchRowHeight`（每行量自己的高度）。
+- **`ItemMetadataPage` 表单链接力**：`TextRow`/`TextAreaRow`/`SelectRow` 增加 id 参数，
+  27 处调用点全部接线；外部 ID 的 ForEach 输入框用 `meta-extid-<key>`（key 是 ASCII 提供方名）。
+  该页行按条目类型条件渲染，所以**邻接关系不写死**：`inputChain()` 按与各 Section `if`
+  相同的条件动态组链（`contentTypeOptions`/`showsMusicRows`/`itemType`/`providerEntries`/
+  `remoteSearchType`），输入框在 `onKeyEvent` 里现查 `inputPrev/inputNext`。
+  改页面结构时必须同步改 `inputChain()`（方法注释里写明了条件清单）。
+  两个已知妥协：① 锁字段/刷新模式 chip 排不入链（与输入框隔着整块面板，
+  焦点一旦落到 chip 上几何导航能继续走）；② Select 行外层仍是自定义子节点 Button
+  （与 `MediaCard` 同形态、主体内容里预期可登记），若上机发现落点失效就换 `SettingCell` 叠层。
 
 ## 5. 验证手段与设备限制
 

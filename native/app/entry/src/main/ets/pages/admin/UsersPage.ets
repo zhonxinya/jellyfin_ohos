@@ -82,10 +82,6 @@ struct UsersPage {
    * 弹层里的节点随 `if` 一起卸载，焦点不会自动回收 —— 电视上弹一次再关掉，整页遥控器失效。
    */
   private focusReturnId: string = 'user-create';
-  /** 当前获得焦点的设置行（焦点环显式状态；stateStyles.focused 本平台只加不清） */
-  @State private focusedRow: string = '';
-  /** 开关行内容实测高度（电视焦点层要对齐行高，见 SwitchRowBody） */
-  @State private switchRowHeight: number = 0;
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
@@ -477,136 +473,47 @@ struct UsersPage {
     .borderRadius(10)
   }
 
-  /** 开关行内容（不参与焦点，电视上由透明标签按钮覆盖）。 */
-  @Builder
-  SwitchRowBody(label: string, on: boolean) {
-    Row() {
-      Text(label)
-        .fontSize(ThemeConstants.TITLE_MEDIUM)
-        .fontColor(this.colors().textPrimary)
-        .layoutWeight(1)
-      Toggle({ type: ToggleType.Switch, isOn: on })
-        .selectedColor(this.colors().brandPrimary)
-        .enabled(!this.actionBusy && this.editingUser !== null && !this.isCurrentLoggedInAdmin(this.editingUser))
-        .focusable(false)
-        .hitTestBehavior(HitTestMode.None)
-    }
-    .width('100%')
-    .padding({ top: 8, bottom: 8 })
-    // 只用于电视焦点层的高度：Button(' ') 的 100% 会撑满外层 Scroll 视口，
-    // 必须取内容实测高度（同 SettingCell.bodyHeight 的处理）。
-    .onAreaChange((_old: Area, now: Area) => {
-      const h: number = Number(now.height);
-      if (h > 0 && Math.abs(h - this.switchRowHeight) > 1) {
-        this.switchRowHeight = h;
-      }
-    })
+  /** 开关行是否禁改：操作进行中 / 未打开用户 / 当前登录管理员受保护 */
+  private switchRowDisabled(): boolean {
+    return this.actionBusy || this.editingUser === null ||
+      (this.editingUser !== null && this.isCurrentLoggedInAdmin(this.editingUser));
   }
 
   /**
    * 策略开关行。
    *
-   * 值**不**当参数传（`@Builder` 参数按值传递，状态变了不会重算 —— 见 ShortVideoPage.RailButton
-   * 的踩坑记录），一律在函数体里按 key 读当前状态。
-   *
-   * 电视可达性：本平台只把「文字标签 Button」登记为焦点目标，
-   * `Button({type}) { 自定义子节点 }` 拿不到焦点（见 SettingCell 顶部注释）。
-   * 所以电视上内容层不聚焦，上面盖一个透明 `Button(' ')` 焦点层；
-   * `Toggle` 本身也不可聚焦、不参与命中测试，确定键由焦点层切换整行。
+   * 行组件是页内 `@Component`（`UserSwitchRow`）而不是嵌套 `@Builder`：
+   * `@Builder` 的参数按值传入、只在首次构建时求值，`editPolicy` 变了嵌套层的
+   * `Toggle(isOn)` 仍停在初始值（v1001141 走查确认的同类问题，见 docs/android-arkui-x-tv.md
+   * "@Builder 参数与 ForEach 稳定 key"一节）。`@Prop` 会随父级重渲染同步。
+   * 开关的**当前值**经 `@Prop on` 传显示，**动作**只传稳定的 `key` 给页面方法，
+   * 方法内现读 `@State`，不受"父级重渲染不刷新子组件普通成员"的限制。
    */
   @Builder
   ToggleRow(label: string, key: string) {
-    if (TvMode.isTv()) {
-      Stack({ alignContent: Alignment.TopStart }) {
-        this.SwitchRowBody(label, this.policyBoolean(key))
-        Button(' ')
-          .id(`user-edit-row-${key}`)
-          .width('100%')
-          .height(this.switchRowHeight > 0 ? this.switchRowHeight : TvMode.sz(44))
-          .backgroundColor(Color.Transparent)
-          .border({
-            width: this.focusedRow === `user-edit-row-${key}` ? TvMode.focusRingWidth() : 0,
-            color: this.colors().brandPrimary,
-            radius: 8
-          })
-          .focusable(true)
-          .onFocus(() => {
-            this.focusedRow = `user-edit-row-${key}`;
-          })
-          .onBlur(() => {
-            if (this.focusedRow === `user-edit-row-${key}`) {
-              this.focusedRow = '';
-            }
-          })
-          .onClick(() => {
-            this.togglePolicyRow(key);
-          })
-          .onKeyEvent((event: KeyEvent) => {
-            if (TvMode.handleConfirmKey(event, () => { this.togglePolicyRow(key); })) {
-              event.stopPropagation();
-            }
-          })
-      }
-      .width('100%')
-    } else {
-      Button({ type: ButtonType.Normal, stateEffect: false }) {
-        this.SwitchRowBody(label, this.policyBoolean(key))
-      }
-      .width('100%')
-      .padding(0)
-      .backgroundColor(Color.Transparent)
-      .onClick(() => {
+    UserSwitchRow({
+      label: label,
+      on: this.policyBoolean(key),
+      disabled: this.switchRowDisabled(),
+      controlId: `user-edit-row-${key}`,
+      flip: () => {
         this.togglePolicyRow(key);
-      })
-    }
+      }
+    })
   }
 
-  /** 用户偏好开关行 —— 同上，值在函数体内读取。 */
+  /** 用户偏好开关行 —— 同上。 */
   @Builder
   ConfigurationToggleRow(label: string, key: string) {
-    if (TvMode.isTv()) {
-      Stack({ alignContent: Alignment.TopStart }) {
-        this.SwitchRowBody(label, this.configurationBoolean(key))
-        Button(' ')
-          .id(`user-edit-cfg-${key}`)
-          .width('100%')
-          .height(this.switchRowHeight > 0 ? this.switchRowHeight : TvMode.sz(44))
-          .backgroundColor(Color.Transparent)
-          .border({
-            width: this.focusedRow === `user-edit-cfg-${key}` ? TvMode.focusRingWidth() : 0,
-            color: this.colors().brandPrimary,
-            radius: 8
-          })
-          .focusable(true)
-          .onFocus(() => {
-            this.focusedRow = `user-edit-cfg-${key}`;
-          })
-          .onBlur(() => {
-            if (this.focusedRow === `user-edit-cfg-${key}`) {
-              this.focusedRow = '';
-            }
-          })
-          .onClick(() => {
-            this.toggleConfigurationRow(key);
-          })
-          .onKeyEvent((event: KeyEvent) => {
-            if (TvMode.handleConfirmKey(event, () => { this.toggleConfigurationRow(key); })) {
-              event.stopPropagation();
-            }
-          })
-      }
-      .width('100%')
-    } else {
-      Button({ type: ButtonType.Normal, stateEffect: false }) {
-        this.SwitchRowBody(label, this.configurationBoolean(key))
-      }
-      .width('100%')
-      .padding(0)
-      .backgroundColor(Color.Transparent)
-      .onClick(() => {
+    UserSwitchRow({
+      label: label,
+      on: this.configurationBoolean(key),
+      disabled: this.switchRowDisabled(),
+      controlId: `user-edit-cfg-${key}`,
+      flip: () => {
         this.toggleConfigurationRow(key);
-      })
-    }
+      }
+    })
   }
 
   @Builder
@@ -1015,5 +922,101 @@ struct UsersPage {
     }
     .width('100%')
     .height('100%')
+  }
+}
+
+/**
+ * 用户编辑弹层里的「标题 + 开关」行（策略与偏好两段共用）。
+ *
+ * 为什么是 `@Component` 而不是页面内嵌套 `@Builder`：`@Builder` 参数按值传入、
+ * 只在首次构建求值，父级 `editPolicy` / `editConfiguration` 变了嵌套层的
+ * `Toggle(isOn)` 仍停在初始值（实测"按下去图形不动"）；`@Prop` 会随父级重渲染同步。
+ *
+ * 电视可达性沿用 `SettingCell` 的叠层结论：本平台只把「文字标签 Button」登记为
+ * 焦点目标（弹层这类 `if` 条件层里自定义子节点 Button 拿不到焦点），所以内容层不聚焦，
+ * 上面盖透明 `Button(' ')` 做焦点层；`Toggle` 不可聚焦、不参与命中测试，
+ * 确定键/点击由焦点层切换整行。焦点层高度取内容实测值（`'100%'` 会在外层 `Scroll`
+ * 里解析成整块视口，见 docs/android-arkui-x-tv.md「弹层里的整行开关」）。
+ */
+@Component
+struct UserSwitchRow {
+  @Prop label: string = '';
+  @Prop on: boolean = false;
+  @Prop disabled: boolean = false;
+  /** 供 `TvMode.requestFocus` 的 id；调用方保证全页唯一 */
+  @Prop controlId: string = '';
+  /** 整行切换动作：只允许捕获稳定值（如 key），当前状态由页面方法现读 */
+  flip: () => void = () => {};
+  /** 焦点环显式状态（stateStyles.focused 本平台只加不清） */
+  @State private focused: boolean = false;
+  /** 内容实测高度（焦点层用，见组件头注释） */
+  @State private bodyHeight: number = 0;
+
+  private colors(): ThemeColors {
+    return AppViewModel.getInstance().colors();
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Row() {
+        Text(this.label)
+          .fontSize(ThemeConstants.TITLE_MEDIUM)
+          .fontColor(this.colors().textPrimary)
+          .layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.on })
+          .selectedColor(this.colors().brandPrimary)
+          .enabled(!this.disabled)
+          .focusable(false)
+          .hitTestBehavior(HitTestMode.None)
+      }
+      .width('100%')
+      .padding({ top: 8, bottom: 8 })
+      .borderRadius(8)
+      .border({
+        width: this.focused && TvMode.isTv() ? TvMode.focusRingWidth() : 0,
+        color: this.colors().brandPrimary,
+        radius: 8
+      })
+      .animation({ duration: 160, curve: Curve.EaseOut })
+      .onAreaChange((_old: Area, now: Area) => {
+        const h: number = Number(now.height);
+        if (h > 0 && Math.abs(h - this.bodyHeight) > 1) {
+          this.bodyHeight = h;
+        }
+      })
+      // 手机端整行可点（电视由焦点层接管，避免重复触发）
+      .onClick(() => {
+        if (!TvMode.isTv()) {
+          this.flip();
+        }
+      })
+
+      if (TvMode.isTv()) {
+        Button(' ')
+          .id(this.controlId)
+          .width('100%')
+          .height(this.bodyHeight > 0 ? this.bodyHeight : TvMode.sz(44))
+          .backgroundColor(Color.Transparent)
+          .borderRadius(8)
+          .focusable(true)
+          .onFocus(() => {
+            this.focused = true;
+          })
+          .onBlur(() => {
+            this.focused = false;
+          })
+          .onClick(() => {
+            this.flip();
+          })
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => {
+              this.flip();
+            })) {
+              event.stopPropagation();
+            }
+          })
+      }
+    }
+    .width('100%')
   }
 }

@@ -4131,6 +4131,7 @@ struct PlayerPage {
           label: PlayerAspect.label(this.aspectMode),
           selected: this.aspectMode !== 'contain',
           minWidth: kToolMinWidthVp,
+          controlId: 'player-tool-aspect',
           onTap: () => {
             this.cycleAspect();
           }
@@ -4143,6 +4144,7 @@ struct PlayerPage {
           label: this.orientationLabel(),
           selected: this.orientation !== 'auto',
           minWidth: kToolMinWidthVp,
+          controlId: 'player-tool-orientation',
           onTap: () => {
             this.cycleOrientation();
           }
@@ -4154,6 +4156,7 @@ struct PlayerPage {
           label: '音频/字幕',
           selected: this.showTrackSheet,
           minWidth: kToolMinWidthVp,
+          controlId: 'player-tool-track',
           onTap: () => {
             this.openTrackSheet();
           }
@@ -4164,6 +4167,7 @@ struct PlayerPage {
           label: `${this.playbackSpeed}x`,
           selected: this.playbackSpeed !== 1,
           minWidth: kToolMinWidthVp,
+          controlId: 'player-tool-speed',
           onTap: () => {
             this.cycleSpeed();
           }
@@ -4175,6 +4179,7 @@ struct PlayerPage {
           label: this.pipActive ? '退出小窗' : '画中画',
           selected: this.pipActive,
           minWidth: kToolMinWidthVp,
+          controlId: 'player-tool-pip',
           onTap: () => {
             this.togglePiP();
           }
@@ -4193,6 +4198,7 @@ struct PlayerPage {
           label: '软解',
           selected: this.softPlaying,
           minWidth: kToolMinWidthVp,
+          controlId: 'player-tool-soft',
           onTap: () => {
             if (this.softPlaying) {
               this.stopSoftPlay();
@@ -4321,6 +4327,14 @@ struct PlayerPage {
             this.onPlayPause();
           })
           .onKeyEvent((event: KeyEvent) => {
+            // DOWN 显式接力到底部工具行首个按钮：中央簇与工具行之间只有进度条与
+            // 点击穿透区，而 Slider 在本平台不登记焦点目标（v1001141 实测 DOWN 后
+            // 焦点原地不动）—— 几何导航没有可落的中继点，只能自己把光标送下去。
+            if (TvMode.isTv() && TvMode.isKeyPress(event) && event.keyCode === TvMode.KEY_DPAD_DOWN) {
+              TvMode.requestFocus(this.getUIContext(), 'player-tool-aspect');
+              event.stopPropagation();
+              return;
+            }
             if (TvMode.handleConfirmKey(event, () => { this.onPlayPause(); })) {
               event.stopPropagation();
             }
