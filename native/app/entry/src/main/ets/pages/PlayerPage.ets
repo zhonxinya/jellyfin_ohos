@@ -5009,6 +5009,14 @@ struct PlayerPage {
       if (!TvMode.isKeyPress(event) || event.keyCode !== TvMode.KEY_BACK) {
         return;
       }
+      // BACK 分层（任务#1557，v1001142 实测）：音轨面板打开时一次 BACK 直接退出
+      // 播放页，面板与页面两层被一次穿透。弹层必须先关自己（closeTrackSheet
+      // 顺带把焦点交回中央键），再按 BACK 才退页。
+      if (this.showTrackSheet) {
+        this.closeTrackSheet();
+        event.stopPropagation();
+        return;
+      }
       this.flushStop();
       router.back();
       event.stopPropagation();
