@@ -3714,8 +3714,15 @@ struct PlayerPage {
         }
         const err: string = JsonUtil.getString(state.data, 'error', '');
         if (err.length > 0 && this.status !== UiState.ERROR) {
-          this.status = UiState.ERROR;
-          this.errorMsg = err;
+          // 必须走统一失败入口，不能直接置 ERROR —— 设备实测（TCL，v1001142）：
+          // Android 电视上播放走 Java MediaPlayer（JfVideoLayer），错误只能从这里
+          // **轮询**取得；旧代码在这里直接 status=ERROR，绕过了 handlePlaybackFailure
+          // 的整条自动回退链（服务器转码 → 本机软解），《双瞳》硬解崩溃
+          // （what=1 extra=-2147483648）于是被原样丢在错误页，用户只剩手动按钮。
+          // 回退链对 Android 路径同样有效（tryServerTranscode→openPlayer 会再走
+          // androidVideoOpen），且每次 openInternal 都清空 lastError，新流再报错
+          // 会推进到链的下一环，不会重复触发同一环。
+          this.handlePlaybackFailure(err);
         }
         this.syncDrawnSubtitle();
       });
