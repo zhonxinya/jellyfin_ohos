@@ -510,6 +510,12 @@ struct PlayerPage {
    * 崩溃恢复时回退到这里。
    */
   private lastConfirmedPositionMs: number = 0;
+  /** 遥控器连按快进/快退的递进步长状态（任务#1559）：上次按键时刻/方向/连按数 */
+  private tvSeekChainTs: number = 0;
+  private tvSeekChainForward: boolean = true;
+  private tvSeekChainCount: number = 0;
+  /** 大步跳转的防抖重建定时器：最后一次按键 500ms 后才真正落位（任务#1559） */
+  private tvSeekRebuildTimerId: number = -1;
   private feedbackTimerId: number = -1;
   private seekBaseMs: number = 0;
   /** 本次手势判定出的方向：'' 未定 / 'seek' 水平 / 'level' 垂直（亮度或音量） */
@@ -757,6 +763,11 @@ struct PlayerPage {
       clearTimeout(this.rippleTimerId);
       this.rippleTimerId = -1;
     }
+    // 大步跳转的防抖重建：页面都没了就不该再拉起新会话（任务#1559）
+    if (this.tvSeekRebuildTimerId >= 0) {
+      clearTimeout(this.tvSeekRebuildTimerId);
+      this.tvSeekRebuildTimerId = -1;
+    }
     this.stopTouchPollTimer();
     this.releaseWindowOverrides();
     // 离开播放页必须退出沉浸式全屏并还原方向：否则其它页面会顶着"没有系统栏 + 锁横屏"，
@@ -993,14 +1004,12 @@ struct PlayerPage {
         // 确定 = 播放/暂停；其余（含上下）= 唤出控制条。
         // 控制条显示后本节点随 `if (showControls)` 卸载，左右键自然交还给按钮导航。
         if (event.keyCode === TvMode.KEY_DPAD_LEFT) {
-          this.showSeekRipple(false);
-          this.skipBy(-kSkipStepMs);
+          this.tvSeekBy(false);
           event.stopPropagation();
           return;
         }
         if (event.keyCode === TvMode.KEY_DPAD_RIGHT) {
-          this.showSeekRipple(true);
-          this.skipBy(kSkipStepMs);
+          this.tvSeekBy(true);
           event.stopPropagation();
           return;
         }
@@ -1520,6 +1529,58 @@ struct PlayerPage {
       this.rippleSide = '';
       this.rippleTimerId = -1;
     }, kRippleMs);
+  }
+
+  /**
+   * 遥控器快进/快退（任务#1559）：同向 700ms 内连按递进步长 10s → 30s → 60s。
+   *
+   * 为什么大步跳转不走本地 seek：这台 TCL 的 MediaPlayer 对 HLS 的 seek 要么无声
+   * 忽略、要么 what=-38 打崩会话（#1563 的实测依据）。大步跳改为**最后一次按键
+   * 500ms 后**以目标位置重建会话 —— `openAndroidPlayer` 会把起点注入
+   * PlaybackInfo（StartTimeTicks），服务端 ffmpeg 断点起转、天然落位。
+   * 连按期间只动 `positionMs`（涟漪即时反馈），不落位、不反复拉流。
+   */
+  private tvSeekBy(forward: boolean): void {
+    const now: number = Date.now();
+    if (now - this.tvSeekChainTs <= 700 && this.tvSeekChainForward === forward) {
+      this.tvSeekChainCount += 1;
+    } else {
+      this.tvSeekChainCount = 1;
+    }
+    this.tvSeekChainTs = now;
+    this.tvSeekChainForward = forward;
+    const step: number = this.tvSeekChainCount <= 1 ? kSkipStepMs
+      : (this.tvSeekChainCount <= 3 ? kSkipStepMs * 3 : kSkipStepMs * 6);
+    let target: number = Math.max(0, this.positionMs + (forward ? step : -step));
+    if (this.durationMs > 0) {
+      target = Math.min(target, this.durationMs);
+    }
+    this.positionMs = target;
+    this.showSeekRipple(forward);
+    this.gestureIcon = 'seek';
+    this.lastSeekForward = forward;
+    this.gestureFeedback = `${forward ? '+' : '-'}${Math.round(step / 1000)} 秒`;
+    this.gestureRatio = this.durationMs > 0 ? target / this.durationMs : -1;
+    this.showFeedback = true;
+    this.dismissFeedback();
+    if (this.tvSeekRebuildTimerId >= 0) {
+      clearTimeout(this.tvSeekRebuildTimerId);
+    }
+    this.tvSeekRebuildTimerId = setTimeout(() => {
+      this.tvSeekRebuildTimerId = -1;
+      this.tvSeekRebuildAt(target);
+    }, 500);
+  }
+
+  /** 大步跳转的落位：Android 走服务端断点重建；鸿蒙 avPlayer 本地 seek 可靠，沿用原路 */
+  private tvSeekRebuildAt(targetMs: number): void {
+    if (!this.androidPlaying) {
+      this.seekTo(targetMs);
+      return;
+    }
+    this.startPositionMs = targetMs;
+    this.resumeApplied = false;
+    this.openPlayer();
   }
 
   /**
@@ -4403,7 +4464,11 @@ struct PlayerPage {
         backgroundOverride: this.colors().overlayControl,
         iconColorOverride: this.colors().onOverlay,
         onTap: () => {
-          this.skipBy(-kSkipStepMs);
+          if (TvMode.isTv()) {
+            this.tvSeekBy(false);
+          } else {
+            this.skipBy(-kSkipStepMs);
+          }
         }
       })
       /*
@@ -4502,7 +4567,11 @@ struct PlayerPage {
         backgroundOverride: this.colors().overlayControl,
         iconColorOverride: this.colors().onOverlay,
         onTap: () => {
-          this.skipBy(kSkipStepMs);
+          if (TvMode.isTv()) {
+            this.tvSeekBy(true);
+          } else {
+            this.skipBy(kSkipStepMs);
+          }
         }
       })
     }
