@@ -1693,6 +1693,13 @@ struct PlayerPage {
     this.startSoftTimer();
     // 软解播放期间同样保持屏幕常亮（与硬解路径一致）
     this.applyKeepScreenOn(true);
+    // ── 软解接管成功必须退出错误态 ────────────────────────────────────────
+    // 设备实测（TCL，v1001142）：硬解崩溃落到整屏错误覆盖层后点「软解」，
+    // 会话其实开起来了，但 status 仍停在 ERROR —— 覆盖层继续盖住软解画面、
+    // 软解提示又被错误态抑制（见下方 softStatus 渲染条件），用户看到的就是
+    // "按了没反应"。这里复位到 SUCCESS，让画面真正露出来。
+    this.status = UiState.SUCCESS;
+    this.errorMsg = '';
   }
 
   /** XComponent 的像素尺寸：优先用组件实测尺寸，未拿到时退化为整屏像素 */
@@ -4966,8 +4973,12 @@ struct PlayerPage {
       // 为什么不再常驻：原来的诊断行会把"第 N 帧 / 抓了多少 MB / EGL 是否已渲染 /
       // 锁定与控制条状态"永久压在画面上 —— 那是开发期的调试显示，不属于播放界面。
       // 现在普通提示会自动隐去，只有"已自动切换软解"这类需要用户知情的会保留。
-      // 错误态自己已经在整屏覆盖层里展示文案，这里不重复。
-      if (this.softStatus.length > 0 && this.status !== UiState.ERROR) {
+      //
+      // 错误态也必须显示（设备实测 v1001142 的"软解按钮没反应"根因之一）：
+      // 用户在错误页点「软解」，打开中/转码流不支持/打开失败这些反馈恰恰都发生在
+      // status===ERROR 期间 —— 按旧条件全部被抑制，界面就成了"无反应"。
+      // 软解提示是软解自己的进度/失败信息，与覆盖层里的硬解错误文案不重复。
+      if (this.softStatus.length > 0) {
         Text(this.softStatus)
           .fontSize(ThemeConstants.META_SMALL)
           .fontColor(this.colors().onOverlay)
