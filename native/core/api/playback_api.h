@@ -28,6 +28,17 @@ struct PlaybackInfoOptions {
     bool includeDeviceProfile = true;
     /** 设备能力（仅在 includeDeviceProfile=true 时使用） */
     ClientPlaybackCapabilities capabilities;
+    /**
+     * 从该位置起播（ticks，1 tick = 100ns；0 = 不指定）。
+     *
+     * 为什么需要（设备实测）：Android TV 上系统 MediaPlayer 对 HLS 的 seek 不可靠 ——
+     * 要么无声忽略（《功夫》9:55 续播实际从 0 播起），要么直接打崩会话
+     * （《刘备》LEFT 快进 `MediaPlayer error what=-38`）。带上它后服务端把起点
+     * 编进 TranscodingUrl（10.8 服务端 StreamInfo.BuildParams 写入 StartTimeTicks 参数
+     * → ffmpeg `-ss` 断点起转），播放器拿到的是"天生就从断点开始"的流，无需本地 seek。
+     * 服务端同时回显 MediaSources[0].StartPositionTicks。
+     */
+    long long startTimeTicks = 0;
 };
 
 ApiResult getPlaybackInfo(JellyfinApiClient &client, const std::string &itemId,

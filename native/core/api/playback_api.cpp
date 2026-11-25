@@ -40,6 +40,11 @@ ApiResult postPlaybackInfo(JellyfinApiClient &client, const std::string &itemId,
     if (options.subtitleStreamIndex >= 0) {
         body["SubtitleStreamIndex"] = options.subtitleStreamIndex;
     }
+    // 断点起播交给服务端（见 PlaybackInfoOptions::startTimeTicks 的说明）：
+    // 本机的 HLS 本地 seek 不可靠，请求里带 StartTimeTicks 让转码 URL 自带起点。
+    if (options.startTimeTicks > 0) {
+        body["StartTimeTicks"] = options.startTimeTicks;
+    }
     if (options.maxStreamingBitrate > 0) {
         body["MaxStreamingBitrate"] = options.maxStreamingBitrate;
     }

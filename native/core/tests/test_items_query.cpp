@@ -421,6 +421,18 @@ void TestParsePlaybackOptionsToleratesBadInput()
     ExpectTrue(!explicitOff.includeDeviceProfile, "显式 false 能生效（includeDeviceProfile）");
     ExpectTrue(explicitOff.subtitleStreamIndex == 0,
                "下标 0 是合法值（不能与「未指定 -1」混淆）");
+
+    // startTimeTicks 必须是 64 位：1 小时 = 3.6e10 ticks，按 int32 窄化会回绕成
+    // 垃圾起点（任务#1563：切轨保进度靠服务端断点起转，错值比缺失更糟）。
+    const auto ticks =
+        nlohmann::json::parse(R"({"startTimeTicks":35700000000,"maxStreamingBitrate":null})");
+    const jellyfin::api::PlaybackInfoOptions fromTicks =
+        jellyfin::api::ParsePlaybackOptionsJson(ticks);
+    ExpectTrue(fromTicks.startTimeTicks == 35700000000LL,
+               "startTimeTicks 按 64 位解析（超 int32 不回绕）");
+    const jellyfin::api::PlaybackInfoOptions fromNullTicks =
+        jellyfin::api::ParsePlaybackOptionsJson(nlohmann::json::parse(R"({"startTimeTicks":null})"));
+    ExpectTrue(fromNullTicks.startTimeTicks == 0, "startTimeTicks 为 null → 回落 0（不抛）");
 }
 
 } // namespace

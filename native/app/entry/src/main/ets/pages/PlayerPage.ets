@@ -2239,6 +2239,34 @@ struct PlayerPage {
     }
   }
 
+  /** 重建播放会话时的起点：播放中以最新轮询位置为准，首次进入用续播参数 */
+  private rebuildStartMs(): number {
+    return this.positionMs > 1000 ? this.positionMs : this.startPositionMs;
+  }
+
+  /**
+   * 把"从 startMs 起播"写进 PlaybackInfo 请求参数（`startTimeTicks`）。
+   *
+   * 为什么交给服务端而不是本地 seek（真机实测）：本机 MediaPlayer 对 HLS 的 seek
+   * 要么无声忽略（《功夫》9:55 续播实际从 0 播起），要么打崩会话（what=-38）。
+   * 而 10.8 服务端会把请求里的 StartTimeTicks 编进转码 URL（StreamInfo.BuildParams
+   * → ffmpeg `-ss` 断点起转、HLS 保留原始时间戳），播放器拿到的流天然从断点开始。
+   */
+  private applyServerStartTime(startMs: number): void {
+    try {
+      const opts: ESObject = JSON.parse(this.playbackOptions) as ESObject;
+      opts['startTimeTicks'] = startMs > 1000 ? startMs * 10000 : 0;
+      this.playbackOptions = JSON.stringify(opts);
+    } catch (err) {
+
+    }
+  }
+
+  /** 服务端是否已把起点编进了取流地址（带则无需也不应再本地 seek） */
+  private urlHasServerStart(url: string): boolean {
+    return url.indexOf('StartTimeTicks') >= 0;
+  }
+
   /**
    * 加载并显示某条 Jellyfin 字幕流。
    *
@@ -2398,11 +2426,15 @@ struct PlayerPage {
     this.audioStreamIndex = audioIndex;
     this.subtitleStreamIndex = subtitleIndex;
     this.persistTrackOptions();
+    if (resumeMs > 1000) {
+      this.startPositionMs = resumeMs;
+    }
 
+    // Android 路径内部会注入 startTimeTicks，服务端断点起转直接回原位（不再本地 seek）
     await this.openPlayer();
-    // 回到切换前的位置（AVPlayer 在 prepared 后 seek 最稳妥，这里做一次兜底 seek）
+    // 兜底：鸿蒙 AVPlayer 路径（seek 可靠）或服务端未把起点编进 URL 时，prepared 后 seek 回原位
     setTimeout(() => {
-      if (resumeMs > 1000) {
+      if (resumeMs > 1000 && !this.androidPlaying && !this.urlHasServerStart(this.playUrl)) {
         this.seekAvPlayer(resumeMs, '切轨道后回原位');
         this.positionMs = resumeMs;
       }
@@ -3225,6 +3257,8 @@ struct PlayerPage {
    * 带 api_key 与 DeviceProfile 协商），Android 只负责"把地址交给系统播放器 + 摆好视频层位置"。
    */
   private async openAndroidPlayer(): Promise<void> {
+    // 每次（重）建会话都带上当前起点：服务端据此断点起转，续播/切轨不再依赖本地 seek
+    this.applyServerStartTime(this.rebuildStartMs());
     const raw: string = await JellyfinNative.playerOpen(this.itemId, this.playbackOptions);
     const result: NativeResult = JellyfinNative.parseResult(raw);
     if (!result.ok) {
@@ -3257,10 +3291,13 @@ struct PlayerPage {
     this.androidPlaying = true;
     this.isPlaying = true;
     this.status = UiState.SUCCESS;
-    // 断点续播：只有 HLS（m3u8）能交给 MediaPlayer 原生 seek；渐进转码流
-    // （stream.ts，accept-ranges: none）缓冲区之外 seek 会触发 onError，
-    // 只能从 0 起播（服务端转码 URL 不带起始偏移）。
-    if (this.startPositionMs > 1000 && resolvedUrl.indexOf('.m3u8') >= 0) {
+    // 断点续播首选服务端断点起转（startTimeTicks 已随请求发出，URL 自带起点）。
+    // 本机 MediaPlayer 对 HLS 的 seek 不可靠（无声忽略或 what=-38 崩会话），只当
+    // 兜底：URL 里没有起点偏移（服务端过旧/未生效）时才试一次原生 seek。
+    // 渐进转码流（stream.ts，accept-ranges: none）缓冲区之外 seek 会触发 onError，
+    // 只能从 0 起播。
+    if (this.startPositionMs > 1000 && resolvedUrl.indexOf('.m3u8') >= 0
+      && !this.urlHasServerStart(resolvedUrl)) {
       JellyfinNative.androidVideoControl('seek', this.startPositionMs);
       this.positionMs = this.startPositionMs;
     }

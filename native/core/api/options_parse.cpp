@@ -55,11 +55,14 @@ PlaybackInfoOptions ParsePlaybackOptionsJson(const nlohmann::json &j)
         return options;
     }
     using jellyfin::json_arg::Bool;
+    using jellyfin::json_arg::Int;
     using jellyfin::json_arg::Int32;
 
     options.audioStreamIndex = Int32(j, "audioStreamIndex", options.audioStreamIndex);
     options.subtitleStreamIndex = Int32(j, "subtitleStreamIndex", options.subtitleStreamIndex);
     options.maxStreamingBitrate = Int32(j, "maxStreamingBitrate", options.maxStreamingBitrate);
+    // ticks 超过 int32 范围（1 小时 = 3.6e10 ticks），必须按 64 位取（见 PlaybackInfoOptions::startTimeTicks）。
+    options.startTimeTicks = Int(j, "startTimeTicks", options.startTimeTicks);
     options.enableDirectPlay = Bool(j, "enableDirectPlay", options.enableDirectPlay);
     options.enableDirectStream = Bool(j, "enableDirectStream", options.enableDirectStream);
     options.enableTranscoding = Bool(j, "enableTranscoding", options.enableTranscoding);
