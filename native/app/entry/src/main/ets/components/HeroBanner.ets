@@ -102,8 +102,9 @@ export struct HeroBanner {
   @Builder
   BannerContent() {
     Swiper(this.swiperController) {
-      ForEach(this.items, (item: MediaItem) => {
+      ForEach(this.items, (item: MediaItem, index: number) => {
         BannerSlide({
+          ordinal: index,
           item: item,
           bannerHeight: this.bannerHeight(),
           controller: this.swiperController,
@@ -147,6 +148,9 @@ export struct HeroBanner {
 struct BannerSlide {
   @Prop item: MediaItem = new MediaItem();
   @Prop bannerHeight: number = 260;
+  /** 推荐位序号（任务#1560）：焦点 id 锚点 `hero-banner-{ordinal}`，
+   *  真机若证实 Swiper 内几何走焦失效，页签/内容行的 UP/DOWN 显式接力指到这里 */
+  ordinal: number = 0;
   onOpenDetail: (item: MediaItem) => void = (_item: MediaItem) => {};
   /** 父级的 Swiper 控制器（普通属性传引用即可）。边界处 loop=false 自动 no-op，
    *  不需要知道当前索引 */
@@ -268,6 +272,8 @@ struct BannerSlide {
     .backgroundColor(Color.Transparent)
     // 自定义子节点的 Button 需要显式 focusable,否则遥控器进不了横幅(同 MediaCard)
     .focusable(true)
+    // 显式焦点锚点（任务#1560 审计交付）：id 含推荐位序号，Swiper 预加载相邻页也不会重号
+    .id('hero-banner-' + this.ordinal)
     // 横幅是**全宽**元素：在它四周画 4vp 焦点描边会贴着屏幕边沿绕一整圈，
     // 观感像给整屏套了个蓝框（TCL 实机截图实锤）。改用"品牌外发光 + 极轻放大"：
     // 光标在横幅上时画面整体亮一档，既有反馈又不切割画面。

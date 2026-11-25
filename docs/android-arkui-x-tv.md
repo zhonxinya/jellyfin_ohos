@@ -553,6 +553,25 @@ v1001138：网络页「自动创建端口映射」关→开（出现未保存）
 - 锚点键（控制条隐藏时）与控制条上的 ±10s 按钮都已接；页面销毁清理防抖定时器。
 - 待上机验证：单按 10s 行为不回退、连按 2~3 下应到 30s、按住重复键 1s 后进入 60s 档；
   重建落位后的进度条位置与画面一致（HLS 保留原始时间戳的直接证据）。
+
+### 首页轮播大图区 D-pad 可达性审计（任务 #1560，离线结论）
+
+- 代码现状（审计过 `components/HeroBanner.ets`）：
+  1. **两个历史坑均已修**：`@Builder` 里的 Button 不登记焦点树（UP 永远进不了横幅）
+     → 已抽独立组件 `BannerSlide`；焦点反馈缺失（v1001074 实测：全宽元素的发光描边
+     被屏幕边裁掉、1.008 缩放三米观距不可见，用户以为"不可达"）→ 已补
+     **内缩品牌描边 + 「查看详情」胶囊**两层 opacity 常驻反馈。
+  2. 接线完整：根 `Button{...}` + `.focusable(true)`（`Button{children}` 含文本形态
+     实测可登记，同 MediaCard），左右键=换推荐位（stopPropagation 防焦点跳出）、
+     ENTER=进详情；`Swiper.loop=false` 边界 showPrevious/showNext 自动 no-op。
+  3. v1001142 的"tab DOWN×4 直接跳到「查看全部」"与上述现状矛盾——最可能仍是
+     **反馈感知问题**（当时截图未聚焦横幅态），或 Swiper 容器内几何走焦被跳过。
+- 为区分这两种情形，每个推荐位登记唯一焦点锚点 `hero-banner-{ordinal}`
+  （Swiper 预加载相邻页也不重号）；真机若证实走焦被跳过，页签/内容行的
+  UP/DOWN 显式 `requestFocus('hero-banner-0')` 接力即插即用。
+- 真机走查清单（并入 #1490 CP3）：
+  ① 页签 DOWN×1 后横幅是否出现品牌描边+胶囊；② LEFT/RIGHT 是否换推荐位；
+  ③ ENTER 是否进详情；④ 横幅上 DOWN 是否到推荐行首卡（跳过→显式接力）；⑤ UP 是否回页签。
 - **TCL 安装通道新坑**：第一次调用 extras 用错（`-d` + `--ei version_code`）不报错、
   静默无效，且**污染服务意图队列**（`mIntentList.size != 1` 后每次调用都走 "is installing"
   跳过分支）——重试必须等 4 分钟超时或按文档完整 extras（`--es uri`/`--es version_code`/
