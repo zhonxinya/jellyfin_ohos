@@ -501,6 +501,13 @@ struct PlayerPage {
   private startPositionMs: number = 0;
   /** 续播只做一次（重开播放/切轨道后不重复 seek 回起点） */
   private resumeApplied: boolean = false;
+  /**
+   * 播放器**最后确认**的真实位置（来自轮询回读，任务#1564）。
+   * 本机对 HLS 的本地 seek 会崩（what=-38），崩溃瞬间 `positionMs` 停在"未落地的
+   * seek 目标"上；重建会话若以它为起点会再次落进同一个坏位置、重试形同虚设。
+   * 崩溃恢复时回退到这里。
+   */
+  private lastConfirmedPositionMs: number = 0;
   private feedbackTimerId: number = -1;
   private seekBaseMs: number = 0;
   /** 本次手势判定出的方向：'' 未定 / 'seek' 水平 / 'level' 垂直（亮度或音量） */
@@ -3188,6 +3195,20 @@ struct PlayerPage {
   }
 
   /**
+   * seek 未落地（无声忽略或崩溃）时把 `positionMs` 回退到播放器最后确认的位置，
+   * 返回是否发生了回退（任务#1564）。阈值 20s：单次 ±10s 的小跳不算"坏位置"，
+   * 只有明显偏离真实播放点（大步跳、连续跳后崩溃）才纠偏。
+   */
+  private revertToConfirmedPosition(): boolean {
+    if (this.androidPlaying && this.lastConfirmedPositionMs > 1000
+      && Math.abs(this.positionMs - this.lastConfirmedPositionMs) > 20000) {
+      this.positionMs = this.lastConfirmedPositionMs;
+      return true;
+    }
+    return false;
+  }
+
+  /**
    * 从 `playerOpen` 返回的 `playbackInfo` 里取视频流位深（取不到记 0 = 未知）。
    *
    * 为什么不用宿主传来的 `mediaStreams`：那是**当前详情条目**的流列表，
@@ -3597,6 +3618,13 @@ struct PlayerPage {
     // 只有所有路都走不通时才进错误态（那时错误页是必要的终态）。
     this.resumeApplied = false;
     this.clearPrepareTimer();
+    // 崩溃恢复先回退到"稳定位置"（任务#1564）：本机 MediaPlayer 对 HLS 的本地 seek
+    // 会崩（what=-38），崩溃瞬间 positionMs 停在未落地的 seek 目标上。若照它重建会话
+    // （服务端断点起转或本地 seek 兜底），等于对着同一个坏位置再来一次 —— 设备实测
+    // "重试在原位置重开、再崩，形同虚设"。回退到播放器最后确认过的位置再重建。
+    if (this.revertToConfirmedPosition()) {
+      this.setSoftNotice('定位失败，已回到上次播放位置重试…', false);
+    }
     // 转码流（HLS）不能回退软解：软解会话是"HTTP Range 顺序读一个文件"，
     // 读不了 m3u8 + TS 分片（会一路失败到超时）。这时先尝试"关掉 DeviceProfile 改直连"，
     // 直连失败后再由下面的软解回退接手（见 fallbackFromTranscode）。
@@ -3748,6 +3776,12 @@ struct PlayerPage {
         const prepared: boolean = JsonUtil.getBoolean(state.data, 'prepared', true);
         if (prepared) {
           this.isPlaying = JsonUtil.getBoolean(state.data, 'playing', this.isPlaying);
+          // 记录"播放器自己报出来的位置"作为崩溃恢复的稳定点（任务#1564）：
+          // seek 落地后这里自然追上；seek 崩了则停留在最后一个真实播放过的位置。
+          const realMs: number = JsonUtil.getNumber(state.data, 'positionMs', 0);
+          if (realMs > 1000) {
+            this.lastConfirmedPositionMs = realMs;
+          }
         }
         const err: string = JsonUtil.getString(state.data, 'error', '');
         if (err.length > 0 && this.status !== UiState.ERROR) {
@@ -4974,6 +5008,8 @@ struct PlayerPage {
             actionLabel: '重试',
             onAction: () => {
               this.stopped = false;
+              // seek 崩溃后手动"重试"：先从未落地的目标位置纠偏，再重建会话（任务#1564）
+              this.revertToConfirmedPosition();
               this.openPlayer();
             }
           })

@@ -503,13 +503,31 @@ v1001138：网络页「自动创建端口映射」关→开（出现未保存）
   恰恰这些反馈都发生在错误态期间，全被抑制。修复：`startSoftPlay` 成功路径末尾
   复位 `status = SUCCESS` 并清 errorMsg；软解提示在错误态同样显示（它是软解自身
   的进度信息，与覆盖层里的硬解错误文案不重复）。**待上机验证**。
-- 观察项（已登记为台账任务，未改）：
-  - BACK 从音轨面板**直接退出播放页**而非先关面板（一次 BACK 穿透两层）→ #1557；
-  - 切音轨后进度回 0:00 —— 转码会话重建，与面板文案「切换即时生效，不中断播放」不符 → #1563；
+- 观察项（已登记为台账任务；除注明外未改）：
+  - BACK 从音轨面板**直接退出播放页**而非先关面板（一次 BACK 穿透两层）→ #1557（已修，commit 6bc7f4f）；
+  - 切音轨后进度回 0:00 —— 转码会话重建，与面板文案「切换即时生效，不中断播放」不符
+    → #1563（已修，见下节，commit 6c7dd74）；
   - Slider 聚焦态下按 ENTER 会把滑块描成蓝环（v1001143 focusable(false) 后应消失）；
   - 播放页 BACK 回详情页偶发**转场卡死**（整页左偏、按键无响应，需 force-stop）→ #1558；
   - 首页轮播大图区疑似 D-pad 不可达（tab 栏 DOWN×4 直接跳到「查看全部」）→ #1560；
   - HLS seek 崩溃后「重试」在原位置重开、再崩，形同虚设 → #1564。
+### 切轨保进度：改走服务端断点起转（任务 #1563，commit 6c7dd74，离线验证）
+
+- 现象：《功夫》切音轨后进度回 0:00；详情页 9:55 续播实际从 0 播起（shot26 的 0:28
+  = 从 0 播了 28 秒）。
+- 根因链（依据 vendored `docs/jellyfin-10.8.12/` 源码）：本工程 `postPlaybackInfo` 请求体
+  从不带 `StartTimeTicks`，续播/切轨回位全靠本机 `MediaPlayer.seekTo('.m3u8')` ——
+  而这台 TCL 对 HLS 的 seek 要么无声忽略、要么 `what=-38` 打崩会话。
+  服务端机制其实完全可用：`MediaInfoController` 接收 `StartTimeTicks` →
+  `StreamInfo.BuildParams` 把它编进 TranscodingUrl → ffmpeg `-ss` 断点起转
+  （`EncodingHelper.GetFastSeekCommandLineParameter`；HLS 保留原始时间戳，
+  播放器时间轴天然是绝对位置），并回显 `MediaSources[0].StartPositionTicks`。
+- 修复（三层贯通）：core `PlaybackInfoOptions.startTimeTicks`（按 64 位解析，ticks 超 int32，
+  单测断言防回绕）；`PlayerPage.openAndroidPlayer` 每次重建会话前注入当前起点；
+  `.m3u8` 本地 seek 降级为「URL 里没有服务端起点」时的兜底；
+  `reopenWithTrack` 同步 `startPositionMs`，其 1200ms 盲 seek 不再作用于 Android。
+- 待上机验证：切音轨保位、续播落点；若服务端未生效（旧版本）兜底仍会试一次本地 seek。
+  同一机制是 #1564（seek 崩溃后重试）与 #1559（大步长 seek）的正解基础。
 - **TCL 安装通道新坑**：第一次调用 extras 用错（`-d` + `--ei version_code`）不报错、
   静默无效，且**污染服务意图队列**（`mIntentList.size != 1` 后每次调用都走 "is installing"
   跳过分支）——重试必须等 4 分钟超时或按文档完整 extras（`--es uri`/`--es version_code`/
