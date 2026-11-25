@@ -3857,6 +3857,25 @@ struct PlayerPage {
     if (this.itemId.length > 0 && hasProgress) {
       JellyfinNative.reportPlaybackStopped(this.itemId, this.positionMs * 10000);
     }
+    // ── 电视：先静音、延后拆层（任务#1558）──────────────────────────────
+    // 实测（TCL v1001142，偶发）：播放页 BACK 回详情页后，详情页卡在转场中间态
+    // —— 整页左偏约 150px、右侧白条、按键完全无响应，只能 force-stop。
+    // 疑似竞态：SurfaceView（JfVideoLayer，zOrderMediaOverlay）的移除与页面转场
+    // 的窗口事务同帧发生。防御性修复：BACK 时先暂停（立即静音、画面停在最后一帧），
+    // 真正的释放延到转场动画之后。setTimeout 回调不依赖页面存活
+    //（androidVideoControl/playerStop 都是静态 NAPI），页面销毁后照样完成释放。
+    if (TvMode.isTv()) {
+      this.pausePlayersForTvBack();
+      setTimeout((): void => {
+        this.closePlayers();
+      }, 600);
+      return;
+    }
+    this.closePlayers();
+  }
+
+  /** 真正的播放器/视频层释放（flushStop 的尾段，电视路径上被延后执行） */
+  private closePlayers(): void {
     if (this.androidPlaying) {
       // 释放 Java 侧 MediaPlayer 与 SurfaceView（否则退出播放页后视频层还挂在 decorView 上）
       this.androidPlaying = false;
@@ -3869,6 +3888,20 @@ struct PlayerPage {
       this.avPlayer = null;
     }
     JellyfinNative.playerStop();
+  }
+
+  /** 电视 BACK 的即时静音：只暂停，不拆层（拆层延后，见 flushStop） */
+  private pausePlayersForTvBack(): void {
+    if (this.androidPlaying) {
+      JellyfinNative.androidVideoControl('pause');
+    }
+    if (this.avPlayer !== null) {
+      try {
+        this.avPlayer.pause();
+      } catch (err) {
+        // 播放器可能已处于 stopped/completed —— 静音尽力而为，释放照常延后
+      }
+    }
   }
 
   private sliderMax(): number {
