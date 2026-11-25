@@ -523,6 +523,8 @@ struct DetailPage {
       url: 'pages/PlayerPage',
       params: {
         itemId: id,
+        // 剧详情页 id：播某一集时播放页的 itemId 是集 id，返回刷新信号需要这个来对上详情页（任务#1565）
+        seriesId: this.itemId,
         // 播放页据此决定"硬解失败后是否先让服务器转码"（见 PlayerPage.prefersServerTranscode）：
         // 电影/剧集优先转码，其余类型沿用直连→软解。
         itemType: this.itemTypeOf(id),

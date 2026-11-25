@@ -254,6 +254,8 @@ struct PlayerPage {
    */
   @State private focusKey: string = '';
   @State private itemId: string = '';
+  /** 宿主详情页的条目 id（播剧中某一集时=剧 id；电影时为空）。返回信号要用它对上详情页（任务#1565） */
+  private hostSeriesId: string = '';
   @State private title: string = '播放';
   /** 集数/季信息文案：参数解析时一次性算好，不在 build 里调用 getter（见下方稳定性修复说明） */
   @State private typeLabel: string = '';
@@ -616,8 +618,13 @@ struct PlayerPage {
       const optsVal: Object | undefined = params['playbackOptions'];
       const startVal: Object | undefined = params['startPositionMs'];
       const typeVal: Object | undefined = params['itemType'];
+      const seriesVal: Object | undefined = params['seriesId'];
       if (typeof idVal === 'string') {
         this.itemId = idVal;
+      }
+      if (typeof seriesVal === 'string' && seriesVal.length > 0) {
+        // 播剧集中的某一集时宿主详情页的 itemId（剧集场景 itemId=集 id，详情页认的是剧 id）
+        this.hostSeriesId = seriesVal;
       }
       if (typeof typeVal === 'string') {
         this.itemType = typeVal;
@@ -720,8 +727,11 @@ struct PlayerPage {
   }
 
   aboutToDisappear(): void {
-    // 告诉详情页：这个条目刚播过，返回后要刷新进度与「已看」标记
+    // 告诉详情页：这个条目刚播过，返回后要刷新进度与「已看」标记。
+    // 剧集场景同时登记剧 id：播放页的 itemId 是**集** id，详情页认的是剧 id，
+    // 只 mark 集 id 时「从某集返回剧详情页」永远不会触发重载（任务#1565）。
     PlaybackReturnSignal.mark(this.itemId);
+    PlaybackReturnSignal.mark(this.hostSeriesId);
     // 页面销毁必须退出画中画：小窗与页面共用同一个 XComponent surface，
     // 页面没了小窗就成了孤儿（系统也会因此报错）
     this.stopPiP();
@@ -2435,6 +2445,12 @@ struct PlayerPage {
     this.persistTrackOptions();
     if (resumeMs > 1000) {
       this.startPositionMs = resumeMs;
+    }
+    // 切轨 = "切换媒体"：先给旧播放会话补发最终状态（含当前位置），再重建。
+    // 不补发的话旧会话要等服务端超时才消失，期间「继续观看」读到的是它的旧位置
+    // （任务#1565；AGENTS 播放状态约定：切换媒体时要及时补发最终状态）。
+    if (this.itemId.length > 0 && resumeMs > 1000) {
+      JellyfinNative.reportPlaybackStopped(this.itemId, resumeMs * 10000);
     }
 
     // Android 路径内部会注入 startTimeTicks，服务端断点起转直接回原位（不再本地 seek）

@@ -528,6 +528,20 @@ v1001138：网络页「自动创建端口映射」关→开（出现未保存）
   `reopenWithTrack` 同步 `startPositionMs`，其 1200ms 盲 seek 不再作用于 Android。
 - 待上机验证：切音轨保位、续播落点；若服务端未生效（旧版本）兜底仍会试一次本地 seek。
   同一机制是 #1564（seek 崩溃后重试）与 #1559（大步长 seek）的正解基础。
+
+### 退出/切轨后「继续观看」位置不更新（任务 #1564/#1565，commit fb276d5 + 本次）
+
+- 两处独立缺陷：
+  1. **剧集返回不刷新详情页**：`PlaybackReturnSignal` 是单槽、只存播放页的
+     `itemId`；播某一集时它是**集 id**，而详情页持有的是**剧 id**，`consume` 永远
+     对不上 → 从集播放返回剧详情页不重载，分集进度与「已看」标记停在开播前。
+     修复：信号改 `Set` 多 id；DetailPage.playItem 传 `seriesId`（剧 id），
+     播放页 aboutToDisappear 同时 mark 集 id 与剧 id。
+  2. **切轨悬空旧会话**：切音轨直接重建会话、不给旧会话补发最终状态，服务端要等
+     会话超时才收尾，期间「继续观看」读到旧位置。修复：`reopenWithTrack` 重建前
+     `reportPlaybackStopped(itemId, 当前位置)`（AGENTS：切换媒体必须补发最终状态）。
+- seek 崩溃重试纠偏见 #1564（回退到播放器最后确认位置，两处入口共用）。
+- 待上机验证：播一集返回剧详情页应立即带新进度；切轨后「继续观看」位置等于切轨时刻。
 - **TCL 安装通道新坑**：第一次调用 extras 用错（`-d` + `--ei version_code`）不报错、
   静默无效，且**污染服务意图队列**（`mIntentList.size != 1` 后每次调用都走 "is installing"
   跳过分支）——重试必须等 4 分钟超时或按文档完整 extras（`--es uri`/`--es version_code`/
