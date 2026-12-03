@@ -9,8 +9,18 @@ import { SectionCard } from '../../components/SectionCard';
 import { SettingCell } from '../../components/SettingCell';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SecondaryButton } from '../../components/SecondaryButton';
+import { ChipButton } from '../../components/ChipButton';
+import { TvMode } from '../../common/TvMode';
 
-/** 一个插件仓库（`RepositoryInfo`：Name / Url / Enabled） */
+/**
+ * 一个插件仓库（`RepositoryInfo`：Name / Url / Enabled）。
+ *
+ * `@Observed` 是电视端开关能连续切换的前提：ForEach 用 url 做 key（避免重建行丢焦点），
+ * 但 key 相同的 item 不会重跑构建函数，普通参数会一直停在首次构建的值。
+ */
+@Observed
 class RepoEntry {
   name: string = '';
   url: string = '';
@@ -20,6 +30,34 @@ class RepoEntry {
     this.name = name;
     this.url = url;
     this.enabled = enabled;
+  }
+}
+
+/**
+ * 仓库行：开关状态挂在 `@Observed` 的 `RepoEntry` 上，靠 `@ObjectLink` 刷新。
+ *
+ * 为什么不让页面直接把 `repo.enabled` 当参数传进 SettingCell：ForEach 的 key 不变时
+ * item 内容不重建，`@Prop` 不会更新 —— 实测连按两次确定键，第二次仍用旧的 `toggleOn`
+ * 算出 `false` 再设一遍，开关永远关不掉。`@ObjectLink` 只重绘这一行，焦点不丢。
+ */
+@Component
+struct RepoRow {
+  @ObjectLink repo: RepoEntry;
+  index: number = 0;
+  onChanged: () => void = () => {};
+
+  build() {
+    SettingCell({
+      title: this.repo.name,
+      subtitle: this.repo.url,
+      showToggle: true,
+      toggleOn: this.repo.enabled,
+      controlId: `repo-row-${this.index}`,
+      onToggle: (value: boolean) => {
+        this.repo.enabled = value;
+        this.onChanged();
+      }
+    })
   }
 }
 
@@ -152,13 +190,13 @@ struct PluginRepositoriesPage {
     }
   }
 
-  private toggleRepo(index: number, enabled: boolean): void {
-    const next: RepoEntry[] = [];
-    for (let i = 0; i < this.repos.length; i++) {
-      const item: RepoEntry = this.repos[i];
-      next.push(i === index ? new RepoEntry(item.name, item.url, enabled) : item);
-    }
-    this.repos = next;
+  /**
+   * 行内开关已经就地改好了（`@ObjectLink` 负责那一行重绘），这里只做页面级收尾：
+   * 换一次数组引用让页面重算 `isDirty()` 与保存按钮可用态 —— 这些表达式在页面 build 里，
+   * 不认子对象的字段变化。key 不变，行不会重建，遥控器焦点保留。
+   */
+  private markRepoChanged(): void {
+    this.repos = this.repos.slice();
     this.actionMessage = '';
   }
 
@@ -236,40 +274,24 @@ struct PluginRepositoriesPage {
                 }
                 ForEach(this.repos, (repo: RepoEntry, index: number) => {
                   Column() {
-                    Row({ space: 8 }) {
-                      Column({ space: 4 }) {
-                        Text(repo.name)
-                          .fontSize(ThemeConstants.TITLE_MEDIUM)
-                          .fontColor(this.colors().textPrimary)
-                          .width('100%')
-                        Text(repo.url)
-                          .fontSize(ThemeConstants.META_SMALL)
-                          .fontColor(this.colors().textSecondary)
-                          .width('100%')
-                          .maxLines(2)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    // 整行开关交给 SettingCell：电视焦点由内部的透明标签按钮焦点层承担
+                    // （`Button({type}){子节点}` 与可聚焦容器在本平台进不了焦点树）
+                    RepoRow({
+                      repo: repo,
+                      index: index,
+                      onChanged: () => {
+                        this.markRepoChanged();
                       }
-                      .alignItems(HorizontalAlign.Start)
-                      .layoutWeight(1)
-                      Toggle({ type: ToggleType.Switch, isOn: repo.enabled })
-                        .selectedColor(this.colors().brandPrimary)
-                        .onChange((value: boolean) => {
-                          this.toggleRepo(index, value);
-                        })
-                    }
-                    .width('100%')
-                    .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,
-                      top: 12, bottom: 8 })
+                    })
                     Row({ space: 8 }) {
-                      Button('删除')
-                        .height(32)
-                        .fontSize(ThemeConstants.META_SMALL)
-                        .padding({ left: 12, right: 12 })
-                        .backgroundColor(this.colors().errorLight)
-                        .fontColor(this.colors().onBrand)
-                        .onClick(() => {
+                      ChipButton({
+                        label: '删除',
+                        tone: 'danger',
+                        controlId: `repo-delete-${index}`,
+                        onTap: () => {
                           this.removeRepo(index);
-                        })
+                        }
+                      })
                       Blank()
                     }
                     .width('100%')
@@ -280,7 +302,8 @@ struct PluginRepositoriesPage {
                     }
                   }
                   .width('100%')
-                }, (repo: RepoEntry) => `${repo.url}_${repo.enabled}`)
+                // key 只用 url：开关状态变化时不能重建行，否则焦点层被销毁、遥控器焦点掉进输入框
+                }, (repo: RepoEntry) => repo.url)
               }
               .width('100%')
             }
@@ -289,34 +312,47 @@ struct PluginRepositoriesPage {
               showHeaderIcon: true }) {
               Column({ space: 10 }) {
                 TextInput({ text: this.newName, placeholder: '仓库名称（随便起，例如 我的插件仓库）' })
+                  .id('repo-add-name')
                   .width('100%')
                   .onChange((value: string) => {
                     this.newName = value;
                   })
+                  // 输入框会吞掉方向键，不显式改道，遥控器进了输入框就出不来
+                  .onKeyEvent((event: KeyEvent) => {
+                    if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+                      '', 'repo-add-url', false)) {
+                      event.stopPropagation();
+                    }
+                  })
                 TextInput({ text: this.newUrl,
                   placeholder: '仓库地址（https://…/manifest.json）' })
+                  .id('repo-add-url')
                   .width('100%')
                   .onChange((value: string) => {
                     this.newUrl = value;
                   })
+                  // DOWN 去向是按钮 → nextIsButton=true（见 TvMode.handleInputVerticalNav）
+                  .onKeyEvent((event: KeyEvent) => {
+                    if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+                      'repo-add-name', 'repos-add', true)) {
+                      event.stopPropagation();
+                    }
+                  })
                 Row({ space: 8 }) {
-                  Button('加入列表')
-                    .height(40)
-                    .layoutWeight(1)
-                    .backgroundColor(this.colors().surfacePressed)
-                    .fontColor(this.colors().textPrimary)
-                    .onClick(() => {
+                  SecondaryButton({
+                    label: '加入列表', fullWidth: false,
+                    controlId: 'repos-add',
+                    onTap: () => {
                       this.addRepo();
-                    })
-                  Button('保存')
-                    .height(40)
-                    .layoutWeight(1)
-                    .backgroundColor(this.colors().brandPrimary)
-                    .fontColor(this.colors().onBrand)
-                    .enabled(!this.saving && this.isDirty())
-                    .onClick(() => {
+                    }
+                  }).layoutWeight(1)
+                  PrimaryButton({
+                    label: '保存', fullWidth: false, busy: this.saving || !this.isDirty(),
+                    controlId: 'repos-save',
+                    onTap: () => {
                       this.save();
-                    })
+                    }
+                  }).layoutWeight(1)
                 }
                 .width('100%')
                 Text('新加的仓库默认**不启用**，确认地址没问题后再打开开关；')
@@ -329,15 +365,13 @@ struct PluginRepositoriesPage {
             }
 
             Row({ space: 8 }) {
-              Button('恢复')
-                .height(40)
-                .layoutWeight(1)
-                .backgroundColor(this.colors().surfacePressed)
-                .fontColor(this.colors().textPrimary)
-                .enabled(!this.saving && this.isDirty())
-                .onClick(() => {
+              SecondaryButton({
+                label: '恢复', fullWidth: false, busy: this.saving || !this.isDirty(),
+                controlId: 'repos-reset',
+                onTap: () => {
                   this.load();
-                })
+                }
+              }).layoutWeight(1)
             }
             .width('100%')
             .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING })

@@ -157,6 +157,10 @@
       "value": "搜索"
     },
     {
+      "name": "action_view_detail",
+      "value": "查看详情"
+    },
+    {
       "name": "action_play",
       "value": "播放"
     },

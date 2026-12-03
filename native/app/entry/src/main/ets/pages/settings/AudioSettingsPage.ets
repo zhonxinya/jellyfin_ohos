@@ -3,6 +3,7 @@ import { JellyfinNative, NativeResult } from '../../plugins/JellyfinNative';
 import { JsonUtil } from '../../common/JsonUtil';
 import { UiState } from '../../common/UiState';
 import { ThemeColors, ThemeConstants } from '../../common/ThemeConstants';
+import { TvMode } from '../../common/TvMode';
 import { AppViewModel } from '../../viewmodel/AppViewModel';
 import {
   LibraryLocalization,
@@ -13,6 +14,7 @@ import {
 import { PageHeader } from '../../components/PageHeader';
 import { SectionCard } from '../../components/SectionCard';
 import { SettingCell } from '../../components/SettingCell';
+import { OptionRow } from '../../components/OptionRow';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
 
@@ -30,6 +32,8 @@ import { EmptyState } from '../../components/EmptyState';
 @Entry
 @Component
 struct AudioSettingsPage {
+
+  @State private focusedRing: boolean = false;
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private actionMessage: string = '';
@@ -160,52 +164,37 @@ struct AudioSettingsPage {
         .width('100%')
       TextInput({ text: this.sheetFilter, placeholder: '筛选语言' })
         .width('100%')
+        // 输入框吞掉方向键，DOWN 手动交给下方语言列表，否则遥控器走不出输入框
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(this.getUIContext(), event, '', 'audio-lang-any')) {
+            event.stopPropagation();
+          }
+        })
         .onChange((value: string) => {
           this.sheetFilter = value;
         })
       List({ space: 2 }) {
         ListItem() {
-          Row() {
-            Text('不指定（跟随默认音轨）')
-              .fontSize(ThemeConstants.BODY_MEDIUM)
-              .fontColor(this.colors().textPrimary)
-              .layoutWeight(1)
-            if (this.languageCode.length === 0) {
-              SymbolGlyph($r('sys.symbol.checkmark'))
-                .fontSize(ThemeConstants.ICON_SMALL)
-                .fontColor([this.colors().brandPrimary])
+          OptionRow({
+            label: '不指定（跟随默认音轨）',
+            selected: this.languageCode.length === 0,
+            controlId: 'audio-lang-any',
+            onTap: () => {
+              this.pickLanguage(null);
             }
-          }
-          .width('100%')
-          .padding({ top: 10, bottom: 10 })
-          .onClick(() => {
-            this.pickLanguage(null);
           })
         }
         ForEach(AudioSettingsPage.filtered(this.localization.languages, this.sheetFilter),
           (choice: LocalizationChoice) => {
             ListItem() {
-              Row() {
-                Text(choice.displayName)
-                  .fontSize(ThemeConstants.BODY_MEDIUM)
-                  .fontColor(this.colors().textPrimary)
-                  .layoutWeight(1)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(choice.name)
-                  .fontSize(ThemeConstants.META_SMALL)
-                  .fontColor(this.colors().textTertiary)
-                if (choice.name === this.languageCode) {
-                  SymbolGlyph($r('sys.symbol.checkmark'))
-                    .fontSize(ThemeConstants.ICON_SMALL)
-                    .fontColor([this.colors().brandPrimary])
-                    .margin({ left: 8 })
+              OptionRow({
+                label: choice.displayName,
+                hint: choice.name,
+                selected: choice.name === this.languageCode,
+                controlId: `audio-lang-${choice.name}`,
+                onTap: () => {
+                  this.pickLanguage(choice);
                 }
-              }
-              .width('100%')
-              .padding({ top: 10, bottom: 10 })
-              .onClick(() => {
-                this.pickLanguage(choice);
               })
             }
           }, (choice: LocalizationChoice) => choice.name)
@@ -218,9 +207,31 @@ struct AudioSettingsPage {
         .height(44)
         .backgroundColor(this.colors().surfacePressed)
         .fontColor(this.colors().textPrimary)
+        .stateStyles({
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+        color: this.focusedRing ? this.colors().brandPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusedRing = true;
+      })
+      .onBlur(() => {
+        this.focusedRing = false;
+      })
         .onClick(() => {
           this.sheet = '';
           this.sheetFilter = '';
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleConfirmKey(event, () => {
+            this.sheet = '';
+            this.sheetFilter = '';
+          })) {
+            event.stopPropagation();
+          }
         })
     }
     .padding(20)
@@ -228,6 +239,11 @@ struct AudioSettingsPage {
     .borderRadius(12)
     .width('88%')
     .onClick(() => {
+    })
+    // 弹层出现后把焦点送进列表：打开它的设置行仍在组件树上，不主动要焦点的话
+    // 遥控器会停在外面的行上，语言列表根本选不到
+    .onAppear(() => {
+      TvMode.requestFocus(this.getUIContext(), 'audio-lang-any');
     })
   }
 
@@ -285,6 +301,7 @@ struct AudioSettingsPage {
                     showIcon: true,
                     icon: $r('sys.symbol.message'),
                     showChevron: true,
+                    controlId: 'audio-pref-language',
                     onTap: () => {
                       this.sheetFilter = '';
                       this.sheet = 'language';
@@ -342,9 +359,15 @@ struct AudioSettingsPage {
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .backgroundColor(this.colors().scrim)
+        // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
+        .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
         .onClick(() => {
           this.sheet = '';
           this.sheetFilter = '';
+        })
+        // 关闭后焦点回到打开弹层的设置行（弹层节点卸载会带走焦点，遥控器随之失效）
+        .onDisAppear(() => {
+          TvMode.requestFocus(this.getUIContext(), 'audio-pref-language');
         })
       }
     }

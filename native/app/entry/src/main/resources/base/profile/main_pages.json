@@ -6,6 +6,7 @@
     "pages/ServerPage",
     "pages/LoginPage",
     "pages/MainShell",
+    "pages/SettingsRoutePage",
     "pages/BrowsePage",
     "pages/FilterBrowsePage",
     "pages/LibraryPage",

@@ -12,8 +12,10 @@ import { HorizontalShelf } from '../components/HorizontalShelf';
 import { EmptyState } from '../components/EmptyState';
 import { LoadingState } from '../components/LoadingState';
 import { SectionHeader } from '../components/SectionHeader';
+import { ShelfSkeleton } from '../components/Skeleton';
 import { MediaCollectionView, MediaViewToggle, LibraryShelf } from '../components/MediaCollectionView';
 import { HeroBannerLoader } from '../components/HeroBanner';
+import { TvMode } from '../common/TvMode';
 
 @Component
 export struct HomePage {
@@ -30,6 +32,8 @@ export struct HomePage {
   @State private favLoadingMore: boolean = false;
   @State private favHasMore: boolean = true;
   @State private favFooterTriggered: boolean = false;
+  /** 下拉刷新指示器状态（此前写死 false，转圈永远不会出现） */
+  @State private refreshing: boolean = false;
   @Link themeTick: number;
 
   aboutToAppear(): void {
@@ -99,15 +103,34 @@ export struct HomePage {
     });
   }
 
-  private loadAllSections(): void {
+  private async loadAllSections(): Promise<void> {
     this.resumeSection = SectionState.loading();
     this.librariesSection = SectionState.loading();
     this.nextUpSection = SectionState.loading();
     this.latestSection = SectionState.loading();
-    this.loadSection('resume', (s: SectionState) => { this.resumeSection = s; });
-    this.loadSection('views', (s: SectionState) => { this.librariesSection = s; });
-    this.loadSection('nextUp', (s: SectionState) => { this.nextUpSection = s; });
-    this.loadSection('latest', (s: SectionState) => { this.latestSection = s; });
+    await Promise.all([
+      this.loadSection('resume', (s: SectionState) => { this.resumeSection = s; }),
+      this.loadSection('views', (s: SectionState) => { this.librariesSection = s; }),
+      this.loadSection('nextUp', (s: SectionState) => { this.nextUpSection = s; }),
+      this.loadSection('latest', (s: SectionState) => { this.latestSection = s; })
+    ]);
+  }
+
+  /**
+   * 下拉刷新：等所有货架真正拉完再收起指示器。
+   * 此前 onRefreshing 只是触发一次加载，`refreshing` 恒为 false，
+   * 用户下拉后看不到任何反馈，也不知道什么时候算"刷新完了"。
+   */
+  private async pullRefresh(): Promise<void> {
+    this.refreshing = true;
+    try {
+      await this.loadAllSections();
+      if (this.homeTabIndex === 1) {
+        await this.reloadFavorites(false);
+      }
+    } finally {
+      this.refreshing = false;
+    }
   }
 
   private async reloadFavorites(more: boolean): Promise<void> {
@@ -177,9 +200,32 @@ export struct HomePage {
     router.pushUrl({ url: 'pages/DetailPage', params: { itemId: item.id } });
   }
 
+  /**
+   * 首页四个内容区块是否**全都没有内容可显示**。
+   *
+   * 用途：空数据时各区块不再渲染自己的标题（见 `HomeTabContent` 里的说明），
+   * 但「全空」这种情况需要一句解释，否则整页看上去像渲染失败。
+   * 只有「没有任何区块在加载、没有区块报错、且所有区块条目数为 0」时才返回 true ——
+   * 任一区块还在加载或报错，都应该让它自己的骨架屏/错误态说话，不能盖成"服务器没内容"。
+   */
+  private isHomeCompletelyEmpty(): boolean {
+    const sections: SectionState[] = [this.librariesSection, this.resumeSection,
+      this.nextUpSection, this.latestSection];
+    for (let i = 0; i < sections.length; i++) {
+      const section: SectionState = sections[i];
+      if (section.status === UiState.LOADING || section.status === UiState.ERROR) {
+        return false;
+      }
+      if (section.items.length > 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   @Builder
   HomeTabContent() {
-    Refresh({ refreshing: false }) {
+    Refresh({ refreshing: this.refreshing }) {
       Scroll() {
         Column() {
           // 首页推荐海报横幅（Jellyfin Web Hero Banner 对齐）
@@ -188,7 +234,11 @@ export struct HomePage {
           if (this.librariesSection.status === UiState.LOADING) {
             SectionHeader({ title: $r('app.string.section_libraries'), icon: '' })
             Column() {
-              LoadingState({})
+              ShelfSkeleton({
+                tileWidth: ThemeConstants.LIBRARY_TILE_WIDTH,
+                tileHeight: ThemeConstants.LIBRARY_TILE_IMAGE_HEIGHT,
+                count: 4
+              })
             }
             .width('100%')
             .height(ThemeConstants.SHELF_LIBRARY_HEIGHT)
@@ -198,6 +248,8 @@ export struct HomePage {
               EmptyState({
                 message: this.librariesSection.errorMsg,
                 actionLabel: '重试',
+                // 该区块只有 160vp 高，完整空态（图标+标题+按钮）会被裁切
+                compact: true,
                 onAction: () => {
                   this.loadSection('views', (s: SectionState) => { this.librariesSection = s; });
                 }
@@ -215,16 +267,17 @@ export struct HomePage {
               onItemTap: (item: MediaItem) => { this.openItem(item); },
               onMore: () => {}
             })
-          } else {
-            SectionHeader({ title: $r('app.string.section_libraries'), icon: '' })
-            Text('').height(12)
           }
+          // 空数据这一档**整段不渲染**（原来是「标题 + 查看全部 + 12vp 空白」）。
+          // 电视上那三样东西合起来占掉约 60px 画面，下面却什么都没有：
+          // 用户会以为内容还在下面（继续按 DOWN 却跳过），「查看全部」还通向一个空列表
+          // —— 白给一个必然失败的焦点目标（v1001079 TCL 走查结论）。
 
           // 继续观看
           if (this.resumeSection.status === UiState.LOADING) {
             SectionHeader({ title: $r('app.string.section_resume'), icon: '' })
             Column() {
-              LoadingState({})
+              ShelfSkeleton({})
             }
             .width('100%')
             .height(ThemeConstants.SHELF_MEDIA_HEIGHT)
@@ -257,17 +310,14 @@ export struct HomePage {
               onQuickPlay: (item: MediaItem) => { this.continuePlay(item); },
               onMore: () => { this.openBrowse('resume', '继续观看'); }
             })
-          } else {
-            SectionHeader({ title: $r('app.string.section_resume'), icon: '', showMore: true,
-              onMore: () => { this.openBrowse('resume', '继续观看'); } })
-            Text('').height(12)
           }
+          // 空数据不渲染（理由同「我的媒体」上方注释）
 
           // 接下来
           if (this.nextUpSection.status === UiState.LOADING) {
             SectionHeader({ title: $r('app.string.section_next_up'), icon: '' })
             Column() {
-              LoadingState({})
+              ShelfSkeleton({})
             }
             .width('100%')
             .height(ThemeConstants.SHELF_MEDIA_HEIGHT)
@@ -297,17 +347,14 @@ export struct HomePage {
               onItemLongPress: (item: MediaItem) => { this.onShelfItemLongPress(item); },
               onMore: () => { this.openBrowse('nextUp', '接下来'); }
             })
-          } else {
-            SectionHeader({ title: $r('app.string.section_next_up'), icon: '', showMore: true,
-              onMore: () => { this.openBrowse('nextUp', '接下来'); } })
-            Text('').height(12)
           }
+          // 空数据不渲染（理由同「我的媒体」上方注释）
 
           // 最新添加
           if (this.latestSection.status === UiState.LOADING) {
             SectionHeader({ title: $r('app.string.section_latest'), icon: '' })
             Column() {
-              LoadingState({})
+              ShelfSkeleton({})
             }
             .width('100%')
             .height(ThemeConstants.SHELF_MEDIA_HEIGHT)
@@ -337,10 +384,17 @@ export struct HomePage {
               onItemLongPress: (item: MediaItem) => { this.onShelfItemLongPress(item); },
               onMore: () => { this.openBrowse('latest', '最新添加'); }
             })
-          } else {
-            SectionHeader({ title: $r('app.string.section_latest'), icon: '', showMore: true,
-              onMore: () => { this.openBrowse('latest', '最新添加'); } })
-            Text('').height(12)
+          } else if (this.isHomeCompletelyEmpty()) {
+            // 四个区块全部为空（新装服务器 / 空媒体库）：留一句解释。
+            // 否则整页只剩一块空横幅，用户会以为应用坏了。
+            Column() {
+              EmptyState({
+                message: '服务器上还没有可显示的内容',
+                detail: '请先在服务器端添加媒体库并扫描，或到「设置 → 媒体库」检查。'
+              })
+            }
+            .width('100%')
+            .padding({ top: TvMode.sz(48) })
           }
         }
         .width('100%')
@@ -350,33 +404,10 @@ export struct HomePage {
       .scrollBar(BarState.Off)
     }
     .onRefreshing(() => {
-      this.loadAllSections();
+      this.pullRefresh();
     })
     .layoutWeight(1)
     .width('100%')
-  }
-
-  @Builder
-  HomeTabItem(label: ResourceStr, index: number) {
-    Column() {
-      Text(label)
-        .fontSize(ThemeConstants.BODY_MEDIUM)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.homeTabIndex === index ? this.colors().brandPrimary : this.colors().textSecondary)
-      Row()
-        .width(index === 0 ? 28 : 56)
-        .height(3)
-        .backgroundColor(this.homeTabIndex === index ? this.colors().brandPrimary : Color.Transparent)
-        .borderRadius(2)
-        .margin({ top: 8 })
-    }
-    .layoutWeight(1)
-    .height(46)
-    .justifyContent(FlexAlign.Center)
-    .alignItems(HorizontalAlign.Center)
-    .onClick(() => {
-      this.selectHomeTab(index);
-    })
   }
 
   @Builder
@@ -422,13 +453,15 @@ export struct HomePage {
           })
         }
         .width('100%')
-        .padding({ left: 16, right: 8, top: 4 })
+        .padding({ left: ThemeConstants.PAGE_PADDING, right: 8, top: 4 })
 
         MediaCollectionView({
           items: $favorites,
           viewMode: this.favoritesViewMode,
           loadingMore: this.favLoadingMore,
           hasMore: this.favHasMore,
+          // 下拉刷新收藏列表
+          onRefresh: (): Promise<void> => this.reloadFavorites(false),
           onItemTap: (item: MediaItem) => {
             this.openItem(item);
           },
@@ -447,15 +480,39 @@ export struct HomePage {
 
   build() {
     Column() {
-      // Jellyfin Web 风格的首页内容标签栏；全局应用栏由 MainShell 提供
-      Row({ space: 0 }) {
-        this.HomeTabItem($r('app.string.tab_home'), 0)
-        this.HomeTabItem($r('app.string.tab_favorites'), 1)
+      // Jellyfin Web 风格的首页内容标签栏；全局应用栏由 MainShell 提供。
+      // 页签项必须是独立组件：@Builder 里的原生节点不登记焦点树 +
+      // 可聚焦容器（Column）也不登记，遥控器焦点进不来（与 ShellTab 同坑）。
+      // 页签文案刻意**不叫「首页」**：顶栏已经有「首页」入口，同一屏出现两个高亮的
+      // 「首页」按钮会让人以为是同一个控件的重影（TCL 实测走查结论）。这里描述的是
+      // 「推荐内容」这一屏，与「我的最爱」构成同级内容页签。
+      Row({ space: TvMode.sz(8) }) {
+        HomeTabItem({
+          label: $r('app.string.tab_recommend'),
+          index: 0,
+          active: this.homeTabIndex === 0,
+          themeTick: this.themeTick,
+          onSelect: () => {
+            this.selectHomeTab(0);
+          }
+        })
+        HomeTabItem({
+          label: $r('app.string.tab_favorites'),
+          index: 1,
+          active: this.homeTabIndex === 1,
+          themeTick: this.themeTick,
+          onSelect: () => {
+            this.selectHomeTab(1);
+          }
+        })
       }
       .width('100%')
-      .height(46)
-      .backgroundColor(this.colors().cardBackground)
-      .border({ width: { bottom: 1 }, color: this.colors().divider })
+      .height(TvMode.sz(58))
+      // 页签行改用页面底色（不再与顶栏同色）：顶栏是"抬升面"，页签与内容同层，
+      // 层次比原来"两条同色横带叠在一起"清楚得多；也不再画硬分隔线
+      .backgroundColor(this.colors().pageBackground)
+      .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING })
+      .alignItems(VerticalAlign.Center)
 
       if (this.homeTabIndex === 0) {
         this.HomeTabContent()
@@ -466,5 +523,76 @@ export struct HomePage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.colors().pageBackground)
+  }
+}
+
+/**
+ * 首页内容页签项（首页 / 我的最爱）—— **独立 @Component**。
+ *
+ * 为什么不能是父级的 `@Builder`：`@Builder` 里的原生节点不登记焦点树，且
+ * 显式 `focusable(true)` 的容器（Column）也不登记（双重命中，与 ShellTab 同坑）
+ * —— 此前电视上遥控器焦点进不来、页签无法切换正因如此。
+ *
+ * 焦点环不走 `stateStyles.focused`：该样式在本平台**只加不清**（多控件同时亮框），
+ * 改由 `onFocus`/`onBlur` 驱动显式状态位。
+ */
+@Component
+struct HomeTabItem {
+  @Prop label: ResourceStr = '';
+  @Prop index: number = 0;
+  /** 是否为当前选中页签（决定文字与下划线颜色） */
+  @Prop active: boolean = false;
+  /** 主题变更信号：外壳改主题/强调色时自增，迫使本组件重取令牌 */
+  @Prop themeTick: number = 0;
+  onSelect: () => void = () => {};
+  @State private focused: boolean = false;
+
+  private colors(): ThemeColors {
+    this.themeTick;
+    return AppViewModel.getInstance().colors();
+  }
+
+  build() {
+    // 根用 `Button`：ArkUI-X 的 Android 引擎只把真实控件登记为焦点目标（见 ShellTab 同处注释）
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Text(this.label)
+        .fontSize(ThemeConstants.BODY_MEDIUM)
+        .fontWeight(this.active ? FontWeight.Medium : FontWeight.Regular)
+        .fontColor(this.active ? this.colors().brandPrimary : this.colors().textSecondary)
+    }
+    .height(TvMode.sz(40))
+    .padding({ left: TvMode.sz(20), right: TvMode.sz(20) })
+    .backgroundColor(this.focused
+      ? this.colors().surfacePressed
+      : (this.active ? this.colors().brandPrimaryLight : Color.Transparent))
+    .borderRadius(TvMode.sz(10))
+    // 选中态 = 品牌浅底 pill（原来是文字下方一条细下划线，电视 3 米观距下几乎看不出来）；
+    // 焦点态 = 按下底色 + 品牌外发光，与卡片/chip 同一套光标语言
+    .shadow(this.focused
+      ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor)
+      : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+    .border({
+      width: this.focused ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: TvMode.sz(10)
+    })
+    .animation({ duration: 160, curve: Curve.EaseOut })
+    .onFocus(() => {
+      this.focused = true;
+    })
+    .onBlur(() => {
+      this.focused = false;
+    })
+    .onClick(() => {
+      this.onSelect();
+    })
+    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => {
+        this.onSelect();
+      })) {
+        event.stopPropagation();
+      }
+    })
   }
 }

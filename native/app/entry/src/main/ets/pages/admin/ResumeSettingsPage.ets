@@ -8,6 +8,9 @@ import { PageHeader } from '../../components/PageHeader';
 import { SectionCard } from '../../components/SectionCard';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SecondaryButton } from '../../components/SecondaryButton';
+import { TvMode } from '../../common/TvMode';
 
 /**
  * 设置 → 继续观看。
@@ -140,6 +143,7 @@ struct ResumeSettingsPage {
 
   @Builder
   NumberRow(title: string, hint: string, value: number, unit: string,
+            controlId: string, prevId: string, nextId: string, nextIsButton: boolean,
             onChange: (value: number) => void) {
     Row({ space: 8 }) {
       Column({ space: 4 }) {
@@ -154,6 +158,7 @@ struct ResumeSettingsPage {
       .layoutWeight(1)
       Row({ space: 4 }) {
         TextInput({ text: `${value}` })
+          .id(controlId)
           .type(InputType.Number)
           .width(96)
           .textAlign(TextAlign.End)
@@ -161,6 +166,13 @@ struct ResumeSettingsPage {
             const parsed: number = Math.floor(Number(text));
             onChange(Number.isNaN(parsed) ? 0 : parsed);
             this.touch();
+          })
+          // 输入框会吞掉方向键，不显式改道，遥控器进了输入框就出不来
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleInputVerticalNav(
+              this.getUIContext(), event, prevId, nextId, nextIsButton)) {
+              event.stopPropagation();
+            }
           })
         Text(unit)
           .fontSize(ThemeConstants.META_SMALL)
@@ -219,17 +231,21 @@ struct ResumeSettingsPage {
                 showHeaderIcon: true }) {
                 Column() {
                   this.NumberRow('开始记录的百分比', '播到这个比例之后才算"看过一点"，才会出现在继续观看里',
-                    this.minResumePct, '%', (value: number) => {
+                    this.minResumePct, '%', 'resume-min-pct', '', 'resume-max-pct', false,
+                    (value: number) => {
                       this.minResumePct = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('视为看完成的百分比', '播超过这个比例就当成看完，续播点清零并标记已看',
-                    this.maxResumePct, '%', (value: number) => {
+                    this.maxResumePct, '%', 'resume-max-pct', 'resume-min-pct', 'resume-min-duration', false,
+                    (value: number) => {
                       this.maxResumePct = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('最短时长', '时长不足这个分钟的条目（短片、预告）不记录续播点',
-                    this.minDurationMinutes, '分钟', (value: number) => {
+                    this.minDurationMinutes, '分钟', 'resume-min-duration', 'resume-max-pct',
+                    'resume-audiobook-reset', false,
+                    (value: number) => {
                       this.minDurationMinutes = value;
                     })
                 }
@@ -239,12 +255,16 @@ struct ResumeSettingsPage {
               SectionCard({ title: '有声书', icon: $r('sys.symbol.book'), showHeaderIcon: true }) {
                 Column() {
                   this.NumberRow('结尾前重置续播点', '距结尾还剩这么多分钟时，续播点回到开头（避免每次都从最后几分钟开始）',
-                    this.minAudiobookResume, '分钟', (value: number) => {
+                    this.minAudiobookResume, '分钟', 'resume-audiobook-reset',
+                    'resume-min-duration', 'resume-audiobook-done', false,
+                    (value: number) => {
                       this.minAudiobookResume = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('视为听完成', '剩余不足这么多分钟就当听完',
-                    this.maxAudiobookResume, '分钟', (value: number) => {
+                    this.maxAudiobookResume, '分钟', 'resume-audiobook-done',
+                    'resume-audiobook-reset', 'resume-settings-save', true,
+                    (value: number) => {
                       this.maxAudiobookResume = value;
                     })
                 }
@@ -267,26 +287,24 @@ struct ResumeSettingsPage {
           .scrollBar(BarState.Auto)
 
           Row({ space: 10 }) {
-            Button('恢复')
-              .layoutWeight(1)
-              .height(44)
-              .backgroundColor(this.colors().surfacePressed)
-              .fontColor(this.colors().textPrimary)
-              .enabled(!this.saving && this.isDirty())
-              .onClick(() => {
+            // busy 而不是 .enabled(false)：禁用会退出焦点树，电视上光标停在保存键时整页遥控器失灵
+            SecondaryButton({
+              label: '恢复', fullWidth: false, busy: this.saving || !this.isDirty(),
+              controlId: 'resume-settings-reset',
+              onTap: () => {
                 this.load();
                 this.actionOk = true;
                 this.actionMessage = '已恢复为服务器上的当前设置';
-              })
-            Button(this.saving ? '保存中...' : '保存')
-              .layoutWeight(2)
-              .height(44)
-              .backgroundColor(this.colors().brandPrimary)
-              .fontColor(this.colors().onBrand)
-              .enabled(!this.saving && this.isDirty())
-              .onClick(() => {
+              }
+            }).layoutWeight(1)
+            PrimaryButton({
+              label: this.saving ? '保存中...' : '保存', fullWidth: false,
+              busy: this.saving || !this.isDirty(),
+              controlId: 'resume-settings-save',
+              onTap: () => {
                 this.save();
-              })
+              }
+            }).layoutWeight(2)
           }
           .width('100%')
           .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,

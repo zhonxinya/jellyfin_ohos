@@ -9,6 +9,10 @@ import { SectionCard } from '../../components/SectionCard';
 import { SettingCell } from '../../components/SettingCell';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SecondaryButton } from '../../components/SecondaryButton';
+import { OptionRow } from '../../components/OptionRow';
+import { TvMode } from '../../common/TvMode';
 
 /**
  * 服务端那段配置的 key。
@@ -114,6 +118,17 @@ struct NfoSettingsPage {
     this.actionMessage = '';
   }
 
+  /**
+   * 关闭弹层并把焦点还给打开它的那一行。
+   *
+   * 弹层由 `if` 渲染，关闭时焦点所在的弹层节点直接卸载 —— 不补一次申请，
+   * 遥控器就停在"没有焦点的页面"上，方向键与确定键全无响应。
+   */
+  private closeSheet(): void {
+    this.sheet = '';
+    TvMode.requestFocusActivateRetry(this.getUIContext(), 'nfo-format-row');
+  }
+
   private async save(): Promise<void> {
     if (this.saving || !this.isDirty()) {
       return;
@@ -145,33 +160,24 @@ struct NfoSettingsPage {
         .fontColor(this.colors().textSecondary)
         .width('100%')
       ForEach(DATE_FORMATS, (choice: DateFormatChoice) => {
-        Row() {
-          Text(choice.label)
-            .fontSize(ThemeConstants.BODY_MEDIUM)
-            .fontColor(this.colors().textPrimary)
-            .layoutWeight(1)
-          if (choice.value === this.dateFormat) {
-            SymbolGlyph($r('sys.symbol.checkmark'))
-              .fontSize(ThemeConstants.ICON_SMALL)
-              .fontColor([this.colors().brandPrimary])
+        OptionRow({
+          label: choice.label,
+          selected: choice.value === this.dateFormat,
+          controlId: `nfo-format-${choice.value}`,
+          onTap: () => {
+            this.dateFormat = choice.value;
+            this.closeSheet();
+            this.touch();
           }
-        }
-        .width('100%')
-        .padding({ top: 12, bottom: 12 })
-        .onClick(() => {
-          this.dateFormat = choice.value;
-          this.sheet = '';
-          this.touch();
         })
       }, (choice: DateFormatChoice) => choice.value)
-      Button('取消')
-        .width('100%')
-        .height(44)
-        .backgroundColor(this.colors().surfacePressed)
-        .fontColor(this.colors().textSecondary)
-        .onClick(() => {
-          this.sheet = '';
-        })
+      SecondaryButton({
+        label: '取消',
+        controlId: 'nfo-sheet-cancel',
+        onTap: () => {
+          this.closeSheet();
+        }
+      })
     }
     .padding(20)
     .backgroundColor(this.colors().cardBackground)
@@ -235,6 +241,7 @@ struct NfoSettingsPage {
                     showIcon: true,
                     icon: $r('sys.symbol.clock'),
                     showChevron: true,
+                    controlId: 'nfo-format-row',
                     onTap: () => {
                       this.sheet = 'date';
                     }
@@ -292,26 +299,24 @@ struct NfoSettingsPage {
           .scrollBar(BarState.Auto)
 
           Row({ space: 10 }) {
-            Button('恢复')
-              .layoutWeight(1)
-              .height(44)
-              .backgroundColor(this.colors().surfacePressed)
-              .fontColor(this.colors().textPrimary)
-              .enabled(!this.saving && this.isDirty())
-              .onClick(() => {
+            // busy 而不是 .enabled(false)：禁用会退出焦点树，电视上光标停在保存键时整页遥控器失灵
+            SecondaryButton({
+              label: '恢复', fullWidth: false, busy: this.saving || !this.isDirty(),
+              controlId: 'nfo-settings-reset',
+              onTap: () => {
                 this.load();
                 this.actionOk = true;
                 this.actionMessage = '已恢复为服务器上的当前设置';
-              })
-            Button(this.saving ? '保存中...' : '保存')
-              .layoutWeight(2)
-              .height(44)
-              .backgroundColor(this.colors().brandPrimary)
-              .fontColor(this.colors().onBrand)
-              .enabled(!this.saving && this.isDirty())
-              .onClick(() => {
+              }
+            }).layoutWeight(1)
+            PrimaryButton({
+              label: this.saving ? '保存中...' : '保存', fullWidth: false,
+              busy: this.saving || !this.isDirty(),
+              controlId: 'nfo-settings-save',
+              onTap: () => {
                 this.save();
-              })
+              }
+            }).layoutWeight(2)
           }
           .width('100%')
           .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,
@@ -331,8 +336,14 @@ struct NfoSettingsPage {
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .backgroundColor(this.colors().scrim)
+        // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
+        .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
+        // 弹层节点随 if 新建，焦点不会自己落进来
+        .onAppear(() => {
+          TvMode.requestFocusRetry('nfo-sheet-cancel');
+        })
         .onClick(() => {
-          this.sheet = '';
+          this.closeSheet();
         })
       }
     }

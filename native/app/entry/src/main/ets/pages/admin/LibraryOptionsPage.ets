@@ -23,8 +23,14 @@ import {
 import { PageHeader } from '../../components/PageHeader';
 import { SectionCard } from '../../components/SectionCard';
 import { SettingCell } from '../../components/SettingCell';
+import { SettingsToggleRow } from '../../components/SettingsToggleRow';
+import { SettingsCheckRow } from '../../components/SettingsCheckRow';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SecondaryButton } from '../../components/SecondaryButton';
+import { OptionRow } from '../../components/OptionRow';
+import { TvMode } from '../../common/TvMode';
 
 /** 一个"外部条目类型"的抓取器启用状态（对应服务端 `TypeOptions[]`） */
 class TypeFetcherState {
@@ -129,6 +135,13 @@ struct LibraryOptionsPage {
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
+  }
+
+  /** 行被重建后（key 变化）把焦点还给同一行，否则遥控器掉回页头 */
+  private refocusRow(id: string): void {
+    setTimeout(() => {
+      TvMode.requestFocus(this.getUIContext(), id);
+    }, 120);
   }
 
   aboutToAppear(): void {
@@ -310,6 +323,19 @@ struct LibraryOptionsPage {
       this.editedKeys = this.editedKeys.concat([key]);
     }
     this.actionMessage = '';
+  }
+
+  /**
+   * 关闭弹层并把焦点还给打开它的那一行（行 id 与 `sheet` 同名）。
+   *
+   * 弹层由 `if` 渲染，关闭时焦点所在的选项行直接卸载 —— 不补一次申请，
+   * 遥控器就停在"没有焦点的页面"上，方向键与确定键全无响应。
+   */
+  private closeSheet(): void {
+    const id: string = `options-row-${this.sheet}`;
+    this.sheet = '';
+    this.sheetFilter = '';
+    TvMode.requestFocusActivateRetry(this.getUIContext(), id);
   }
 
   private toggleCheck(items: CheckItem[], index: number, on: boolean): CheckItem[] {
@@ -524,49 +550,32 @@ struct LibraryOptionsPage {
   CheckList(title: string, items: CheckItem[], kind: string, isImage: boolean, typeIndex: number) {
     Column() {
       ForEach(items, (item: CheckItem, index: number) => {
-        Row({ space: 8 }) {
-          Column({ space: 2 }) {
-            Text(item.name)
-              .fontSize(ThemeConstants.BODY_MEDIUM)
-              .fontColor(this.colors().textPrimary)
-            Text(item.defaultEnabled ? '服务器默认为启用' : '服务器默认为关闭')
-              .fontSize(ThemeConstants.META_SMALL)
-              .fontColor(this.colors().textTertiary)
+        // 行内自带 @State 镜像：key 稳定（重建会丢焦点），勾选态由行自己翻
+        SettingsCheckRow({
+          title: item.name,
+          subtitle: item.defaultEnabled ? '服务器默认为启用' : '服务器默认为关闭',
+          checked: item.checked,
+          controlId: typeIndex >= 0
+            ? `options-check-type-${typeIndex}-${isImage ? 'i' : 'm'}-${index}`
+            : `options-check-${kind}-${index}`,
+          onToggle: (value: boolean) => {
+            if (typeIndex >= 0) {
+              this.setTypeFetcher(typeIndex, index, isImage, value);
+              // 按类型的列表在外层 key 里带 typeRev：改一次就整段重建，
+              // 不补焦的话遥控器会掉回页头
+              this.refocusRow(`options-check-type-${typeIndex}-${isImage ? 'i' : 'm'}-${index}`);
+            } else {
+              this.applyCheck(kind, index, value);
+            }
           }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
-
-          Checkbox()
-            .select(item.checked)
-            .selectedColor(this.colors().brandPrimary)
-            .onChange((value: boolean) => {
-              if (typeIndex >= 0) {
-                this.setTypeFetcher(typeIndex, index, isImage, value);
-              } else {
-                this.applyCheck(kind, index, value);
-              }
-            })
-        }
-        .width('100%')
-        .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING, top: 10, bottom: 10 })
-      }, (item: CheckItem) => `${title}-${item.name}-${item.checked ? 1 : 0}`)
+        })
+      }, (item: CheckItem) => `${title}-${item.name}`)
     }
     .width('100%')
   }
 
-  @Builder
-  ToggleCell(title: string, subtitle: string, on: boolean, onToggle: (value: boolean) => void) {
-    SettingCell({
-      title: title,
-      subtitle: subtitle,
-      showToggle: true,
-      toggleOn: on,
-      onToggle: (value: boolean) => {
-        onToggle(value);
-        this.touch();
-      }
-    })
-  }
+  // 开关行统一用 components/SettingsToggleRow（@Component + @Prop）：
+  // 页面内 @Builder 按值收状态，父级重渲染不会刷新开关图形（实测连按不生效）。
 
   @Builder
   SectionHeaderText(text: string) {
@@ -585,67 +594,52 @@ struct LibraryOptionsPage {
         .fontColor(this.colors().textPrimary)
         .width('100%')
       TextInput({ text: this.sheetFilter, placeholder: '筛选' })
+        .id('options-sheet-filter')
         .width('100%')
         .onChange((value: string) => {
           this.sheetFilter = value;
         })
+        // 输入框会吞掉方向键，不显式改道，遥控器进了输入框就出不来
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+            '', 'options-choice-default', true)) {
+            event.stopPropagation();
+          }
+        })
       List({ space: 2 }) {
         ListItem() {
-          Row() {
-            Text('服务器默认')
-              .fontSize(ThemeConstants.BODY_MEDIUM)
-              .fontColor(this.colors().textPrimary)
-              .layoutWeight(1)
-            if (selected.length === 0) {
-              SymbolGlyph($r('sys.symbol.checkmark'))
-                .fontSize(ThemeConstants.ICON_SMALL)
-                .fontColor([this.colors().brandPrimary])
+          OptionRow({
+            label: '服务器默认',
+            selected: selected.length === 0,
+            controlId: 'options-choice-default',
+            onTap: () => {
+              if (kind === 'language') {
+                this.languageCode = '';
+              } else {
+                this.countryCode = '';
+              }
+              this.closeSheet();
+              this.touch();
             }
-          }
-          .width('100%')
-          .padding({ top: 10, bottom: 10 })
-          .onClick(() => {
-            if (kind === 'language') {
-              this.languageCode = '';
-            } else {
-              this.countryCode = '';
-            }
-            this.sheet = '';
-            this.sheetFilter = '';
-            this.touch();
           })
         }
         ForEach(LibraryOptionsPage.filterChoices(items, this.sheetFilter),
           (choice: LocalizationChoice) => {
             ListItem() {
-              Row() {
-                Text(choice.displayName)
-                  .fontSize(ThemeConstants.BODY_MEDIUM)
-                  .fontColor(this.colors().textPrimary)
-                  .layoutWeight(1)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(choice.name)
-                  .fontSize(ThemeConstants.META_SMALL)
-                  .fontColor(this.colors().textTertiary)
-                if (choice.name === selected) {
-                  SymbolGlyph($r('sys.symbol.checkmark'))
-                    .fontSize(ThemeConstants.ICON_SMALL)
-                    .fontColor([this.colors().brandPrimary])
-                    .margin({ left: 8 })
+              OptionRow({
+                label: choice.displayName,
+                hint: choice.name,
+                selected: choice.name === selected,
+                controlId: `options-choice-${choice.name}`,
+                onTap: () => {
+                  if (kind === 'language') {
+                    this.languageCode = choice.name;
+                  } else {
+                    this.countryCode = choice.name;
+                  }
+                  this.closeSheet();
+                  this.touch();
                 }
-              }
-              .width('100%')
-              .padding({ top: 10, bottom: 10 })
-              .onClick(() => {
-                if (kind === 'language') {
-                  this.languageCode = choice.name;
-                } else {
-                  this.countryCode = choice.name;
-                }
-                this.sheet = '';
-                this.sheetFilter = '';
-                this.touch();
               })
             }
           }, (choice: LocalizationChoice) => choice.name)
@@ -653,14 +647,13 @@ struct LibraryOptionsPage {
       .width('100%')
       .height(320)
       .scrollBar(BarState.Auto)
-      Button('关闭')
-        .width('100%')
-        .backgroundColor(this.colors().surfacePressed)
-        .fontColor(this.colors().textPrimary)
-        .onClick(() => {
-          this.sheet = '';
-          this.sheetFilter = '';
-        })
+      SecondaryButton({
+        label: '关闭',
+        controlId: 'options-sheet-close',
+        onTap: () => {
+          this.closeSheet();
+        }
+      })
     }
     .padding(20)
     .backgroundColor(this.colors().cardBackground)
@@ -678,32 +671,24 @@ struct LibraryOptionsPage {
         .fontColor(this.colors().textPrimary)
         .width('100%')
       ForEach(EMBEDDED_SUBTITLE_CHOICES, (choice: EmbeddedSubtitleChoice) => {
-        Row() {
-          Text(choice.label)
-            .fontSize(ThemeConstants.BODY_MEDIUM)
-            .fontColor(this.colors().textPrimary)
-            .layoutWeight(1)
-          if (choice.value === this.embeddedSubtitles) {
-            SymbolGlyph($r('sys.symbol.checkmark'))
-              .fontSize(ThemeConstants.ICON_SMALL)
-              .fontColor([this.colors().brandPrimary])
+        OptionRow({
+          label: choice.label,
+          selected: choice.value === this.embeddedSubtitles,
+          controlId: `options-embedded-${choice.value}`,
+          onTap: () => {
+            this.embeddedSubtitles = choice.value;
+            this.closeSheet();
+            this.touch();
           }
-        }
-        .width('100%')
-        .padding({ top: 12, bottom: 12 })
-        .onClick(() => {
-          this.embeddedSubtitles = choice.value;
-          this.sheet = '';
-          this.touch();
         })
       }, (choice: EmbeddedSubtitleChoice) => choice.value)
-      Button('关闭')
-        .width('100%')
-        .backgroundColor(this.colors().surfacePressed)
-        .fontColor(this.colors().textPrimary)
-        .onClick(() => {
-          this.sheet = '';
-        })
+      SecondaryButton({
+        label: '关闭',
+        controlId: 'options-sheet-close',
+        onTap: () => {
+          this.closeSheet();
+        }
+      })
     }
     .padding(20)
     .backgroundColor(this.colors().cardBackground)
@@ -743,6 +728,7 @@ struct LibraryOptionsPage {
               showIcon: true,
               icon: $r('sys.symbol.message'),
               showChevron: true,
+              controlId: 'options-row-language',
               onTap: () => {
                 this.sheetFilter = '';
                 this.sheet = 'language';
@@ -756,6 +742,7 @@ struct LibraryOptionsPage {
               showIcon: true,
               icon: $r('sys.symbol.rectangle_stack'),
               showChevron: true,
+              controlId: 'options-row-country',
               onTap: () => {
                 this.sheetFilter = '';
                 this.sheet = 'country';
@@ -769,6 +756,7 @@ struct LibraryOptionsPage {
               showIcon: true,
               icon: $r('sys.symbol.textformat'),
               showChevron: true,
+              controlId: 'options-row-embeddedSubs',
               onTap: () => {
                 this.sheet = 'embeddedSubs';
               }
@@ -791,10 +779,18 @@ struct LibraryOptionsPage {
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
               TextInput({ text: this.seasonZeroName, placeholder: 'Specials' })
+                .id('options-season-zero')
                 .width(140)
                 .onChange((value: string) => {
                   this.seasonZeroName = value;
                   this.touch();
+                })
+                // UP 去向是设置行（按钮）→ prevIsButton=true；DOWN 是下一个输入框
+                .onKeyEvent((event: KeyEvent) => {
+                  if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+                    'options-row-embeddedSubs', 'options-refresh-days', false, true)) {
+                    event.stopPropagation();
+                  }
                 })
             }
             .width('100%')
@@ -814,12 +810,20 @@ struct LibraryOptionsPage {
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
               TextInput({ text: `${this.refreshIntervalDays}`, placeholder: '0' })
+                .id('options-refresh-days')
                 .type(InputType.Number)
                 .width(100)
                 .onChange((value: string) => {
                   const parsed: number = Number(value);
                   this.refreshIntervalDays = Number.isNaN(parsed) ? 0 : parsed;
                   this.touch();
+                })
+                // DOWN 去向是设置行（按钮）→ nextIsButton=true
+                .onKeyEvent((event: KeyEvent) => {
+                  if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+                    'options-season-zero', 'options-toggle-realtime', true)) {
+                    event.stopPropagation();
+                  }
                 })
             }
             .width('100%')
@@ -832,50 +836,104 @@ struct LibraryOptionsPage {
         SectionCard({ title: '媒体库行为', icon: $r('sys.symbol.list_bullet'),
           showHeaderIcon: true }) {
           Column() {
-            this.ToggleCell('实时监控', '文件变化后自动更新媒体库（服务器需支持目录监控）',
-              this.realtimeMonitor, (value: boolean) => {
+            SettingsToggleRow({
+              title: '实时监控',
+              subtitle: '文件变化后自动更新媒体库（服务器需支持目录监控）',
+              isOn: this.realtimeMonitor,
+              controlId: 'options-toggle-realtime',
+              onChange: (value: boolean) => {
                 this.realtimeMonitor = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('提取章节图片', '为每个章节生成预览图（占用磁盘与 CPU）',
-              this.chapterImageExtraction, (value: boolean) => {
+            SettingsToggleRow({
+              title: '提取章节图片',
+              subtitle: '为每个章节生成预览图（占用磁盘与 CPU）',
+              isOn: this.chapterImageExtraction,
+              controlId: 'options-toggle-chapter-images',
+              onChange: (value: boolean) => {
                 this.chapterImageExtraction = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('扫描时提取章节图片', '关闭则只在后台任务里做',
-              this.chapterImagesDuringScan, (value: boolean) => {
+            SettingsToggleRow({
+              title: '扫描时提取章节图片',
+              subtitle: '关闭则只在后台任务里做',
+              isOn: this.chapterImagesDuringScan,
+              controlId: 'options-toggle-chapter-scan',
+              onChange: (value: boolean) => {
                 this.chapterImagesDuringScan = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('图片保存到媒体文件夹', '把抓到的图片写回媒体目录，而不是只放在服务器元数据目录',
-              this.saveLocalMetadata, (value: boolean) => {
+            SettingsToggleRow({
+              title: '图片保存到媒体文件夹',
+              subtitle: '把抓到的图片写回媒体目录，而不是只放在服务器元数据目录',
+              isOn: this.saveLocalMetadata,
+              controlId: 'options-toggle-save-local-metadata',
+              onChange: (value: boolean) => {
                 this.saveLocalMetadata = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('自动剧集分组', '按文件名自动把视频归到剧集下',
-              this.seriesGrouping, (value: boolean) => {
+            SettingsToggleRow({
+              title: '自动剧集分组',
+              subtitle: '按文件名自动把视频归到剧集下',
+              isOn: this.seriesGrouping,
+              controlId: 'options-toggle-series-grouping',
+              onChange: (value: boolean) => {
                 this.seriesGrouping = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('使用内嵌标题', '优先使用文件内嵌的标题',
-              this.embeddedTitles, (value: boolean) => {
+            SettingsToggleRow({
+              title: '使用内嵌标题',
+              subtitle: '优先使用文件内嵌的标题',
+              isOn: this.embeddedTitles,
+              controlId: 'options-toggle-embedded-titles',
+              onChange: (value: boolean) => {
                 this.embeddedTitles = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('使用内嵌剧集信息', '优先使用文件内嵌的季/集号',
-              this.embeddedEpisodeInfos, (value: boolean) => {
+            SettingsToggleRow({
+              title: '使用内嵌剧集信息',
+              subtitle: '优先使用文件内嵌的季/集号',
+              isOn: this.embeddedEpisodeInfos,
+              controlId: 'options-toggle-embedded-episodes',
+              onChange: (value: boolean) => {
                 this.embeddedEpisodeInfos = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('显示照片', '把图片文件也作为媒体条目',
-              this.enablePhotos, (value: boolean) => {
+            SettingsToggleRow({
+              title: '显示照片',
+              subtitle: '把图片文件也作为媒体条目',
+              isOn: this.enablePhotos,
+              controlId: 'options-toggle-photos',
+              onChange: (value: boolean) => {
                 this.enablePhotos = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('自动加入合集', '属于同一合集时自动建立合集条目',
-              this.addToCollection, (value: boolean) => {
+            SettingsToggleRow({
+              title: '自动加入合集',
+              subtitle: '属于同一合集时自动建立合集条目',
+              isOn: this.addToCollection,
+              controlId: 'options-toggle-collections',
+              onChange: (value: boolean) => {
                 this.addToCollection = value;
-              })
+                this.touch();
+              }
+            })
           }
           .width('100%')
         }
@@ -883,25 +941,49 @@ struct LibraryOptionsPage {
         // ── 字幕 ─────────────────────────────────────────────
         SectionCard({ title: '字幕', icon: $r('sys.symbol.message'), showHeaderIcon: true }) {
           Column() {
-            this.ToggleCell('有内嵌字幕时跳过下载', '已经内嵌了字幕就不再下载外挂字幕',
-              this.skipIfEmbeddedSubtitles, (value: boolean) => {
+            SettingsToggleRow({
+              title: '有内嵌字幕时跳过下载',
+              subtitle: '已经内嵌了字幕就不再下载外挂字幕',
+              isOn: this.skipIfEmbeddedSubtitles,
+              controlId: 'options-toggle-skip-embedded-subs',
+              onChange: (value: boolean) => {
                 this.skipIfEmbeddedSubtitles = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('音轨匹配时跳过下载', '按音频语言判断是否还需要字幕',
-              this.skipIfAudioMatches, (value: boolean) => {
+            SettingsToggleRow({
+              title: '音轨匹配时跳过下载',
+              subtitle: '按音频语言判断是否还需要字幕',
+              isOn: this.skipIfAudioMatches,
+              controlId: 'options-toggle-skip-audio-match',
+              onChange: (value: boolean) => {
                 this.skipIfAudioMatches = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('只下载完美匹配的字幕', '关闭后允许下载相似匹配的字幕',
-              this.requirePerfectSubtitleMatch, (value: boolean) => {
+            SettingsToggleRow({
+              title: '只下载完美匹配的字幕',
+              subtitle: '关闭后允许下载相似匹配的字幕',
+              isOn: this.requirePerfectSubtitleMatch,
+              controlId: 'options-toggle-perfect-subs',
+              onChange: (value: boolean) => {
                 this.requirePerfectSubtitleMatch = value;
-              })
+                this.touch();
+              }
+            })
             Divider().color(this.colors().divider).strokeWidth(0.5)
-            this.ToggleCell('字幕保存到媒体文件夹', '把字幕文件写回媒体目录',
-              this.saveSubtitlesWithMedia, (value: boolean) => {
+            SettingsToggleRow({
+              title: '字幕保存到媒体文件夹',
+              subtitle: '把字幕文件写回媒体目录',
+              isOn: this.saveSubtitlesWithMedia,
+              controlId: 'options-toggle-save-subs',
+              onChange: (value: boolean) => {
                 this.saveSubtitlesWithMedia = value;
-              })
+                this.touch();
+              }
+            })
 
             if (this.subtitleFetchers.length > 0) {
               Divider().color(this.colors().divider).strokeWidth(0.5)
@@ -911,28 +993,19 @@ struct LibraryOptionsPage {
 
             if (this.subtitleLanguages.length > 0) {
               Divider().color(this.colors().divider).strokeWidth(0.5)
-              Row() {
-                Column({ space: 2 }) {
-                  Text('限制字幕下载语言')
-                    .fontSize(ThemeConstants.TITLE_MEDIUM)
-                    .fontColor(this.colors().textPrimary)
-                  Text(this.subtitleLanguagesExplicit
-                    ? '已按下面勾选的语言下载'
-                    : '未限制：沿用服务器全局字幕语言设置')
-                    .fontSize(ThemeConstants.META_SMALL)
-                    .fontColor(this.colors().textSecondary)
+              SettingCell({
+                title: '限制字幕下载语言',
+                subtitle: this.subtitleLanguagesExplicit
+                  ? '已按下面勾选的语言下载'
+                  : '未限制：沿用服务器全局字幕语言设置',
+                showToggle: true,
+                toggleOn: this.subtitleLanguagesExplicit,
+                controlId: 'options-sub-lang-explicit',
+                onToggle: (value: boolean) => {
+                  this.subtitleLanguagesExplicit = value;
+                  this.touch('SubtitleDownloadLanguages');
                 }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.subtitleLanguagesExplicit })
-                  .selectedColor(this.colors().brandPrimary)
-                  .onChange((value: boolean) => {
-                    this.subtitleLanguagesExplicit = value;
-                    this.touch('SubtitleDownloadLanguages');
-                  })
-              }
-              .width('100%')
-              .padding(ThemeConstants.PAGE_PADDING)
+              })
 
               if (this.subtitleLanguagesExplicit) {
                 this.CheckList('字幕下载语言', this.subtitleLanguages, 'languages', false, -1)
@@ -947,28 +1020,19 @@ struct LibraryOptionsPage {
           SectionCard({ title: '元数据读写', icon: $r('sys.symbol.doc_text'), showHeaderIcon: true }) {
             Column() {
               if (this.savers.length > 0) {
-                Row() {
-                  Column({ space: 2 }) {
-                    Text('元数据保存器')
-                      .fontSize(ThemeConstants.TITLE_MEDIUM)
-                      .fontColor(this.colors().textPrimary)
-                    Text(this.saversExplicit
-                      ? '已按下面勾选的结果保存元数据'
-                      : '未显式配置：沿用服务器全局的元数据保存设置')
-                      .fontSize(ThemeConstants.META_SMALL)
-                      .fontColor(this.colors().textSecondary)
+                SettingCell({
+                  title: '元数据保存器',
+                  subtitle: this.saversExplicit
+                    ? '已按下面勾选的结果保存元数据'
+                    : '未显式配置：沿用服务器全局的元数据保存设置',
+                  showToggle: true,
+                  toggleOn: this.saversExplicit,
+                  controlId: 'options-savers-explicit',
+                  onToggle: (value: boolean) => {
+                    this.saversExplicit = value;
+                    this.touch('MetadataSavers');
                   }
-                  .alignItems(HorizontalAlign.Start)
-                  .layoutWeight(1)
-                  Toggle({ type: ToggleType.Switch, isOn: this.saversExplicit })
-                    .selectedColor(this.colors().brandPrimary)
-                    .onChange((value: boolean) => {
-                      this.saversExplicit = value;
-                      this.touch('MetadataSavers');
-                    })
-                }
-                .width('100%')
-                .padding(ThemeConstants.PAGE_PADDING)
+                })
 
                 if (this.saversExplicit) {
                   this.CheckList('元数据保存器', this.savers, 'savers', false, -1)
@@ -1075,25 +1139,23 @@ struct LibraryOptionsPage {
   @Builder
   Footer() {
     Row({ space: 10 }) {
-      Button('恢复')
-        .layoutWeight(1)
-        .height(44)
-        .backgroundColor(this.colors().surfacePressed)
-        .fontColor(this.colors().textPrimary)
-        .enabled(!this.saving && this.isDirty())
-        .onClick(() => {
+      // busy 而不是 .enabled(false)：禁用会退出焦点树，电视上光标停在保存键时整页遥控器失灵
+      SecondaryButton({
+        label: '恢复', fullWidth: false, busy: this.saving || !this.isDirty(),
+        controlId: 'options-settings-reset',
+        onTap: () => {
           this.resetForm();
-        })
-      Button(this.saving ? '保存中...' : (this.actionMessage.length > 0 && this.actionOk
-        ? '已保存' : '保存'))
-        .layoutWeight(2)
-        .height(44)
-        .backgroundColor(this.colors().brandPrimary)
-        .fontColor(this.colors().onBrand)
-        .enabled(!this.saving)
-        .onClick(() => {
+        }
+      }).layoutWeight(1)
+      PrimaryButton({
+        label: this.saving ? '保存中...' : (this.actionMessage.length > 0 && this.actionOk
+          ? '已保存' : '保存'),
+        fullWidth: false, busy: this.saving,
+        controlId: 'options-settings-save',
+        onTap: () => {
           this.save();
-        })
+        }
+      }).layoutWeight(2)
     }
     .width('100%')
     .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,
@@ -1164,9 +1226,14 @@ struct LibraryOptionsPage {
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .backgroundColor(this.colors().scrim)
+        // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
+        .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
+        // 弹层节点随 if 新建，焦点不会自己落进来
+        .onAppear(() => {
+          TvMode.requestFocusRetry('options-sheet-close');
+        })
         .onClick(() => {
-          this.sheet = '';
-          this.sheetFilter = '';
+          this.closeSheet();
         })
       }
     }

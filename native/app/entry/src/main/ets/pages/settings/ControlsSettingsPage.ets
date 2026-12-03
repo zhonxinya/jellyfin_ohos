@@ -4,6 +4,8 @@ import { SessionStore } from '../../services/SessionStore';
 import { AppViewModel } from '../../viewmodel/AppViewModel';
 import { ThemeColors, ThemeConstants } from '../../common/ThemeConstants';
 import { PageHeader } from '../../components/PageHeader';
+import { SettingCell } from '../../components/SettingCell';
+import { PrimaryButton } from '../../components/PrimaryButton';
 import { JsonUtil } from '../../common/JsonUtil';
 
 /**
@@ -13,6 +15,7 @@ import { JsonUtil } from '../../common/JsonUtil';
 @Entry
 @Component
 export struct ControlsSettingsPage {
+
   @State private gamepad: boolean = false;
   @State private smoothScroll: boolean = true;
   @State private loading: boolean = true;
@@ -56,36 +59,6 @@ export struct ControlsSettingsPage {
     this.messageError = false;
   }
 
-  /** Flutter SwitchListTile：secondary 图标 + 标题 + 副标题 + 尾部开关 */
-  @Builder
-  SwitchRow(iconRes: Resource, title: string, subtitle: string, isOn: boolean,
-    onChange: (v: boolean) => void) {
-    Row({ space: 12 }) {
-      SymbolGlyph(iconRes)
-        .fontSize(ThemeConstants.TITLE_LARGE)
-        .fontColor([this.colors().textSecondary])
-        .width(28)
-      Column({ space: 2 }) {
-        Text(title)
-          .fontSize(ThemeConstants.BODY_MEDIUM)
-          .fontColor(this.colors().textPrimary)
-        Text(subtitle)
-          .fontSize(ThemeConstants.LABEL_SMALL)
-          .fontColor(this.colors().textSecondary)
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      Toggle({ type: ToggleType.Switch, isOn: isOn })
-        .selectedColor(this.colors().brandPrimary)
-        .onChange((v: boolean) => {
-          onChange(v);
-        })
-    }
-    .width('100%')
-    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-    .alignItems(VerticalAlign.Center)
-  }
-
   build() {
     Column() {
       PageHeader({
@@ -117,44 +90,36 @@ export struct ControlsSettingsPage {
               .width('100%')
               .padding({ left: 16, right: 16, top: 12, bottom: 4 })
 
-              this.SwitchRow($r('sys.symbol.gamecontroller'), '\u542f\u7528\u6e38\u620f\u624b\u67c4',
-                '\u76d1\u542c\u6765\u81ea\u4efb\u4f55\u8fde\u63a5\u7684\u63a7\u5236\u5668\u7684\u8f93\u5165\n\u6539\u52a8\u5c06\u5728\u624b\u52a8\u91cd\u542f\u5ba2\u6237\u7aef\u540e\u751f\u6548',
-                this.gamepad, (v: boolean) => {
+              ControlsSwitchRow({
+                iconRes: $r('sys.symbol.gamecontroller'),
+                title: '\u542f\u7528\u6e38\u620f\u624b\u67c4',
+                subtitle: '\u76d1\u542c\u6765\u81ea\u4efb\u4f55\u8fde\u63a5\u7684\u63a7\u5236\u5668\u7684\u8f93\u5165\n\u6539\u52a8\u5c06\u5728\u624b\u52a8\u91cd\u542f\u5ba2\u6237\u7aef\u540e\u751f\u6548',
+                isOn: this.gamepad,
+                onChange: (v: boolean) => {
                   this.gamepad = v;
-                })
-              Divider().color(this.colors().divider).strokeWidth(1)
-              this.SwitchRow($r('sys.symbol.swipe'), '\u542f\u7528\u5e73\u6ed1\u6eda\u52a8',
-                '\u5728\u5a92\u4f53\u5217\u8868\u4e2d\u4f7f\u7528\u5e73\u6ed1\u6eda\u52a8\u6548\u679c',
-                this.smoothScroll, (v: boolean) => {
-                  this.smoothScroll = v;
-                })
-
-              Button() {
-                Row() {
-                  if (this.saving) {
-                    LoadingProgress()
-                      .width(16)
-                      .height(16)
-                      .color(this.colors().onBrand)
-                  } else {
-                    SymbolGlyph($r('sys.symbol.save'))
-                      .fontSize(ThemeConstants.ICON_MEDIUM)
-                      .fontColor([this.colors().onBrand])
-                  }
-                  Text(this.saving ? '\u4fdd\u5b58\u4e2d...' : '\u4fdd\u5b58')
-                    .fontSize(ThemeConstants.BODY_MEDIUM)
-                    .fontColor(this.colors().onBrand)
-                    .margin({ left: 8 })
                 }
-              }
-              .width('100%')
-              .height(40)
-              .backgroundColor(this.saving ? this.colors().textSecondary : this.colors().brandPrimary)
-              .enabled(!this.saving)
-              .margin({ top: 12 })
-              .onClick(() => {
-                this.save();
               })
+              Divider().color(this.colors().divider).strokeWidth(1)
+              ControlsSwitchRow({
+                iconRes: $r('sys.symbol.swipe'),
+                title: '\u542f\u7528\u5e73\u6ed1\u6eda\u52a8',
+                subtitle: '\u5728\u5a92\u4f53\u5217\u8868\u4e2d\u4f7f\u7528\u5e73\u6ed1\u6eda\u52a8\u6548\u679c',
+                isOn: this.smoothScroll,
+                onChange: (v: boolean) => {
+                  this.smoothScroll = v;
+                }
+              })
+
+              // 自定义子节点的 Button 在本平台进不了焦点树，主操作统一走 PrimaryButton
+              PrimaryButton({
+                label: this.saving ? '保存中...' : '保存',
+                busy: this.saving,
+                controlId: 'controls-save',
+                onTap: () => {
+                  this.save();
+                }
+              })
+              .margin({ top: 12 })
               .padding({ left: 16, right: 16 })
 
               if (this.message.length > 0) {
@@ -186,5 +151,37 @@ export struct ControlsSettingsPage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.colors().pageBackground)
+  }
+}
+
+/**
+ * 开关行（图标 + 标题 + 副标题 + 尾部开关）。
+ *
+ * 必须是 `@Component` 而不是 `@Builder`：本平台 `@Builder` 的参数按值传入、只在首次
+ * 构建时求值，父级改了 `gamepad`/`smoothScroll` 后开关图形不刷新 —— 实测连按两次
+ * 确定键，状态改了两轮、开关仍停在初始图形。`@Prop` 随父级重渲染同步，`SettingCell`
+ * 再按当前值重画开关。
+ */
+@Component
+struct ControlsSwitchRow {
+  iconRes: Resource = $r('sys.symbol.gamecontroller');
+  @Prop title: string = '';
+  @Prop subtitle: string = '';
+  @Prop isOn: boolean = false;
+  onChange: (value: boolean) => void = () => {};
+
+  build() {
+    SettingCell({
+      title: this.title,
+      subtitle: this.subtitle,
+      icon: this.iconRes,
+      showIcon: true,
+      showToggle: true,
+      toggleOn: this.isOn,
+      controlId: `controls-${this.title}`,
+      onToggle: (value: boolean) => {
+        this.onChange(value);
+      }
+    })
   }
 }

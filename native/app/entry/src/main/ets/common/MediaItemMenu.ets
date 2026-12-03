@@ -4,6 +4,7 @@ import { UIContext } from '@ohos.arkui.UIContext';
 import { JellyfinNative, NativeResult } from '../plugins/JellyfinNative';
 import { JsonUtil } from './JsonUtil';
 import { MediaItem } from '../models/MediaItem';
+import { AppViewModel } from '../viewmodel/AppViewModel';
 
 /**
  * 网格/列表里对条目做操作的统一入口（长按卡片弹出的菜单）。
@@ -18,13 +19,17 @@ export class MediaItemMenu {
   static show(ctx: UIContext, item: MediaItem, onChanged: () => void): void {
     const favLabel: string = item.isFavorite ? '取消收藏' : '加入我的最爱';
     const playedLabel: string = item.isPlayed ? '标记为未播放' : '标记为已播放';
+    const accent: string = AppViewModel.getInstance().colors().brandPrimary;
     ctx.getPromptAction().showActionMenu({
       title: item.displayTitle(),
       buttons: [
-        { text: '播放', color: '#007DFF' },
-        { text: favLabel, color: '#007DFF' },
-        { text: playedLabel, color: '#007DFF' },
-        { text: '加入播放列表', color: '#007DFF' }
+        { text: '播放', color: accent },
+        { text: favLabel, color: accent },
+        { text: playedLabel, color: accent },
+        { text: '加入播放列表', color: accent },
+        // 电视上「继续观看」类卡片的确定键是直接播放（遥控器主操作），
+        // 详情页入口收进本菜单（见 MediaCard GridMode 的确定键处理）
+        { text: '查看详情', color: accent }
       ]
     }).then((result) => {
       if (result.index === 0) {
@@ -35,6 +40,8 @@ export class MediaItemMenu {
         MediaItemMenu.togglePlayed(ctx, item, onChanged);
       } else if (result.index === 3) {
         MediaItemMenu.pickPlaylist(ctx, item, onChanged);
+      } else if (result.index === 4) {
+        MediaItemMenu.openDetail(item);
       }
     }).catch(() => {
       // 用户取消菜单
@@ -49,6 +56,17 @@ export class MediaItemMenu {
       url: 'pages/PlayerPage',
       // itemType 让播放页决定"硬解失败后是否先让服务器转码"（电影/剧集优先，见 PlayerPage）
       params: { itemId: item.id, itemType: item.type, title: item.displayTitle() }
+    });
+  }
+
+  /** 进入条目详情页（与 HeroBanner.openDetail 同参） */
+  static openDetail(item: MediaItem): void {
+    if (item.id.length === 0) {
+      return;
+    }
+    router.pushUrl({
+      url: 'pages/DetailPage',
+      params: { itemId: item.id }
     });
   }
 
@@ -124,7 +142,7 @@ export class MediaItemMenu {
   private static showPlaylistMenu(ctx: UIContext, playlists: MediaItem[], item: MediaItem,
                                   onChanged: () => void): void {
     const b = (i: number): promptAction.Button => {
-      return { text: playlists[i].name, color: '#007DFF' };
+      return { text: playlists[i].name, color: AppViewModel.getInstance().colors().brandPrimary };
     };
     const pick = (index: number): void => {
       if (index >= 0 && index < playlists.length) {

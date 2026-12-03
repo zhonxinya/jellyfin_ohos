@@ -13,6 +13,7 @@ import { AppIconButton } from '../components/AppIconButton';
 import { LoadingState } from '../components/LoadingState';
 import { EmptyState } from '../components/EmptyState';
 import { JellyfinImage } from '../components/JellyfinImage';
+import { TvMode } from '../common/TvMode';
 
 /** 一张专辑的曲目上限（超出部分极少见；大合辑走分页是后续项） */
 const kTrackLimit: number = 500;
@@ -34,6 +35,8 @@ const kTrackLimit: number = 500;
 @Entry
 @Component
 struct AlbumDetailPage {
+
+  @State private focusKey: string = '';
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private albumId: string = '';
@@ -366,32 +369,55 @@ struct AlbumDetailPage {
       .borderRadius(ThemeConstants.BUTTON_RADIUS)
       .backgroundColor(this.colors().brandPrimary)
       .shadow({ radius: 10, color: this.colors().buttonShadow, offsetX: 0, offsetY: 4 })
+      .id('album-play-all')
+      .focusable(true)
       .stateStyles({
         pressed: {
           .backgroundColor(this.colors().brandPrimaryPressed)
+        },
+        // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusKey === 'album-play-all' ? TvMode.focusRingWidth() : 0,
+        color: this.colors().textPrimary,
+        radius: ThemeConstants.BUTTON_RADIUS
+      })
+      .onFocus(() => {
+        this.focusKey = 'album-play-all';
+      })
+      .onBlur(() => {
+        if (this.focusKey === 'album-play-all') {
+          this.focusKey = '';
         }
+      })
+      .onAppear(() => {
+        TvMode.requestFocus(this.getUIContext(), 'album-play-all');
       })
       .onClick(() => {
         this.playAll();
       })
+      .onKeyEvent((event: KeyEvent) => {
+        if (TvMode.handleConfirmKey(event, () => { this.playAll(); })) {
+          event.stopPropagation();
+        }
+      })
 
       // 随机播放：专辑较长时比"从头听"更常用。
       // 复用同一份曲目列表，只随机一个起始下标，不新增播放器能力。
-      Button({ type: ButtonType.Circle, stateEffect: false }) {
-        SymbolGlyph($r('sys.symbol.shuffle'))
-          .fontSize(ThemeConstants.ICON_MEDIUM)
-          .fontColor([this.colors().textPrimary])
-      }
-      .width(48)
-      .height(48)
-      .backgroundColor(this.colors().surfacePressed)
-      .stateStyles({
-        pressed: {
-          .backgroundColor(this.colors().chipBackgroundPressed)
+      // 走 `AppIconButton`（透明标签按钮焦点层叠层）：`Circle { SymbolGlyph }`
+      // 自定义子节点 Button 拿不到焦点（PageHeader 返回键/中央播放键两处实测），
+      // 而音乐页控件都靠 LEFT/RIGHT 从播放键横向走位进来，形态必须与验证过的一致。
+      AppIconButton({
+        icon: $r('sys.symbol.shuffle'),
+        iconSize: ThemeConstants.ICON_MEDIUM,
+        buttonSize: 48,
+        backgroundOverride: this.colors().surfacePressed,
+        iconColorOverride: this.colors().textPrimary,
+        controlId: 'album-shuffle',
+        onTap: () => {
+          this.playRandom();
         }
-      })
-      .onClick(() => {
-        this.playRandom();
       })
     }
     .width('100%')
@@ -408,41 +434,66 @@ struct AlbumDetailPage {
   @Builder
   TrackRow(track: MediaItem, index: number) {
     Row({ space: 4 }) {
-      Row({ space: 12 }) {
-        // 序号等宽居中，位数不同的曲目也能对齐
-        Text(`${index + 1}`)
-          .fontSize(ThemeConstants.META_SMALL)
-          .fontColor(this.colors().textTertiary)
-          .width(28)
-          .textAlign(TextAlign.Center)
-        Column({ space: 3 }) {
-          Text(track.displayTitle())
-            .fontSize(ThemeConstants.BODY_MEDIUM)
-            .fontColor(this.colors().textPrimary)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-          Text(formatTicks(track.runTimeTicks))
-            .fontSize(ThemeConstants.LABEL_SMALL)
+      // 根用 `Button`：行容器 `.focusable(true)` 在本平台登记不进焦点树（同 SettingCell）
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        Row({ space: 12 }) {
+          // 序号等宽居中，位数不同的曲目也能对齐
+          Text(`${index + 1}`)
+            .fontSize(ThemeConstants.META_SMALL)
             .fontColor(this.colors().textTertiary)
-        }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
+            .width(28)
+            .textAlign(TextAlign.Center)
+          Column({ space: 3 }) {
+            Text(track.displayTitle())
+              .fontSize(ThemeConstants.BODY_MEDIUM)
+              .fontColor(this.colors().textPrimary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+            Text(formatTicks(track.runTimeTicks))
+              .fontSize(ThemeConstants.LABEL_SMALL)
+              .fontColor(this.colors().textTertiary)
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
 
-        SymbolGlyph($r('sys.symbol.play_fill'))
-          .fontSize(ThemeConstants.ICON_SMALL)
-          .fontColor([this.colors().textTertiary])
+          SymbolGlyph($r('sys.symbol.play_fill'))
+            .fontSize(ThemeConstants.ICON_SMALL)
+            .fontColor([this.colors().textTertiary])
+        }
+        .width('100%')
+        .padding({ top: 12, bottom: 12 })
       }
       .layoutWeight(1)
-      .padding({ top: 12, bottom: 12 })
+      .padding(0)
+      .backgroundColor(Color.Transparent)
       .borderRadius(ThemeConstants.CHIP_RADIUS)
+      .focusable(true)
       .stateStyles({
         pressed: {
           .backgroundColor(this.colors().surfacePressed)
         }
       })
+      .border({
+        width: this.focusKey === `album-track-${index}` ? TvMode.focusRingWidth() : 0,
+        color: this.colors().brandPrimary,
+        radius: ThemeConstants.CHIP_RADIUS
+      })
+      .onFocus(() => {
+        this.focusKey = `album-track-${index}`;
+      })
+      .onBlur(() => {
+        if (this.focusKey === `album-track-${index}`) {
+          this.focusKey = '';
+        }
+      })
       .onClick(() => {
         this.playTrack(index);
+      })
+      .onKeyEvent((event: KeyEvent) => {
+        if (TvMode.handleConfirmKey(event, () => { this.playTrack(index); })) {
+          event.stopPropagation();
+        }
       })
 
       // 单曲元数据：服务端没有 Audio 的远程搜索端点（识别跟着专辑走），但字段与封面可编辑

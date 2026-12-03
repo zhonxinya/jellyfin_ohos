@@ -7,8 +7,10 @@ import { AppViewModel } from '../viewmodel/AppViewModel';
 import { MediaItem } from '../models/MediaItem';
 import { ItemsQueryOptions } from '../common/ItemsQueryOptions';
 import { MediaItemMenu } from '../common/MediaItemMenu';
+import { TvMode } from '../common/TvMode';
 import { PageHeader } from '../components/PageHeader';
-import { LoadingState } from '../components/LoadingState';
+import { GridSkeleton } from '../components/Skeleton';
+import { WindowLayout } from '../common/WindowLayout';
 import { EmptyState } from '../components/EmptyState';
 import { MediaCollectionView, MediaViewToggle } from '../components/MediaCollectionView';
 import { ChipButton } from '../components/ChipButton';
@@ -75,6 +77,13 @@ export struct LibraryContentView {
    * 与 `HomePage`/`SettingsPage` 的做法一致。
    */
   @Prop themeTick: number = 0;
+  /**
+   * 页面从压栈页返回时自增（由 `@Entry` 外壳在 `onPageShow` 里推进）。
+   *
+   * 内容组件自身收不到页面生命周期（它不是 `@Entry`），只能靠外壳透传；
+   * 内嵌页签用法下不传，恒为 0，不会触发恢复。
+   */
+  @Prop restoreTick: number = 0;
 
   aboutToAppear(): void {
     // 参数先落到局部变量、末尾一次性回写 @State：本函数里每个 @State 只赋值一次
@@ -225,7 +234,32 @@ export struct LibraryContentView {
     query.enableTotalRecordCount = true;
   }
 
-  private async loadPage(more: boolean): Promise<void> {
+  /**
+   * 骨架占位块尺寸跟随真实栅格（列数与列宽都随窗口变化），
+   * 否则骨架显示 3 列、真实列表却是 4 列，内容到位时会明显跳一下。
+   */
+  private skeletonTileWidth(): number {
+    return WindowLayout.cardWidth(WindowLayout.gridColumns());
+  }
+
+  private skeletonTileHeight(): number {
+    // 与 MediaCollectionView.gridItemHeight 保持同一公式（含电视字号放大与余量）：
+    // 骨架屏高度与真实格子不一致时，数据到位那一刻整页会跳一下
+    return Math.floor(this.skeletonTileWidth() / ThemeConstants.POSTER_RATIO) + TvMode.sz(72);
+  }
+
+  /**
+   * 下拉刷新：不清空列表、不切整页转圈 —— 保留当前内容静默重载第一页，
+   * 用户在刷新过程中还能看到旧数据（刷新失败也不丢内容）。
+   */
+  private async pullRefresh(): Promise<void> {
+    this.startIndex = 0;
+    this.hasMore = true;
+    this.footerTriggered = false;
+    await this.loadPage(false, true);
+  }
+
+  private async loadPage(more: boolean, silent: boolean = false): Promise<void> {
     const tabKey: string = this.currentTabKey();
     if (more) {
       if (!this.hasMore || this.loadingMore || tabKey === 'suggestions') {
@@ -233,7 +267,10 @@ export struct LibraryContentView {
       }
       this.loadingMore = true;
     } else {
-      this.status = UiState.LOADING;
+      // 静默刷新时保持现状（列表继续显示旧数据），只有首屏/切页签才整页转圈
+      if (!silent) {
+        this.status = UiState.LOADING;
+      }
       this.errorMsg = '';
     }
 
@@ -293,7 +330,8 @@ export struct LibraryContentView {
     this.loadingMore = false;
     this.footerTriggered = false;
     if (!result.ok) {
-      if (!more) {
+      // 静默刷新失败且还有旧内容：保留旧数据继续展示，不清屏
+      if (!more && (!silent || this.items.length === 0)) {
         this.status = UiState.ERROR;
         this.errorMsg = result.message.length > 0 ? result.message : '加载失败';
       }
@@ -322,7 +360,7 @@ export struct LibraryContentView {
     } catch (err) {
       // 解析异常也必须落到终态，否则界面永远停在"加载中"且分页标志位卡死
       this.loadingMore = false;
-      if (!more) {
+      if (!more && (!silent || this.items.length === 0)) {
         this.status = UiState.ERROR;
         this.errorMsg = `加载失败：${(err as Error).message}`;
       }
@@ -418,19 +456,20 @@ export struct LibraryContentView {
    * 排序选择 —— 由手写全屏遮罩改为系统 ActionMenu。
    *
    * 参考项目对"单选项列表"一律用 `showActionMenu`（设置页主题选择、管理页行操作等都是这样），
-   * 不再自己搭遮罩 + 卡片 + 按钮列表；颜色用品牌色/错误色的字面量（与参考项目一致）。
+   * 不再自己搭遮罩 + 卡片 + 按钮列表；颜色取当前主题的品牌色/错误色（跟随强调色切换）。
    */
   private openSortMenu(): void {
     const ctx = this.getUIContext();
+    const accent: string = this.colors().brandPrimary;
     ctx.getPromptAction().showActionMenu({
       title: '排序方式',
       buttons: [
-        { text: '名称 (A-Z)', color: '#007DFF' },
-        { text: '名称 (Z-A)', color: '#007DFF' },
-        { text: '最新添加', color: '#007DFF' },
-        { text: '最早添加', color: '#007DFF' },
-        { text: '首播时间（新→旧）', color: '#007DFF' },
-        { text: '首播时间（旧→新）', color: '#007DFF' }
+        { text: '名称 (A-Z)', color: accent },
+        { text: '名称 (Z-A)', color: accent },
+        { text: '最新添加', color: accent },
+        { text: '最早添加', color: accent },
+        { text: '首播时间（新→旧）', color: accent },
+        { text: '首播时间（旧→新）', color: accent }
       ]
     }).then((result) => {
       const idx: number = result.index;
@@ -460,14 +499,25 @@ export struct LibraryContentView {
    * 统一沿用"参数化事件再分发"的写法，避免同类坑。
    */
   @Builder
-  FilterChip(label: string, selected: boolean, kind: string, value: string) {
+  FilterChip(label: string, selected: boolean, kind: string, value: string, controlId: string = '') {
     ChipButton({
       label: label,
       selected: selected,
+      controlId: controlId,
       onTap: () => {
         this.onFilterTap(kind, value);
       }
     })
+  }
+
+  /**
+   * 收起筛选面板，并把焦点还给打开它的「筛选」按钮。
+   *
+   * 电视上必须显式回焦：面板里的焦点节点会随面板一起卸载，不还回去遥控器就没有落点。
+   */
+  private closeFilterPanel(): void {
+    this.showFilterPanel = false;
+    TvMode.requestFocus(this.getUIContext(), 'library-filter-open');
   }
 
   /**
@@ -514,7 +564,8 @@ export struct LibraryContentView {
 
       this.FilterSectionTitle('观看状态')
       Row({ space: 8 }) {
-        this.FilterChip('全部', this.playStateFilter.length === 0, 'state', '')
+        // 第一个 chip 带 id：面板打开时电视光标落在这里（见 closeFilterPanel 所在面板的 onAppear）
+        this.FilterChip('全部', this.playStateFilter.length === 0, 'state', '', 'library-filter-first')
         this.FilterChip('未观看', this.playStateFilter === 'IsUnplayed', 'state', 'IsUnplayed')
         this.FilterChip('已观看', this.playStateFilter === 'IsPlayed', 'state', 'IsPlayed')
         this.FilterChip('播放中', this.playStateFilter === 'IsResumable', 'state', 'IsResumable')
@@ -540,9 +591,10 @@ export struct LibraryContentView {
         Blank()
         TextButton({
           label: '完成',
+          controlId: 'library-filter-done',
           onTap: () => {
             // 筛选在点选时已生效，这里只负责收起面板
-            this.showFilterPanel = false;
+            this.closeFilterPanel();
           }
         })
       }
@@ -561,29 +613,66 @@ export struct LibraryContentView {
       .margin({ top: 4 })
   }
 
-  /** 分类切换 —— 参考项目用 FilterChips（34vp 圆角 chip，选中品牌实底）而非下划线 Tab */
+  /** 分类切换 chip 行内容（TV/手机分支共用；ChipButton 是独立组件，放 @Builder 里仍登记焦点） */
+  @Builder
+  TabChipItems() {
+    ForEach(this.tabLabels, (label: string, index: number) => {
+      ChipButton({
+        label: label,
+        selected: this.libraryTabIndex === index,
+        // 供 UP 逃逸后回焦选中 chip（见 MediaCollectionView.escapeUpTargetId）
+        controlId: `library-chip-${index}`,
+        onUpPressed: (): boolean => {
+          // 分类页签 ↑ 去工具行（筛选按钮）：引擎方向键被 Scroll 边界挡住，显式逃逸；
+          // 同样用带重试通道（单发会静默失效，见下方 onEscapeUp 注释）
+          TvMode.requestFocusActivateRetry(this.getUIContext(), 'library-filter-open');
+          return true;
+        },
+        onTap: () => {
+          this.libraryTabIndex = index;
+          this.reload();
+          // key 里带选中态（不带的话 chip 的选中底不会重画），切换会重建 chip，
+          // 重建后把焦点还给刚点的那个
+          setTimeout(() => {
+            TvMode.requestFocus(this.getUIContext(), `library-chip-${index}`);
+          }, 120);
+        }
+      })
+    }, (label: string, index: number) =>
+      `${label}_${index}_${this.libraryTabIndex === index ? 1 : 0}`)
+  }
+
+  /**
+   * 分类切换 —— 参考项目用 FilterChips（34vp 圆角 chip，选中品牌实底）而非下划线 Tab。
+   *
+   * **TV 上不用横向 Scroll 包裹**（真机 + 模拟器实测）：chip 只有 5~6 个、1280vp 画布完全放得下，
+   * 而 Scroll 包裹会让「从网格逃逸回 chip」的 requestFocus 返回 HIT 却**不驻留焦点**
+   * （Scroll 申请后重算滚动位置，焦点被引擎抖回网格）—— 去掉 Scroll 后直接落在 Row 上。
+   * 手机屏窄保留 Scroll。
+   */
   @Builder
   TabChips() {
-    Scroll() {
+    if (TvMode.isTv()) {
       Row({ space: 8 }) {
-        ForEach(this.tabLabels, (label: string, index: number) => {
-          ChipButton({
-            label: label,
-            selected: this.libraryTabIndex === index,
-            onTap: () => {
-              this.libraryTabIndex = index;
-              this.reload();
-            }
-          })
-        }, (label: string, index: number) => `${label}_${index}`)
+        this.TabChipItems()
         Blank()
           .layoutWeight(1)
       }
+      .width('100%')
       .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING, top: 12, bottom: 4 })
+    } else {
+      Scroll() {
+        Row({ space: 8 }) {
+          this.TabChipItems()
+          Blank()
+            .layoutWeight(1)
+        }
+        .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING, top: 12, bottom: 4 })
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .width('100%')
     }
-    .scrollable(ScrollDirection.Horizontal)
-    .scrollBar(BarState.Off)
-    .width('100%')
   }
 
   build() {
@@ -604,21 +693,23 @@ export struct LibraryContentView {
             .fontWeight(FontWeight.Medium)
             .fontColor(this.colors().textPrimary)
             .width('100%')
-            .height(56)
+            .height(TvMode.sz(56))
             .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING })
             .backgroundColor(this.colors().cardBackground)
         }
 
         this.TabChips()
 
-        Row() {
+        Row({ space: 8 }) {
           Text(this.totalCount >= 0 ? `共 ${this.totalCount} 项` : `${this.items.length} 项`)
             .fontSize(ThemeConstants.LABEL_SMALL)
             .fontColor(this.colors().textSecondary)
             .layoutWeight(1)
-          // 库内搜索：把当前库作为搜索范围带过去（此前只能全库搜，且搜索页没有范围概念）
-          TextButton({
+          // 工具入口统一成 pill（与分类 chip 同一套控件语言）：原来这里是三个纯文字链接，
+          // 在深色底上既不像可点、也和下方一排 chip 不是一路
+          ChipButton({
             label: '搜索',
+            icon: $r('sys.symbol.magnifyingglass'),
             onTap: () => {
               router.pushUrl({
                 url: 'pages/SearchPage',
@@ -627,14 +718,19 @@ export struct LibraryContentView {
             }
           })
           // 筛选入口：带上生效条件个数，用户一眼能看出"列表为什么这么短"
-          TextButton({
+          ChipButton({
             label: this.activeFilterCount() > 0 ? `筛选 · ${this.activeFilterCount()}` : '筛选',
+            icon: $r('sys.symbol.funnel'),
+            controlId: 'library-filter-open',
+            selected: this.activeFilterCount() > 0,
             onTap: () => {
               this.showFilterPanel = !this.showFilterPanel;
             }
           })
-          TextButton({
+          ChipButton({
             label: '排序',
+            icon: $r('sys.symbol.sort'),
+            controlId: 'library-sort',
             onTap: () => {
               this.openSortMenu();
             }
@@ -647,11 +743,18 @@ export struct LibraryContentView {
            })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, bottom: 8 })
+        .padding({ left: ThemeConstants.PAGE_PADDING, right: 8, bottom: 8 })
+        .alignItems(VerticalAlign.Center)
 
         if (this.status !== UiState.SUCCESS) {
           if (this.status === UiState.LOADING || this.status === UiState.REFRESHING) {
-            LoadingState()
+            // 首屏用骨架屏占位（列数/尺寸与真实栅格一致），内容到位时布局不跳
+            GridSkeleton({
+              columns: WindowLayout.gridColumns(),
+              tileWidth: this.skeletonTileWidth(),
+              tileHeight: this.skeletonTileHeight(),
+              count: WindowLayout.gridColumns() * 3
+            })
           } else if (this.status === UiState.ERROR) {
             EmptyState({
               message: this.errorMsg.length > 0 ? this.errorMsg : '加载失败',
@@ -669,6 +772,19 @@ export struct LibraryContentView {
             viewMode: this.viewMode,
             loadingMore: this.loadingMore,
             hasMore: this.hasMore,
+            // 电视上进入本页后先把光标放到第一张卡片，否则遥控器没有起点
+            focusFirst: true,
+            // 从详情页返回时让卡片列表把焦点还回上次落点
+            restoreTick: this.restoreTick,
+            // 首行卡片 UP 逃逸到分类页签（引擎方向键被 Refresh 边界挡住）
+            onEscapeUp: (): boolean => {
+              // 真机 1001064 实锤：chip 单发 requestFocus 静默失效（卡片初始申请曾抛
+              // 150002 后重试才成功）—— 逃逸也用确认式带重试的通道
+              TvMode.requestFocusActivateRetry(this.getUIContext(), `library-chip-${this.libraryTabIndex}`);
+              return true;
+            },
+            // 下拉刷新：静默重载第一页，刷新期间保留现有内容
+            onRefresh: (): Promise<void> => this.pullRefresh(),
             onItemTap: (item: MediaItem) => {
               this.openItem(item);
             },
@@ -700,14 +816,33 @@ export struct LibraryContentView {
           .width('92%')
           .backgroundColor(this.colors().cardBackground)
           .borderRadius(ThemeConstants.CARD_RADIUS)
-          .shadow({ radius: 16, color: '#66000000', offsetX: 0, offsetY: 6 })
+          .shadow({ radius: 16, color: this.colors().shadowColor, offsetX: 0, offsetY: 6 })
+          // 面板自身：淡入 + 轻微放大，出现时有"浮起来"的感觉
+          .transition(TransitionEffect.OPACITY
+            .combine(TransitionEffect.scale({ x: 0.96, y: 0.96 }))
+            .animation({ duration: 200, curve: Curve.EaseOut }))
           .id('filterPanel')
+          // 面板出现时把电视光标送进第一个筛选项：否则焦点还留在被遮住的「筛选」按钮上，
+          // 遥控器既看不见光标，也操作不了面板
+          .onAppear(() => {
+            TvMode.requestFocus(this.getUIContext(), 'library-filter-first');
+          })
         }
         .width('100%')
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
         .backgroundColor(this.colors().overlayControlStrong)
+        // 遥控器返回键：面板打开时先收面板（回焦「筛选」），而不是直接退出整个页面
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.isKeyPress(event)
+            && (event.keyCode === TvMode.KEY_BACK || event.keyCode === TvMode.KEY_ESCAPE)) {
+            this.closeFilterPanel();
+            event.stopPropagation();
+          }
+        })
+        // 遮罩淡入淡出
+        .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
         // 刻意不给遮罩层挂 onClick：面板里的 chip 自身有点击处理，
         // 一旦上层遮罩也响应点击，某些 ArkUI 版本会把子组件的点击一并算到父级，
         // 表现为"点一下筛选条件面板就关了"。关闭统一走「完成」或再次点「筛选」。
@@ -727,11 +862,22 @@ export struct LibraryContentView {
 @Entry
 @Component
 struct LibraryPage {
+  /**
+   * 每次回到本页自增：详情页等压栈页返回后，原焦点节点已随被覆盖的页面失活，
+   * 遥控器会没有落点。内容组件不是 `@Entry`，收不到页面生命周期，只能由外壳推进、
+   * 以属性透传给卡片列表（见 `MediaCollectionView.restoreTick`）。
+   */
+  @State private restoreTick: number = 0;
+
+  onPageShow(): void {
+    this.restoreTick++;
+  }
+
   build() {
     // @Entry 的 build 必须只有一个容器根节点：内容组件自己一个节点还不够，
     // 外面再套一层 Column（内容组件内部已经是 width/height 100% 的 Stack）
     Column() {
-      LibraryContentView({ embedded: false })
+      LibraryContentView({ embedded: false, restoreTick: this.restoreTick })
     }
     .width('100%')
     .height('100%')

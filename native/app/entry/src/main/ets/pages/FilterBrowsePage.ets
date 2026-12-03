@@ -27,7 +27,13 @@ struct FilterBrowsePage {
   @State private hasMore: boolean = true;
   @State private loadingMore: boolean = false;
   @State private footerTriggered: boolean = false;
+  /** 从压栈页返回时自增，让卡片列表把焦点还回上次落点（见 MediaCollectionView.restoreTick） */
+  @State private restoreTick: number = 0;
   private readonly pageSize: number = ThemeConstants.PAGE_SIZE;
+
+  onPageShow(): void {
+    this.restoreTick++;
+  }
 
   aboutToAppear(): void {
     const params: Record<string, Object> = router.getParams() as Record<string, Object>;
@@ -128,6 +134,7 @@ struct FilterBrowsePage {
   build() {
     Column() {
       PageHeader({
+        backControlId: 'filterbrowse-header-back',
         title: this.title,
         onBack: () => {
           router.back();
@@ -150,10 +157,13 @@ struct FilterBrowsePage {
         }
       } else {
         MediaCollectionView({
+            escapeUpTargetId: 'filterbrowse-header-back',
           items: $items,
           viewMode: 'grid',
           loadingMore: this.loadingMore,
           hasMore: this.hasMore,
+          focusFirst: true,
+          restoreTick: this.restoreTick,
           onItemTap: (item: MediaItem) => {
             this.openItem(item);
           },

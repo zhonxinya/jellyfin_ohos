@@ -1,10 +1,9 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { MediaItem } from '../models/MediaItem';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { JellyfinImage } from './JellyfinImage';
 
-const TITLE_LINE_HEIGHT: number = 18;
-const META_LINE_HEIGHT: number = 15;
 
 /**
  * 剧集卡片 —— 详情页「季与集」区横滑列表的单元。
@@ -20,8 +19,15 @@ const META_LINE_HEIGHT: number = 15;
 @Component
 export struct EpisodeCard {
   @Prop item: MediaItem = new MediaItem();
+  /**
+   * 是否处于遥控器焦点。见 `MediaCard.focusedRing`：`stateStyles.focused` 在 ArkUI-X
+   * 上只会加不会清，多张卡会同时亮框，所以焦点环改由 `onFocus`/`onBlur` 显式驱动。
+   */
+  @State private focusedRing: boolean = false;
   /** 卡片宽度；剧照高度按 16:9 由宽度推出 */
   @Prop cardWidth: number = 176;
+  /** 焦点 id：详情页在分集列表重建后按它回焦 */
+  @Prop controlId: string = '';
   onTap: (item: MediaItem) => void = (_item: MediaItem) => {};
 
   private colors(): ThemeColors {
@@ -34,7 +40,10 @@ export struct EpisodeCard {
   }
 
   build() {
-    Column({ space: 6 }) {
+    // 根用 `Button`：ArkUI-X 的 Android 引擎只把真实控件登记为焦点目标，
+    // 显式 `focusable(true)` 的容器不登记（见 MediaCard 同处注释）
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+    Column({ space: TvMode.sz(6) }) {
       Stack({ alignContent: Alignment.TopEnd }) {
         JellyfinImage({
           url: this.item.imageUrl(320, 'Primary'),
@@ -68,7 +77,7 @@ export struct EpisodeCard {
             .width('100%')
             .height(3)
             .borderRadius(2)
-            .backgroundColor('#33FFFFFF')
+            .backgroundColor(this.colors().overlayControl)
             .margin({ left: 4, right: 4, bottom: 4 })
           }
         }
@@ -85,7 +94,7 @@ export struct EpisodeCard {
         .fontSize(ThemeConstants.META_MEDIUM)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.colors().textPrimary)
-        .lineHeight(TITLE_LINE_HEIGHT)
+        .lineHeight(TvMode.sz(18))
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
@@ -94,7 +103,7 @@ export struct EpisodeCard {
         Text(this.item.metaLine())
           .fontSize(ThemeConstants.LABEL_SMALL)
           .fontColor(this.colors().textTertiary)
-          .lineHeight(META_LINE_HEIGHT)
+          .lineHeight(TvMode.sz(15))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
@@ -102,8 +111,45 @@ export struct EpisodeCard {
     }
     .width(this.cardWidth)
     .alignItems(HorizontalAlign.Start)
+    }
+    .width(this.cardWidth)
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .borderRadius(ThemeConstants.CARD_RADIUS)
+    .id(this.controlId)
+    // 可聚焦：遥控器光标要能停在剧集卡上（电视形态）
+    .focusable(true)
+    .border({
+      width: this.focusedRing ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: ThemeConstants.CARD_RADIUS
+    })
+    .scale({
+      x: this.focusedRing ? TvMode.cardFocusScale() : 1,
+      y: this.focusedRing ? TvMode.cardFocusScale() : 1
+    })
+    // 按下变暗：与 MediaCard 保持同一套按压反馈
+    .stateStyles({
+      pressed: {
+        .opacity(0.82)
+      }
+    })
+    .onFocus(() => {
+      this.focusedRing = true;
+    })
+    .onBlur(() => {
+      this.focusedRing = false;
+    })
     .onClick(() => {
       this.onTap(this.item);
+    })
+    // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => {
+        this.onTap(this.item);
+      })) {
+        event.stopPropagation();
+      }
     })
   }
 }

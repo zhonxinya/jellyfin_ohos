@@ -1,5 +1,7 @@
 import asset from '@ohos.security.asset';
 import cryptoFramework from '@ohos.security.cryptoFramework';
+import preferences from '@ohos.data.preferences';
+import common from '@ohos.app.ability.common';
 import buffer from '@ohos.buffer';
 import util from '@ohos.util';
 import hilog from '@ohos.hilog';
@@ -36,7 +38,63 @@ export class SecureStore {
   /** 主密钥暂时不可用（区别于"数据不可用"），用于避免调用方误删完好数据 */
   private static readonly KEY_UNAVAILABLE: string = 'SecureStoreKeyUnavailable';
 
+  // ArkUI-X 的 Android runtime 上 `asset.ErrorCode` 常量对象可能缺失（实测读取即抛
+  // "Cannot read property ErrorCode of undefined"），因此这里用数字字面量比对错误码。
+  private static readonly ASSET_NOT_FOUND: number = 24000002;
+  private static readonly ASSET_DUPLICATED: number = 24000003;
+  private static readonly ASSET_UNSUPPORTED: number = 24000017;
+
   private static symKey: cryptoFramework.SymKey | null = null;
+
+  // ---------------- 资产库不可用时的降级存储（ArkUI-X Android 实测 asset 服务不可用）----------------
+  // 密钥存应用沙箱内独立 preferences（base64 原始密钥）。安全性低于系统资产库
+  // （密文与密钥同在数据目录，只防"直接读文件/备份导出"，不防 root），
+  // 属平台能力限制下的权衡：保证登录态可用优先于理论安全强度。
+  private static fallbackPref: preferences.Preferences | null = null;
+  private static readonly FALLBACK_STORE: string = 'jellyfin_secure';
+  private static readonly FALLBACK_KEY: string = 'master_key_fallback_v1';
+  private static readonly FALLBACK_PREFIX: string = 'raw:v1:';
+
+  /** 由 SessionStore.init 顺带调用（持有 applicationContext）；失败不阻断启动 */
+  static async init(context: common.Context): Promise<void> {
+    try {
+      const appCtx: common.Context = context.getApplicationContext();
+      SecureStore.fallbackPref = await preferences.getPreferences(appCtx, SecureStore.FALLBACK_STORE);
+    } catch (error) {
+      SecureStore.fallbackPref = null;
+      hilog.warn(DOMAIN, TAG, 'fallback pref init failed: %{public}s', JSON.stringify(error));
+    }
+  }
+
+  private static loadFallbackKey(): Uint8Array | null {
+    if (SecureStore.fallbackPref === null) {
+      return null;
+    }
+    try {
+      const value: preferences.ValueType = SecureStore.fallbackPref.getSync(SecureStore.FALLBACK_KEY, '');
+      if (typeof value !== 'string' || !value.startsWith(SecureStore.FALLBACK_PREFIX)) {
+        return null;
+      }
+      const bytes: Uint8Array = new Uint8Array(
+        buffer.from(value.substring(SecureStore.FALLBACK_PREFIX.length), 'base64').buffer);
+      return bytes.length === 32 ? bytes : null;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  private static saveFallbackKey(keyBytes: Uint8Array): void {
+    if (SecureStore.fallbackPref === null) {
+      return; // 无处可存：本进程内仍可用（symKey 已缓存），冷启动后会重新生成（旧密文将不可解）
+    }
+    try {
+      const b64: string = buffer.from(keyBytes).toString('base64');
+      SecureStore.fallbackPref.putSync(SecureStore.FALLBACK_KEY, SecureStore.FALLBACK_PREFIX + b64);
+      SecureStore.fallbackPref.flushSync();
+    } catch (error) {
+      hilog.warn(DOMAIN, TAG, 'saveFallbackKey failed: %{public}s', JSON.stringify(error));
+    }
+  }
 
   // ---------------- 对外 API ----------------
 
@@ -146,14 +204,24 @@ export class SecureStore {
   /** 删除主密钥（清除数据/注销时调用）。密钥一旦删除，历史密文将永久不可解。 */
   static clearKey(): void {
     SecureStore.symKey = null;
+    if (SecureStore.fallbackPref !== null) {
+      try {
+        SecureStore.fallbackPref.delete(SecureStore.FALLBACK_KEY);
+        SecureStore.fallbackPref.flushSync();
+      } catch (error) {
+        hilog.warn(DOMAIN, TAG, 'clearFallbackKey failed: %{public}s', JSON.stringify(error));
+      }
+    }
     try {
       asset.removeSync(SecureStore.aliasQuery());
     } catch (error) {
       const err: BusinessError = error as BusinessError;
       // 24000002 = 资产不存在；此时本就无需清理，不算失败
-      if (err.code !== asset.ErrorCode.NOT_FOUND) {
-        hilog.warn(DOMAIN, TAG, 'clearKey failed: %{public}s', JSON.stringify(err));
+      //（不能用 asset.ErrorCode.NOT_FOUND：ArkUI-X Android 上该常量对象缺失）
+      if (err.code === SecureStore.ASSET_NOT_FOUND) {
+        return;
       }
+      hilog.warn(DOMAIN, TAG, 'clearKey failed: %{public}s', JSON.stringify(err));
     }
   }
 
@@ -186,22 +254,42 @@ export class SecureStore {
     if (SecureStore.symKey !== null) {
       return SecureStore.symKey;
     }
-    const existing: Uint8Array | null = SecureStore.loadKeyFromAsset();
-    if (existing !== null) {
-      if (existing.length !== 32) {
-        // 已有密钥但长度异常：绝不覆盖（覆盖等于丢弃所有历史密文）
-        throw new Error(`unexpected master key length: ${existing.length}`);
+    try {
+      const existing: Uint8Array | null = SecureStore.loadKeyFromAsset();
+      if (existing !== null) {
+        if (existing.length !== 32) {
+          // 已有密钥但长度异常：绝不覆盖（覆盖等于丢弃所有历史密文）
+          throw new Error(`unexpected master key length: ${existing.length}`);
+        }
+        SecureStore.symKey = cryptoFramework.createSymKeyGenerator(SecureStore.AES_ALG).convertKeySync({ data: existing });
+        return SecureStore.symKey;
       }
-      SecureStore.symKey = cryptoFramework.createSymKeyGenerator(SecureStore.AES_ALG).convertKeySync({ data: existing });
+      const generated: cryptoFramework.SymKey =
+        cryptoFramework.createSymKeyGenerator(SecureStore.AES_ALG).generateSymKeySync();
+      const keyBytes: Uint8Array = new Uint8Array(generated.getEncoded().data);
+      SecureStore.saveKeyToAsset(keyBytes);
+      SecureStore.symKey = generated;
+      hilog.info(DOMAIN, TAG, 'master key created in system asset store');
+      return SecureStore.symKey;
+    } catch (error) {
+      // 资产库不可用（ArkUI-X Android runtime 实测 asset 服务整体不可用）：
+      // 降级为"密钥存应用沙箱 preferences"。若此前资产库中已有旧密钥，其加密的
+      // 历史数据将无法解密（loadSession 会按不可恢复数据丢弃），不影响新登录。
+      hilog.warn(DOMAIN, TAG, 'asset store unavailable, falling back to preferences: %{public}s',
+        JSON.stringify(error as BusinessError));
+      const fallback: Uint8Array | null = SecureStore.loadFallbackKey();
+      if (fallback !== null) {
+        SecureStore.symKey = cryptoFramework.createSymKeyGenerator(SecureStore.AES_ALG).convertKeySync({ data: fallback });
+        return SecureStore.symKey;
+      }
+      const generated: cryptoFramework.SymKey =
+        cryptoFramework.createSymKeyGenerator(SecureStore.AES_ALG).generateSymKeySync();
+      const keyBytes: Uint8Array = new Uint8Array(generated.getEncoded().data);
+      SecureStore.saveFallbackKey(keyBytes);
+      SecureStore.symKey = generated;
+      hilog.info(DOMAIN, TAG, 'master key created in preferences fallback');
       return SecureStore.symKey;
     }
-    const generated: cryptoFramework.SymKey =
-      cryptoFramework.createSymKeyGenerator(SecureStore.AES_ALG).generateSymKeySync();
-    const keyBytes: Uint8Array = new Uint8Array(generated.getEncoded().data);
-    SecureStore.saveKeyToAsset(keyBytes);
-    SecureStore.symKey = generated;
-    hilog.info(DOMAIN, TAG, 'master key created in system asset store');
-    return SecureStore.symKey;
   }
 
   /**
@@ -226,7 +314,8 @@ export class SecureStore {
       throw new Error('asset found but secret is missing or empty');
     } catch (error) {
       const err: BusinessError = error as BusinessError;
-      if (err.code === asset.ErrorCode.NOT_FOUND) {
+      // 24000002 = 资产不存在（不能用 asset.ErrorCode：ArkUI-X Android 上常量缺失）
+      if (err.code === SecureStore.ASSET_NOT_FOUND) {
         return null;
       }
       hilog.error(DOMAIN, TAG, 'loadKeyFromAsset failed: %{public}s', JSON.stringify(err));
@@ -238,25 +327,48 @@ export class SecureStore {
   }
 
   private static saveKeyToAsset(keyBytes: Uint8Array): void {
-    const attributes: asset.AssetMap = new Map<asset.Tag, asset.Value>();
-    attributes.set(asset.Tag.ALIAS, SecureStore.aliasValue());
-    attributes.set(asset.Tag.SECRET, keyBytes);
-    // 首次解锁后可读：开机未解锁时应用也无法启动，不牺牲可用性
-    attributes.set(asset.Tag.ACCESSIBILITY, asset.Accessibility.DEVICE_FIRST_UNLOCKED);
-    attributes.set(asset.Tag.IS_PERSISTENT, true);
-    // 别名冲突时覆盖，避免"半初始化"状态下卡死
-    attributes.set(asset.Tag.CONFLICT_RESOLUTION, asset.ConflictResolution.OVERWRITE);
-    // 不做跨设备同步（NEVER）：会话令牌是本机凭证，不应跟随云同步/克隆扩散
-    attributes.set(asset.Tag.SYNC_TYPE, asset.SyncType.NEVER);
     try {
-      asset.addSync(attributes);
+      SecureStore.addKeyWithAttributes(keyBytes, true);
     } catch (error) {
       const err: BusinessError = error as BusinessError;
       // 并发/重复创建：已存在即可直接复用，不算错误
-      if (err.code !== asset.ErrorCode.DUPLICATED) {
-        throw err as Error;
+      if (err.code === SecureStore.ASSET_DUPLICATED) {
+        return;
       }
+      // 某个扩展属性（ACCESSIBILITY/IS_PERSISTENT/SYNC_TYPE/CONFLICT_RESOLUTION）在
+      // 该平台不被支持（如 ArkUI-X 的 Android runtime）时，退化为最小属性集重试：
+      // 只保证"密钥能存进资产库"，牺牲设备重启保留等增强语义。
+      if (err.code === SecureStore.ASSET_UNSUPPORTED || err.code === 401) {
+        try {
+          SecureStore.addKeyWithAttributes(keyBytes, false);
+          return;
+        } catch (retryError) {
+          const retry: BusinessError = retryError as BusinessError;
+          if (retry.code === SecureStore.ASSET_DUPLICATED) {
+            return;
+          }
+          throw retryError as Error;
+        }
+      }
+      throw err as Error;
     }
+  }
+
+  /** 按属性集写入主密钥；minimal=true 时只带 ALIAS/SECRET 两个必选属性 */
+  private static addKeyWithAttributes(keyBytes: Uint8Array, full: boolean): void {
+    const attributes: asset.AssetMap = new Map<asset.Tag, asset.Value>();
+    attributes.set(asset.Tag.ALIAS, SecureStore.aliasValue());
+    attributes.set(asset.Tag.SECRET, keyBytes);
+    if (full) {
+      // 首次解锁后可读：开机未解锁时应用也无法启动，不牺牲可用性
+      attributes.set(asset.Tag.ACCESSIBILITY, asset.Accessibility.DEVICE_FIRST_UNLOCKED);
+      attributes.set(asset.Tag.IS_PERSISTENT, true);
+      // 别名冲突时覆盖，避免"半初始化"状态下卡死
+      attributes.set(asset.Tag.CONFLICT_RESOLUTION, asset.ConflictResolution.OVERWRITE);
+      // 不做跨设备同步（NEVER）：会话令牌是本机凭证，不应跟随云同步/克隆扩散
+      attributes.set(asset.Tag.SYNC_TYPE, asset.SyncType.NEVER);
+    }
+    asset.addSync(attributes);
   }
 
   /** UTF-8 字符串 → 字节 */

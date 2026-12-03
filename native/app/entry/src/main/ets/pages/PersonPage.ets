@@ -27,6 +27,12 @@ struct PersonPage {
   @State private works: MediaItem[] = [];
   @State private worksStatus: string = UiState.LOADING;
   @State private worksError: string = '';
+  /** 从压栈页返回时自增，让卡片列表把焦点还回上次落点（见 MediaCollectionView.restoreTick） */
+  @State private restoreTick: number = 0;
+
+  onPageShow(): void {
+    this.restoreTick++;
+  }
 
   aboutToAppear(): void {
     const params: Object | undefined = router.getParams();
@@ -172,10 +178,13 @@ struct PersonPage {
         .padding({ bottom: 24 })
       } else {
         MediaCollectionView({
+            escapeUpTargetId: 'person-header-back',
           items: $works,
           viewMode: 'grid',
           hasMore: false,
           columns: WindowLayout.gridColumns(),
+          focusFirst: true,
+          restoreTick: this.restoreTick,
           onItemTap: (item: MediaItem) => {
             router.pushUrl({ url: 'pages/DetailPage', params: { itemId: item.id } });
           },
@@ -194,6 +203,7 @@ struct PersonPage {
   build() {
     Column() {
       PageHeader({
+        backControlId: 'person-header-back',
         title: this.person.name.length > 0 ? this.person.name : $r('app.string.person_title'),
         onBack: () => {
           router.back();

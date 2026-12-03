@@ -1,11 +1,36 @@
 #include "xcomponent_bridge.h"
 
 #include <ace/xcomponent/native_interface_xcomponent.h>
-#include <hilog/log.h>
 #include <node_api.h>
 
 #include <atomic>
+#include <cstdarg>
+#include <cstdio>
 #include <mutex>
+
+// Android（ArkUI-X）没有 hilog 头，日志走 Android logcat；鸿蒙走 hilog。
+// 签名保持一致：OH_LOG_Print(类型, 级别, 域, 标签, 格式, ...)
+#if defined(__ANDROID__)
+#include <android/log.h>
+namespace {
+void JfXcLog(const char *tag, const char *fmt, ...)
+{
+    char line[1024];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(line, sizeof(line), fmt, args);
+    va_end(args);
+    __android_log_print(ANDROID_LOG_INFO, tag, "%s", line);
+}
+} // namespace
+#define OH_LOG_Print(logType, logLevel, domain, tag, fmt, ...) JfXcLog(tag, fmt, ##__VA_ARGS__)
+#define LOG_APP 0
+#define LOG_INFO 4
+#define LOG_WARN 5
+#define LOG_ERROR 6
+#else
+#include <hilog/log.h>
+#endif
 
 namespace jellyfin {
 namespace player {

@@ -8,6 +8,11 @@ import { PageHeader } from '../../components/PageHeader';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
 import { ChipButton } from '../../components/ChipButton';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SecondaryButton } from '../../components/SecondaryButton';
+import { DangerButton } from '../../components/DangerButton';
+import { TvMode } from '../../common/TvMode';
+import { SettingCell } from '../../components/SettingCell';
 
 /** 一行媒体路径：本机路径 + 它的网络路径映射（`MediaPathInfo.NetworkPath`） */
 class PathRow {
@@ -56,6 +61,33 @@ struct LibraryPathsPage {
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
+  }
+
+  // ── 遥控器焦点 ──────────────────────────────────────────────────────────
+  /** 弹层关闭后光标回哪（默认顶栏「添加路径」） */
+  private focusReturnId: string = 'path-add-open';
+
+  /** 每个弹层打开时先落焦的控件（弹层由 if 新建，焦点不会自己进来） */
+  private dialogEntryId(): string {
+    if (this.showAddForm) {
+      return 'path-add-value';
+    }
+    if (this.showEditForm) {
+      return 'path-edit-value';
+    }
+    return 'path-remove-cancel';
+  }
+
+  private refocus(id: string = ''): void {
+    TvMode.requestFocusRetry(id.length > 0 ? id : this.focusReturnId);
+  }
+
+  private closeDialogs(): void {
+    this.showAddForm = false;
+    this.showEditForm = false;
+    this.showRemoveConfirm = false;
+    this.actionMessage = '';
+    this.refocus();
   }
 
   aboutToAppear(): void {
@@ -165,14 +197,17 @@ struct LibraryPathsPage {
     this.newNetworkPath = '';
     this.notice(`已添加路径 ${path}`, true);
     this.reload();
+    // 弹层已随 if 卸载，光标不会自动回来 —— 不还焦点，整页遥控器就哑了
+    this.refocus('path-add-open');
   }
 
-  private requestEdit(row: PathRow): void {
+  private requestEdit(row: PathRow, index: number): void {
     if (this.actionBusy) {
       return;
     }
     this.editTarget = row.path;
     this.editNetworkPath = row.networkPath;
+    this.focusReturnId = `path-row-${index}-network`;
     this.notice('', true);
     this.showEditForm = true;
   }
@@ -193,13 +228,15 @@ struct LibraryPathsPage {
     this.showEditForm = false;
     this.notice('网络路径映射已保存', true);
     this.reload();
+    this.refocus();
   }
 
-  private requestRemove(row: PathRow): void {
+  private requestRemove(row: PathRow, index: number): void {
     if (this.actionBusy) {
       return;
     }
     this.removeTarget = row.path;
+    this.focusReturnId = `path-row-${index}-remove`;
     this.notice('', true);
     this.showRemoveConfirm = true;
   }
@@ -220,11 +257,14 @@ struct LibraryPathsPage {
     }
     this.notice(`已移除路径 ${this.removeTarget}`, true);
     this.removeTarget = '';
+    // 被移除的那一行已经不存在了，光标回顶栏的「添加路径」
+    this.focusReturnId = 'path-add-open';
     this.reload();
+    this.refocus();
   }
 
   @Builder
-  PathRowView(row: PathRow) {
+  PathRowView(row: PathRow, index: number) {
     Column({ space: 6 }) {
       Row({ space: 8 }) {
         SymbolGlyph($r('sys.symbol.folder'))
@@ -251,16 +291,18 @@ struct LibraryPathsPage {
         ChipButton({
           label: '网络路径',
           icon: $r('sys.symbol.externaldrive'),
+          controlId: `path-row-${index}-network`,
           onTap: () => {
-            this.requestEdit(row);
+            this.requestEdit(row, index);
           }
         })
         ChipButton({
           label: '移除',
           icon: $r('sys.symbol.xmark_circle_fill'),
           tone: 'danger',
+          controlId: `path-row-${index}-remove`,
           onTap: () => {
-            this.requestRemove(row);
+            this.requestRemove(row, index);
           }
         })
       }
@@ -280,27 +322,38 @@ struct LibraryPathsPage {
         .fontColor(this.colors().textPrimary)
         .width('100%')
       TextInput({ text: this.newPath, placeholder: '服务器上的绝对路径（例如 /media/movies）' })
+        .id('path-add-value')
         .width('100%')
         .onChange((value: string) => {
           this.newPath = value;
         })
+        // 输入框会吞掉方向键，不显式改道，遥控器进了输入框就出不来
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(this.getUIContext(), event, '', 'path-add-network')) {
+            event.stopPropagation();
+          }
+        })
       TextInput({ text: this.newNetworkPath, placeholder: '网络路径映射（可选，留空表示与上面相同）' })
+        .id('path-add-network')
         .width('100%')
         .onChange((value: string) => {
           this.newNetworkPath = value;
         })
-      Row({ space: 8 }) {
-        Text('添加后立即扫描')
-          .fontSize(ThemeConstants.LABEL_SMALL)
-          .fontColor(this.colors().textPrimary)
-          .layoutWeight(1)
-        Toggle({ type: ToggleType.Switch, isOn: this.addRefresh })
-          .selectedColor(this.colors().brandPrimary)
-          .onChange((value: boolean) => {
-            this.addRefresh = value;
-          })
-      }
-      .width('100%')
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(
+            this.getUIContext(), event, 'path-add-value', 'path-add-cancel', true)) {
+            event.stopPropagation();
+          }
+        })
+      SettingCell({
+        title: '添加后立即扫描',
+        showToggle: true,
+        toggleOn: this.addRefresh,
+        controlId: 'path-add-refresh',
+        onToggle: (value: boolean) => {
+          this.addRefresh = value;
+        }
+      })
       if (this.actionMessage.length > 0) {
         Text(this.actionMessage)
           .fontSize(ThemeConstants.LABEL_SMALL)
@@ -309,22 +362,21 @@ struct LibraryPathsPage {
           .maxLines(3)
       }
       Row({ space: 8 }) {
-        Button('取消')
-          .layoutWeight(1)
-          .backgroundColor(this.colors().surfacePressed)
-          .fontColor(this.colors().textPrimary)
-          .onClick(() => {
+        SecondaryButton({
+          label: '取消', fullWidth: false, controlId: 'path-add-cancel',
+          onTap: () => {
             this.showAddForm = false;
             this.notice('', true);
-          })
-        Button(this.actionBusy ? '提交中...' : '添加')
-          .layoutWeight(1)
-          .backgroundColor(this.colors().brandPrimary)
-          .fontColor(this.colors().onBrand)
-          .enabled(!this.actionBusy)
-          .onClick(() => {
+            this.refocus();
+          }
+        }).layoutWeight(1)
+        PrimaryButton({
+          label: this.actionBusy ? '提交中...' : '添加', fullWidth: false, busy: this.actionBusy,
+          controlId: 'path-add-submit',
+          onTap: () => {
             this.addPath();
-          })
+          }
+        }).layoutWeight(1)
       }
       .width('100%')
     }
@@ -353,9 +405,16 @@ struct LibraryPathsPage {
         .fontColor(this.colors().textSecondary)
         .width('100%')
       TextInput({ text: this.editNetworkPath, placeholder: '网络路径（留空表示不映射）' })
+        .id('path-edit-value')
         .width('100%')
         .onChange((value: string) => {
           this.editNetworkPath = value;
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(
+            this.getUIContext(), event, '', 'path-edit-cancel', true)) {
+            event.stopPropagation();
+          }
         })
       if (this.actionMessage.length > 0) {
         Text(this.actionMessage)
@@ -365,22 +424,21 @@ struct LibraryPathsPage {
           .maxLines(3)
       }
       Row({ space: 8 }) {
-        Button('取消')
-          .layoutWeight(1)
-          .backgroundColor(this.colors().surfacePressed)
-          .fontColor(this.colors().textPrimary)
-          .onClick(() => {
+        SecondaryButton({
+          label: '取消', fullWidth: false, controlId: 'path-edit-cancel',
+          onTap: () => {
             this.showEditForm = false;
             this.notice('', true);
-          })
-        Button(this.actionBusy ? '保存中...' : '保存')
-          .layoutWeight(1)
-          .backgroundColor(this.colors().brandPrimary)
-          .fontColor(this.colors().onBrand)
-          .enabled(!this.actionBusy)
-          .onClick(() => {
+            this.refocus();
+          }
+        }).layoutWeight(1)
+        PrimaryButton({
+          label: this.actionBusy ? '保存中...' : '保存', fullWidth: false, busy: this.actionBusy,
+          controlId: 'path-edit-submit',
+          onTap: () => {
             this.updateNetworkPath();
-          })
+          }
+        }).layoutWeight(1)
       }
       .width('100%')
     }
@@ -404,18 +462,15 @@ struct LibraryPathsPage {
         .fontSize(ThemeConstants.BODY_MEDIUM)
         .fontColor(this.colors().textSecondary)
         .width('100%')
-      Row({ space: 8 }) {
-        Text('移除后立即扫描')
-          .fontSize(ThemeConstants.LABEL_SMALL)
-          .fontColor(this.colors().textPrimary)
-          .layoutWeight(1)
-        Toggle({ type: ToggleType.Switch, isOn: this.removeRefresh })
-          .selectedColor(this.colors().brandPrimary)
-          .onChange((value: boolean) => {
-            this.removeRefresh = value;
-          })
-      }
-      .width('100%')
+      SettingCell({
+        title: '移除后立即扫描',
+        showToggle: true,
+        toggleOn: this.removeRefresh,
+        controlId: 'path-remove-refresh',
+        onToggle: (value: boolean) => {
+          this.removeRefresh = value;
+        }
+      })
       if (this.actionMessage.length > 0) {
         Text(this.actionMessage)
           .fontSize(ThemeConstants.LABEL_SMALL)
@@ -424,22 +479,21 @@ struct LibraryPathsPage {
           .maxLines(3)
       }
       Row({ space: 8 }) {
-        Button('取消')
-          .layoutWeight(1)
-          .backgroundColor(this.colors().surfacePressed)
-          .fontColor(this.colors().textPrimary)
-          .onClick(() => {
+        SecondaryButton({
+          label: '取消', fullWidth: false, controlId: 'path-remove-cancel',
+          onTap: () => {
             this.showRemoveConfirm = false;
             this.notice('', true);
-          })
-        Button(this.actionBusy ? '处理中...' : '移除')
-          .layoutWeight(1)
-          .backgroundColor(this.colors().errorLight)
-          .fontColor(this.colors().onBrand)
-          .enabled(!this.actionBusy)
-          .onClick(() => {
+            this.refocus();
+          }
+        }).layoutWeight(1)
+        DangerButton({
+          label: this.actionBusy ? '处理中...' : '移除', fullWidth: false, busy: this.actionBusy,
+          controlId: 'path-remove-submit',
+          onTap: () => {
             this.removePath();
-          })
+          }
+        }).layoutWeight(1)
       }
       .width('100%')
     }
@@ -449,6 +503,15 @@ struct LibraryPathsPage {
     .width('85%')
     .onClick(() => {
     })
+  }
+
+  /** 电视返回键：先关弹层，再让路由出栈。 */
+  onBackPress(): boolean {
+    if (this.showAddForm || this.showEditForm || this.showRemoveConfirm) {
+      this.closeDialogs();
+      return true;
+    }
+    return false;
   }
 
   build() {
@@ -485,17 +548,16 @@ struct LibraryPathsPage {
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
-            Button('添加路径')
-              .height(30)
-              .fontSize(ThemeConstants.META_SMALL)
-              .padding({ left: 12, right: 12 })
-              .backgroundColor(this.colors().brandPrimary)
-              .fontColor(this.colors().onBrand)
-              .enabled(!this.actionBusy)
-              .onClick(() => {
+            // 用 ChipButton 而不是裸 Button：裸 Button 在电视上按确定键没反应，也没有焦点环
+            ChipButton({
+              label: '添加路径',
+              selected: true,
+              controlId: 'path-add-open',
+              onTap: () => {
                 this.notice('', true);
                 this.showAddForm = true;
-              })
+              }
+            })
           }
           .width('100%')
           .padding({ left: 16, right: 16, top: 8, bottom: 8 })
@@ -520,9 +582,9 @@ struct LibraryPathsPage {
             })
           } else {
             List({ space: 10 }) {
-              ForEach(this.rows, (row: PathRow) => {
+              ForEach(this.rows, (row: PathRow, index: number) => {
                 ListItem() {
-                  this.PathRowView(row)
+                  this.PathRowView(row, index)
                 }
               }, (row: PathRow) => `${row.path}#${this.listRev}`)
             }
@@ -551,11 +613,14 @@ struct LibraryPathsPage {
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .backgroundColor(this.colors().scrim)
+        // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
+        .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
+        // 弹层节点随 if 新建，焦点不会自己落进来 —— 不申请的话遥控器在弹层里完全不动
+        .onAppear(() => {
+          this.refocus(this.dialogEntryId());
+        })
         .onClick(() => {
-          this.showAddForm = false;
-          this.showEditForm = false;
-          this.showRemoveConfirm = false;
-          this.notice('', true);
+          this.closeDialogs();
         })
       }
     }

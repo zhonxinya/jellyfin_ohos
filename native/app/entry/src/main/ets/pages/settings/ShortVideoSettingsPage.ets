@@ -4,13 +4,14 @@ import { AppViewModel } from '../../viewmodel/AppViewModel';
 import { ThemeColors, ThemeConstants } from '../../common/ThemeConstants';
 import { PageHeader } from '../../components/PageHeader';
 import { SectionCard } from '../../components/SectionCard';
-import { SettingCell } from '../../components/SettingCell';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadingState } from '../../components/LoadingState';
 import { JsonUtil } from '../../common/JsonUtil';
 import { UiState } from '../../common/UiState';
 import { ShortVideoPrefs, kShortVideoQualities, ShortVideoQuality } from '../../common/ShortVideoPrefs';
 import { SettingRadioRow } from '../../components/SettingRadioRow';
+import { SettingsToggleRow } from '../../components/SettingsToggleRow';
+import { TvMode } from '../../common/TvMode';
 import { parseBoldSegments, TextSegment } from '../../common/RichText';
 
 /** 媒体库集合类型 → 展示文案（与 `LibrariesAdminPage` 的口径一致） */
@@ -149,6 +150,15 @@ export struct ShortVideoSettingsPage {
     this.selectedIds = ShortVideoPrefs.withToggled(this.selectedIds, row.id, on);
     ShortVideoPrefs.saveLibraryIds(this.selectedIds);
     this.showToast(on ? `已加入短视频：${row.name}` : `已移出短视频：${row.name}`);
+    // ForEach 的 key 带选中态（不带就画不出勾选），行会重建、旧焦点节点销毁，
+    // 重建后把焦点还给同一行
+    this.refocusRow(`shortvideo-lib-${row.id}`);
+  }
+
+  private refocusRow(id: string): void {
+    setTimeout(() => {
+      TvMode.requestFocus(this.getUIContext(), id);
+    }, 120);
   }
 
   /**
@@ -245,12 +255,12 @@ export struct ShortVideoSettingsPage {
                         .strokeWidth(0.5)
                         .margin({ left: 16, right: 16 })
                     }
-                    SettingCell({
+                    SettingsToggleRow({
                       title: row.name,
                       subtitle: this.subtitleOf(row),
-                      showToggle: true,
-                      toggleOn: this.isSelected(row.id),
-                      onToggle: (value: boolean) => { this.onToggle(row, value); }
+                      isOn: this.isSelected(row.id),
+                      controlId: `shortvideo-lib-${row.id}`,
+                      onChange: (value: boolean) => { this.onToggle(row, value); }
                     })
                   }
                   .width('100%')
@@ -299,7 +309,11 @@ export struct ShortVideoSettingsPage {
                       selected: this.qualityId === q.id,
                       title: q.label,
                       subtitle: q.subtitle,
-                      onTap: () => { this.onPickQuality(q); }
+                      controlId: `shortvideo-quality-${q.id}`,
+                      onTap: () => {
+                        this.onPickQuality(q);
+                        this.refocusRow(`shortvideo-quality-${q.id}`);
+                      }
                     })
                   }
                   .width('100%')

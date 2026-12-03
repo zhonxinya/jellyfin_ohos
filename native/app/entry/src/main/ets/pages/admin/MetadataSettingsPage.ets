@@ -7,8 +7,12 @@ import { AppViewModel } from '../../viewmodel/AppViewModel';
 import { PageHeader } from '../../components/PageHeader';
 import { SectionCard } from '../../components/SectionCard';
 import { ChipButton } from '../../components/ChipButton';
+import { SettingsCheckRow } from '../../components/SettingsCheckRow';
+import { TvMode } from '../../common/TvMode';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SecondaryButton } from '../../components/SecondaryButton';
 
 /** 一个"条目类型"（Movie / Series / …）的抓取器开关 */
 class ItemTypeState {
@@ -96,6 +100,13 @@ struct MetadataSettingsPage {
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
+  }
+
+  /** 选中态变化会重建 chip（key 带选中态），重建后把焦点还给同一项 */
+  private refocusRow(id: string): void {
+    setTimeout(() => {
+      TvMode.requestFocus(this.getUIContext(), id);
+    }, 120);
   }
 
   aboutToAppear(): void {
@@ -355,27 +366,20 @@ struct MetadataSettingsPage {
 
   @Builder
   CheckRow(item: CheckItem, isImage: boolean, index: number) {
-    Row({ space: 8 }) {
-      Column({ space: 2 }) {
-        Text(item.name)
-          .fontSize(ThemeConstants.BODY_MEDIUM)
-          .fontColor(this.colors().textPrimary)
+    // 勾选行统一走 SettingsCheckRow：整行可聚焦、行内镜像保证勾选立即重绘
+    SettingsCheckRow({
+      title: item.name,
+      subtitle: '',
+      checked: item.enabled,
+      controlId: isImage ? `metadata-check-image-${index}` : `metadata-check-meta-${index}`,
+      onToggle: (value: boolean) => {
+        if (isImage) {
+          this.toggleImage(index, value);
+        } else {
+          this.toggleMetadata(index, value);
+        }
       }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      Checkbox()
-        .select(item.enabled)
-        .selectedColor(this.colors().brandPrimary)
-        .onChange((value: boolean) => {
-          if (isImage) {
-            this.toggleImage(index, value);
-          } else {
-            this.toggleMetadata(index, value);
-          }
-        })
-    }
-    .width('100%')
-    .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING, top: 10, bottom: 10 })
+    })
   }
 
   @Builder
@@ -392,30 +396,16 @@ struct MetadataSettingsPage {
                 .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,
                   top: 10 })
               ForEach(this.savers, (item: SaverItem, index: number) => {
-                Row({ space: 8 }) {
-                  Column({ space: 2 }) {
-                    Text(item.name)
-                      .fontSize(ThemeConstants.BODY_MEDIUM)
-                      .fontColor(this.colors().textPrimary)
-                    if (item.partial) {
-                      Text('当前只有部分条目类型禁用了它（在别处改过）')
-                        .fontSize(ThemeConstants.META_SMALL)
-                        .fontColor(this.colors().warning)
-                    }
+                SettingsCheckRow({
+                  title: item.name,
+                  subtitle: item.partial ? '当前只有部分条目类型禁用了它（在别处改过）' : '',
+                  checked: item.enabled,
+                  controlId: `metadata-check-saver-${index}`,
+                  onToggle: (value: boolean) => {
+                    this.toggleSaver(index, value);
                   }
-                  .alignItems(HorizontalAlign.Start)
-                  .layoutWeight(1)
-                  Checkbox()
-                    .select(item.enabled)
-                    .selectedColor(this.colors().brandPrimary)
-                    .onChange((value: boolean) => {
-                      this.toggleSaver(index, value);
-                    })
-                }
-                .width('100%')
-                .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,
-                  top: 10, bottom: 10 })
-              }, (item: SaverItem) => `${item.name}-${item.enabled}-${item.partial}`)
+                })
+              }, (item: SaverItem) => item.name)
             }
             .width('100%')
           }
@@ -436,8 +426,11 @@ struct MetadataSettingsPage {
                   ChipButton({
                     label: itemTypeLabel(state.type),
                     selected: index === this.selectedTypeIndex,
+                    controlId: `metadata-type-${index}`,
                     onTap: () => {
                       this.selectedTypeIndex = index;
+                      // key 带选中态：点按后整排 chip 会重建，焦点会掉回页头
+                      this.refocusRow(`metadata-type-${index}`);
                     }
                   })
                 }
@@ -465,7 +458,7 @@ struct MetadataSettingsPage {
                 .padding({ left: ThemeConstants.PAGE_PADDING, top: 6, bottom: 2 })
               ForEach(this.selected()!.metadataFetchers, (item: CheckItem, index: number) => {
                 this.CheckRow(item, false, index)
-              }, (item: CheckItem) => `${item.name}-${item.enabled}`)
+              }, (item: CheckItem) => item.name)
 
               Divider().color(this.colors().divider).strokeWidth(0.5)
               Text('图片获取器')
@@ -475,7 +468,7 @@ struct MetadataSettingsPage {
                 .padding({ left: ThemeConstants.PAGE_PADDING, top: 6, bottom: 2 })
               ForEach(this.selected()!.imageFetchers, (item: CheckItem, index: number) => {
                 this.CheckRow(item, true, index)
-              }, (item: CheckItem) => `${item.name}-${item.enabled}`)
+              }, (item: CheckItem) => item.name)
             }
           }
           .width('100%')
@@ -544,24 +537,22 @@ struct MetadataSettingsPage {
         } else {
           this.Body()
           Row({ space: 10 }) {
-            Button('恢复')
-              .layoutWeight(1)
-              .height(44)
-              .backgroundColor(this.colors().surfacePressed)
-              .fontColor(this.colors().textPrimary)
-              .enabled(!this.saving && this.isDirty())
-              .onClick(() => {
+            // busy 而不是 .enabled(false)：禁用会退出焦点树，电视上光标停在保存键时整页遥控器失灵
+            SecondaryButton({
+              label: '恢复', fullWidth: false, busy: this.saving || !this.isDirty(),
+              controlId: 'meta-settings-reset',
+              onTap: () => {
                 this.resetForm();
-              })
-            Button(this.saving ? '保存中...' : '保存')
-              .layoutWeight(2)
-              .height(44)
-              .backgroundColor(this.colors().brandPrimary)
-              .fontColor(this.colors().onBrand)
-              .enabled(!this.saving && this.isDirty())
-              .onClick(() => {
+              }
+            }).layoutWeight(1)
+            PrimaryButton({
+              label: this.saving ? '保存中...' : '保存', fullWidth: false,
+              busy: this.saving || !this.isDirty(),
+              controlId: 'meta-settings-save',
+              onTap: () => {
                 this.save();
-              })
+              }
+            }).layoutWeight(2)
           }
           .width('100%')
           .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,

@@ -39,6 +39,29 @@ ClientPlaybackCapabilities DefaultClientPlaybackCapabilities()
         "mp4", "m4v", "mov", "mkv", "webm", "ts", "mpegts", "avi", "flv", "asf",
         "ogg", "wav", "mp3", "flac",
     };
+#if defined(__ANDROID__)
+    // Android 走 Java MediaPlayer 播放（见 android-overlay 的 JfVideoLayer.java）。
+    //
+    // 1) 转码协议换成 http：MediaPlayer 在部分国产电视（含本项目实测的 TCL m7642）
+    //    上**不认 HLS** —— 拿到 master.m3u8 后既不请求下一级 main.m3u8 也不拉分片，
+    //    画面停在黑屏、进度恒为 0:00。
+    //    Jellyfin 的 `TranscodingProtocol=http` 会产出单文件流（/videos/{id}/stream.ts），
+    //    正是 MediaPlayer 能直接播的形态。
+    caps.transcodeProtocol = "http";
+    //
+    // 2) 直连白名单**去掉 hevc/h265**：Android 的 MediaPlayer 能否解 HEVC 完全取决于
+    //    设备解码器。TCL m7642 实测：HEVC 源（mp4 容器 / hevc 1920x824）被判为可直连，
+    //    但 MediaPlayer 解不出来 —— 画面停在最后一帧（台标）、进度恒为 0:00。
+    //    去掉后服务端会转码成 H.264/AAC，由设备硬解播放。
+    caps.videoCodecs = {
+        "h264", "mpeg2video", "mpeg4", "msmpeg4v3", "vc1", "wmv3",
+        "vp8", "vp9", "theora", "flv", "mjpeg", "prores",
+    };
+    // 容器同样收窄：mkv/webm 在 MediaPlayer 上的支持很不一致，只留通用性最好的几种。
+    caps.containers = {
+        "mp4", "m4v", "mov", "ts", "mpegts", "flv", "mp3",
+    };
+#endif
     return caps;
 }
 

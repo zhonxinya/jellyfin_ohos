@@ -12,6 +12,7 @@ import { EmptyState } from '../components/EmptyState';
 import { AppIconButton } from '../components/AppIconButton';
 import { JellyfinImage } from '../components/JellyfinImage';
 import { TextButton } from '../components/TextButton';
+import { TvMode } from '../common/TvMode';
 
 /**
  * 播放列表内容页。
@@ -31,6 +32,8 @@ import { TextButton } from '../components/TextButton';
 @Entry
 @Component
 struct PlaylistPage {
+
+  @State private focusKey: string = '';
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private title: string = '播放列表';
@@ -40,6 +43,8 @@ struct PlaylistPage {
   /** 操作结果提示（成功/失败都要可见） */
   @State private actionNote: string = '';
   private totalCount: number = -1;
+  /** 电视上只自动聚焦第一条曲目一次（后续重建不抢焦点） */
+  private firstFocusApplied: boolean = false;
 
   aboutToAppear(): void {
     const params: Record<string, Object> = router.getParams() as Record<string, Object>;
@@ -122,13 +127,14 @@ struct PlaylistPage {
 
   private openItemMenu(item: MediaItem, index: number): void {
     const ctx = this.getUIContext();
+    const accent: string = this.colors().brandPrimary;
     ctx.getPromptAction().showActionMenu({
       title: item.displayTitle(),
       buttons: [
-        { text: '播放', color: '#007DFF' },
-        { text: '上移', color: '#007DFF' },
-        { text: '下移', color: '#007DFF' },
-        { text: '从列表移除', color: '#E84026' }
+        { text: '播放', color: accent },
+        { text: '上移', color: accent },
+        { text: '下移', color: accent },
+        { text: '从列表移除', color: this.colors().error }
       ]
     }).then((result) => {
       if (result.index === 0) {
@@ -190,8 +196,8 @@ struct PlaylistPage {
     ctx.getPromptAction().showActionMenu({
       title: `删除播放列表「${this.title}」？`,
       buttons: [
-        { text: '取消', color: '#007DFF' },
-        { text: '删除', color: '#E84026' }
+        { text: '取消', color: this.colors().brandPrimary },
+        { text: '删除', color: this.colors().error }
       ]
     }).then((result) => {
       if (result.index === 1) {
@@ -220,6 +226,8 @@ struct PlaylistPage {
   /** 列表条目：序号 + 封面 + 标题/元信息 + 操作入口 */
   @Builder
   PlaylistRow(item: MediaItem, index: number) {
+    // 根用 `Button`：行容器 `.focusable(true)` 在本平台登记不进焦点树（同 MediaCard）
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
     Row({ space: 12 }) {
       Text(`${index + 1}`)
         .fontSize(ThemeConstants.META_MEDIUM)
@@ -262,11 +270,42 @@ struct PlaylistPage {
       })
     }
     .width('100%')
+    }
+    .width('100%')
     .padding(ThemeConstants.CARD_PADDING)
     .backgroundColor(this.colors().cardBackground)
     .borderRadius(ThemeConstants.CARD_RADIUS)
+    .id(index === 0 ? 'playlist-first-track' : '')
+    .focusable(true)
+    .stateStyles({
+      // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
+    })
+    .border({
+      width: this.focusKey === `playlist-row-${index}` ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: ThemeConstants.CARD_RADIUS
+    })
+    .onFocus(() => {
+      this.focusKey = `playlist-row-${index}`;
+    })
+    .onBlur(() => {
+      if (this.focusKey === `playlist-row-${index}`) {
+        this.focusKey = '';
+      }
+    })
+    .onAppear(() => {
+      if (index === 0 && !this.firstFocusApplied) {
+        this.firstFocusApplied = true;
+        TvMode.requestFocus(this.getUIContext(), 'playlist-first-track');
+      }
+    })
     .onClick(() => {
       this.playItem(item);
+    })
+    .onKeyEvent((event: KeyEvent) => {
+      if (TvMode.handleConfirmKey(event, () => { this.playItem(item); })) {
+        event.stopPropagation();
+      }
     })
   }
 

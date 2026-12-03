@@ -6,8 +6,10 @@ import { AppViewModel } from '../viewmodel/AppViewModel';
 import { formatTicks } from '../common/format';
 import { MusicPlayback, MusicPlaybackState } from '../common/MusicPlayback';
 import { PageHeader } from '../components/PageHeader';
+import { AppIconButton } from '../components/AppIconButton';
 import { EmptyState } from '../components/EmptyState';
 import { JellyfinImage } from '../components/JellyfinImage';
+import { TvMode } from '../common/TvMode';
 
 /** 与服务状态同步的间隔：与服务内部 tick 同量级（进度每秒推进，500ms 足够跟手） */
 const kSyncMs: number = 500;
@@ -33,6 +35,7 @@ const kSyncMs: number = 500;
 @Entry
 @Component
 struct MusicPlayerPage {
+
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private note: string = '';
@@ -163,43 +166,53 @@ struct MusicPlayerPage {
   @Builder
   Controls() {
     Row({ space: 28 }) {
+      /*
+       * 圆形图标键一律走 `AppIconButton`（「视觉层 + 透明标签按钮焦点层」）：
+       * `Button({ type: Circle }) { SymbolGlyph }` 这种自定义子节点 Button
+       * 已两次实测不登记进焦点树（PageHeader 返回键、播放页中央播放键 v1001092，
+       * 见 docs/android-arkui-x-tv.md「焦点树登记的三条平台限制」）。
+       */
       // 上一首
-      Button({ type: ButtonType.Circle, stateEffect: true }) {
-        SymbolGlyph($r('sys.symbol.backward_end_fill'))
-          .fontSize(30)
-          .fontColor([this.colors().textPrimary])
-      }
-      .width(52)
-      .height(52)
-      .backgroundColor(this.colors().surfacePressed)
-      .onClick(() => {
-        this.service.playPrev();
+      AppIconButton({
+        icon: $r('sys.symbol.backward_end_fill'),
+        iconSize: 30,
+        buttonSize: 52,
+        backgroundOverride: this.colors().surfacePressed,
+        iconColorOverride: this.colors().textPrimary,
+        controlId: 'music-prev',
+        onTap: () => {
+          this.service.playPrev();
+        }
       })
 
       // 播放 / 暂停
-      Button({ type: ButtonType.Circle, stateEffect: true }) {
-        SymbolGlyph(this.playing ? $r('sys.symbol.pause') : $r('sys.symbol.play_fill'))
-          .fontSize(34)
-          .fontColor([this.colors().onBrand])
-      }
-      .width(68)
-      .height(68)
-      .backgroundColor(this.colors().brandPrimary)
-      .onClick(() => {
-        this.service.togglePlay();
+      AppIconButton({
+        icon: this.playing ? $r('sys.symbol.pause') : $r('sys.symbol.play_fill'),
+        iconSize: 34,
+        buttonSize: 68,
+        backgroundOverride: this.colors().brandPrimary,
+        iconColorOverride: this.colors().onBrand,
+        controlId: 'music-play',
+        onTap: () => {
+          this.service.togglePlay();
+        }
+      })
+      // 进入播放页时遥控器先落在主操作上，否则整页只有一个模糊焦点位置
+      .onAppear(() => {
+        TvMode.requestFocus(this.getUIContext(), 'music-play');
       })
 
       // 下一首
-      Button({ type: ButtonType.Circle, stateEffect: true }) {
-        SymbolGlyph($r('sys.symbol.forward_end_fill'))
-          .fontSize(30)
-          .fontColor([this.colors().textPrimary])
-      }
-      .width(52)
-      .height(52)
-      .backgroundColor(this.colors().surfacePressed)
-      .onClick(() => {
-        this.service.playNext();
+      AppIconButton({
+        icon: $r('sys.symbol.forward_end_fill'),
+        iconSize: 30,
+        buttonSize: 52,
+        backgroundOverride: this.colors().surfacePressed,
+        iconColorOverride: this.colors().textPrimary,
+        controlId: 'music-next',
+        onTap: () => {
+          this.service.playNext();
+        }
       })
     }
     .justifyContent(FlexAlign.Center)

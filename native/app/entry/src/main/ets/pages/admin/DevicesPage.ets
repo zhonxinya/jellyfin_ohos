@@ -8,6 +8,10 @@ import { PageHeader } from '../../components/PageHeader';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
 import { TimeFormat } from '../../common/TimeFormat';
+import { SecondaryButton } from '../../components/SecondaryButton';
+import { DangerButton } from '../../components/DangerButton';
+import { ChipButton } from '../../components/ChipButton';
+import { TvMode } from '../../common/TvMode';
 
 interface DeviceInfo {
   id: string;
@@ -41,6 +45,22 @@ struct DevicesPage {
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
+  }
+
+  /** 弹层关闭后光标回哪（先去设成触发确认的那张卡片） */
+  private focusReturnId: string = '';
+
+  private refocus(id: string = ''): void {
+    const target: string = id.length > 0 ? id : this.focusReturnId;
+    if (target.length > 0) {
+      TvMode.requestFocusRetry(target);
+    }
+  }
+
+  private closeLogout(): void {
+    this.showLogoutConfirm = false;
+    // 弹层节点随 if 卸载，焦点不会自己回来
+    this.refocus();
   }
 
   aboutToAppear(): void {
@@ -83,6 +103,7 @@ struct DevicesPage {
   private requestLogout(device: DeviceInfo): void {
     if (this.actionBusy) return;
     this.pendingDevice = device;
+    this.focusReturnId = `device-card-${device.id}`;
     this.showLogoutConfirm = true;
   }
 
@@ -96,11 +117,13 @@ struct DevicesPage {
     this.actionBusy = false;
     if (message.length > 0) {
       this.actionMessage = message;
+      this.refocus();
       return;
     }
     this.actionMessage = `设备“${this.pendingDevice.name}”已注销`;
     this.pendingDevice = { id: '', name: '', appName: '', userName: '', lastActivity: '' };
     this.reload();
+    this.refocus();
   }
 
   @Builder
@@ -133,20 +156,28 @@ struct DevicesPage {
         }
       }
       .layoutWeight(1)
-      Button('注销')
-        .height(36)
-        .padding({ left: 12, right: 12 })
-        .backgroundColor(this.colors().errorLight)
-        .fontColor(this.colors().onBrand)
-        .enabled(!this.actionBusy)
-        .onClick(() => {
+      ChipButton({
+        label: this.actionBusy ? '处理中...' : '注销',
+        tone: 'danger',
+        controlId: `device-card-${device.id}`,
+        onTap: () => {
           this.requestLogout(device);
-        })
+        }
+      })
     }
     .width('100%')
     .padding(14)
     .backgroundColor(this.colors().cardBackground)
     .borderRadius(10)
+  }
+
+  /** 电视返回键：先关弹层，再让路由出栈。 */
+  onBackPress(): boolean {
+    if (this.showLogoutConfirm) {
+      this.closeLogout();
+      return true;
+    }
+    return false;
   }
 
   build() {
@@ -214,21 +245,25 @@ struct DevicesPage {
               .fontColor(this.colors().textSecondary)
               .width('100%')
             Row({ space: 8 }) {
-              Button('取消')
-                .layoutWeight(1)
-                .backgroundColor(this.colors().surfacePressed)
-                .fontColor(this.colors().textPrimary)
-                .onClick(() => {
-                  this.showLogoutConfirm = false;
-                })
-              Button(this.actionBusy ? '处理中...' : '注销')
-                .layoutWeight(1)
-                .backgroundColor(this.colors().errorLight)
-                .fontColor(this.colors().onBrand)
-                .enabled(!this.actionBusy)
-                .onClick(() => {
+              SecondaryButton({
+                label: '取消',
+                fullWidth: false,
+                controlId: 'device-logout-cancel',
+                onTap: () => {
+                  this.closeLogout();
+                }
+              })
+              .layoutWeight(1)
+              DangerButton({
+                label: this.actionBusy ? '处理中...' : '注销',
+                fullWidth: false,
+                busy: this.actionBusy,
+                controlId: 'device-logout-submit',
+                onTap: () => {
                   this.logoutDevice();
-                })
+                }
+              })
+              .layoutWeight(1)
             }
             .width('100%')
           }
@@ -244,8 +279,13 @@ struct DevicesPage {
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .backgroundColor(this.colors().scrim)
+        // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
+        .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
+        .onAppear(() => {
+          this.refocus('device-logout-cancel');
+        })
         .onClick(() => {
-          this.showLogoutConfirm = false;
+          this.closeLogout();
         })
       }
     }

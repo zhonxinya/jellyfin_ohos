@@ -7,7 +7,12 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
+// OH_NativeImage 是 OHOS 专有 API（TEXTURE 路径），Android 引擎不提供；
+// OH_NativeWindow 的 Create/Destroy/HandleOpt 在 Android 上也只导出了 Create（见 CMake 注释），
+// 因此这两块按平台条件编译，window surface 路径（init/initFromWindow）两端共用。
+#if !defined(__ANDROID__)
 #include <native_image/native_image.h>
+#endif
 #include <native_window/external_window.h>
 #include <unistd.h>
 #if defined(__linux__)
@@ -107,9 +112,12 @@ void EglRenderer::applyBufferGeometry(int width, int height)
     }
     // TEXTURE 路径的缓冲属于 XComponent 纹理，不能用 SET_BUFFER_GEOMETRY 改写；
     // 只同步查询到的实际几何即可。
+    // Android（ArkUI-X）不导出 OH_NativeWindow_NativeWindowHandleOpt，几何沿用 window 自身尺寸。
     if (nativeWindow_ != nullptr && nativeImage_ == nullptr) {
+#if !defined(__ANDROID__)
         OH_NativeWindow_NativeWindowHandleOpt(static_cast<OHNativeWindow *>(nativeWindow_),
                                               SET_BUFFER_GEOMETRY, width, height);
+#endif
     }
     surfaceWidth_ = width;
     surfaceHeight_ = height;
@@ -217,6 +225,7 @@ bool EglRenderer::renderRgba(const uint8_t *rgba, int width, int height, std::st
                 + "，初始化时几何 " + geometryAtInit_ + "）";
         return false;
     }
+#if !defined(__ANDROID__)
     if (nativeImage_ != nullptr) {
         // TEXTURE 路径：**先 swap 出 buffer 再发布**，否则 UpdateSurfaceImage 返回
         // NATIVE_ERROR_NO_BUFFER(40601000)（实测过这个顺序错误）
@@ -226,6 +235,7 @@ bool EglRenderer::renderRgba(const uint8_t *rgba, int width, int height, std::st
             return false;
         }
     }
+#endif
     return true;
 }
 
@@ -415,6 +425,15 @@ bool EglRenderer::readbackRgba(std::vector<uint8_t> &out, int &width, int &heigh
 bool EglRenderer::initFromTexture(uint32_t textureId, std::string &error, int requestedWidth,
                                 int requestedHeight)
 {
+#if defined(__ANDROID__)
+    // OH_NativeImage 是 OHOS 专有 API，Android（ArkUI-X）没有对应实现。
+    // Android 播放统一走 window surface 路径（XComponent 的 surfaceId → OHNativeWindow）。
+    (void)textureId;
+    (void)requestedWidth;
+    (void)requestedHeight;
+    error = "Android 不支持 TEXTURE 渲染路径（请使用 XComponent SURFACE）";
+    return false;
+#else
     destroy();
     requestedWidth_ = requestedWidth;
     requestedHeight_ = requestedHeight;
@@ -436,6 +455,7 @@ bool EglRenderer::initFromTexture(uint32_t textureId, std::string &error, int re
     windowOwned_ = false;
 
     return initWithWindow(window, requestedWidth, requestedHeight, error);
+#endif
 }
 
 /**
@@ -578,9 +598,11 @@ bool EglRenderer::selfTest(std::string &report)
     // TEXTURE 路径：swap 之后**必须**发布（UpdateSurfaceImage），否则 OH_NativeImage 的
     // 生产者/消费者会失配，之后渲染循环里的每次 swap 都失败（实测 0x12301）。
     // 该失配是本类上一版在自检里"裸 swap 不发布"造成的，务必保持两者成对。
+#if !defined(__ANDROID__)
     if (nativeImage_ != nullptr && swapped == EGL_TRUE) {
         OH_NativeImage_UpdateSurfaceImage(static_cast<OH_NativeImage *>(nativeImage_));
     }
+#endif
 
     report = "几何 " + std::to_string(surfaceWidth_) + "x" + std::to_string(surfaceHeight_)
              + "；清屏(红)后中心像素 rgba=(" + std::to_string(pixel[0]) + "," + std::to_string(pixel[1])
@@ -625,10 +647,14 @@ bool EglRenderer::selfTest(std::string &report)
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     glFinish();
+#if !defined(__ANDROID__)
     if (eglSwapBuffers(static_cast<EGLDisplay>(display_), static_cast<EGLSurface>(surface_)) ==
         EGL_TRUE && nativeImage_ != nullptr) {
         OH_NativeImage_UpdateSurfaceImage(static_cast<OH_NativeImage *>(nativeImage_));
     }
+#else
+    (void)eglSwapBuffers(static_cast<EGLDisplay>(display_), static_cast<EGLSurface>(surface_));
+#endif
     return surfaceRenderable && quadOk;
 }
 
@@ -663,12 +689,15 @@ void EglRenderer::destroy()
         eglTerminate(static_cast<EGLDisplay>(display_));
         display_ = nullptr;
     }
+#if !defined(__ANDROID__)
     if (nativeImage_ != nullptr) {
         OH_NativeImage *image = static_cast<OH_NativeImage *>(nativeImage_);
         OH_NativeImage_Destroy(&image);
         nativeImage_ = nullptr;
         nativeWindow_ = nullptr;   // window 归属 NativeImage，已随它释放
-    } else if (nativeWindow_ != nullptr) {
+    } else
+#endif
+    if (nativeWindow_ != nullptr) {
         // ── window 归属：只能销毁自己创建的 ──────────────────────────────
         // `init(surfaceId)` 路径的 window 由 `OH_NativeWindow_CreateNativeWindowFromSurfaceId`
         // 创建，归我们销毁；而 `initFromWindow()` 的 window 是 ArkUI 经
@@ -680,7 +709,11 @@ void EglRenderer::destroy()
         // 之后在同一 XComponent 上重建 EGL surface 时 `eglSwapBuffers` 报 `0x12301`，
         // 画面再也不上屏 —— 表现出来同样是"软解黑屏"。
         if (windowOwned_) {
+#if !defined(__ANDROID__)
+            // Android（ArkUI-X）不导出 OH_NativeWindow_DestroyNativeWindow；
+            // 那边的 window 由引擎按 surfaceId 管理，进程退出时回收。
             OH_NativeWindow_DestroyNativeWindow(static_cast<OHNativeWindow *>(nativeWindow_));
+#endif
         }
         nativeWindow_ = nullptr;
     }

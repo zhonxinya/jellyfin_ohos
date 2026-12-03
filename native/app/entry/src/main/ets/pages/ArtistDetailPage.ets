@@ -13,6 +13,7 @@ import { AppIconButton } from '../components/AppIconButton';
 import { LoadingState } from '../components/LoadingState';
 import { EmptyState } from '../components/EmptyState';
 import { JellyfinImage } from '../components/JellyfinImage';
+import { TvMode } from '../common/TvMode';
 
 /** 专辑一次取满即可（实测该库共 163 张，单艺术家最多数十张） */
 const kAlbumLimit: number = 200;
@@ -38,11 +39,15 @@ const kAlbumCardSpace: number = 6;
 @Entry
 @Component
 struct ArtistDetailPage {
+
+  @State private focusKey: string = '';
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private artistName: string = '艺术家';
   @State private artistId: string = '';
   @State private albums: MediaItem[] = [];
+  /** 电视上只自动聚焦首张专辑一次（后续重建不抢焦点） */
+  private firstFocusApplied: boolean = false;
 
   aboutToAppear(): void {
     const params: Record<string, Object> = router.getParams() as Record<string, Object>;
@@ -228,29 +233,65 @@ struct ArtistDetailPage {
   @Builder
   AlbumGrid() {
     Grid() {
-      ForEach(this.albums, (album: MediaItem) => {
+      ForEach(this.albums, (album: MediaItem, index: number) => {
         GridItem() {
-          Column({ space: kAlbumCardSpace }) {
-            JellyfinImage({
-              url: album.imageUrl(320, 'Primary'),
-              // 封面用 1:1 方图（专辑封面是方的），宽度跟随列宽
-              imgWidth: this.cardWidth(),
-              imgHeight: this.cardWidth(),
-              cornerRadius: ThemeConstants.CARD_RADIUS
-            })
-            Text(album.displayTitle())
-              .fontSize(ThemeConstants.LABEL_SMALL)
-              .fontColor(this.colors().textPrimary)
-              .lineHeight(kAlbumTitleLineHeight)
-              .maxLines(2)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%')
+          // 根用 `Button`：容器 `.focusable(true)` 在本平台登记不进焦点树（同 MediaCard）
+          Button({ type: ButtonType.Normal, stateEffect: false }) {
+            Column({ space: kAlbumCardSpace }) {
+              JellyfinImage({
+                url: album.imageUrl(320, 'Primary'),
+                // 封面用 1:1 方图（专辑封面是方的），宽度跟随列宽
+                imgWidth: this.cardWidth(),
+                imgHeight: this.cardWidth(),
+                cornerRadius: ThemeConstants.CARD_RADIUS
+              })
+              Text(album.displayTitle())
+                .fontSize(ThemeConstants.LABEL_SMALL)
+                .fontColor(this.colors().textPrimary)
+                .lineHeight(kAlbumTitleLineHeight)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+            }
+            .width('100%')
+            .height('100%')
+            .alignItems(HorizontalAlign.Start)
           }
           .width('100%')
           .height('100%')
-          .alignItems(HorizontalAlign.Start)
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .id(`artist-album-${index}`)
+          .focusable(true)
+          .stateStyles({
+            // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
+          })
+          .border({
+            width: this.focusKey === `artist-album-${index}` ? TvMode.focusRingWidth() : 0,
+            color: this.colors().brandPrimary,
+            radius: ThemeConstants.CARD_RADIUS
+          })
+          .onFocus(() => {
+            this.focusKey = `artist-album-${index}`;
+          })
+          .onBlur(() => {
+            if (this.focusKey === `artist-album-${index}`) {
+              this.focusKey = '';
+            }
+          })
+          .onAppear(() => {
+            if (index === 0 && !this.firstFocusApplied) {
+              this.firstFocusApplied = true;
+              TvMode.requestFocus(this.getUIContext(), 'artist-album-0');
+            }
+          })
           .onClick(() => {
             this.openAlbum(album);
+          })
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => { this.openAlbum(album); })) {
+              event.stopPropagation();
+            }
           })
         }
         .height(this.albumItemHeight())

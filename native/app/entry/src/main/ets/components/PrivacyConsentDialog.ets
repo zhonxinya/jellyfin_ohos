@@ -1,5 +1,6 @@
 import router from '@ohos.router';
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 
 /**
@@ -13,6 +14,9 @@ import { AppViewModel } from '../viewmodel/AppViewModel';
  */
 @Component
 export struct PrivacyConsentDialog {
+
+  /** 哪个按钮持有焦点（单 bool 会让两个按钮同时亮焦点环） */
+  @State private focusKey: string = '';
   /** 不同意时的处理（通常为退出应用） */
   onDecline: () => void = () => {};
   /** 同意时的处理（保存同意状态后继续启动流程） */
@@ -54,17 +58,66 @@ export struct PrivacyConsentDialog {
         .alignItems(HorizontalAlign.Start)
 
         Row({ space: 16 }) {
-          Text('查看《隐私政策》')
+          // 文字链接用标签 Button：裸 Text 在电视上不可聚焦，遥控器打不开协议全文
+          Button('查看《隐私政策》', { type: ButtonType.Normal, stateEffect: false })
             .fontSize(ThemeConstants.META_MEDIUM)
             .fontColor(this.colors().brandPrimary)
+            .backgroundColor(Color.Transparent)
+            .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+            .focusable(true)
+            .border({
+              width: this.focusKey === 'consent-privacy' ? TvMode.focusRingWidth() : 0,
+              color: this.focusKey === 'consent-privacy'
+                ? this.colors().textPrimary : Color.Transparent,
+              radius: 6
+            })
+            .onFocus(() => {
+              this.focusKey = 'consent-privacy';
+            })
+            .onBlur(() => {
+              if (this.focusKey === 'consent-privacy') {
+                this.focusKey = '';
+              }
+            })
             .onClick(() => {
               router.pushUrl({ url: 'pages/LegalPage', params: { title: 'privacy' } });
             })
-          Text('查看《用户协议》')
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => {
+                router.pushUrl({ url: 'pages/LegalPage', params: { title: 'privacy' } });
+              })) {
+                event.stopPropagation();
+              }
+            })
+          Button('查看《用户协议》', { type: ButtonType.Normal, stateEffect: false })
             .fontSize(ThemeConstants.META_MEDIUM)
             .fontColor(this.colors().brandPrimary)
+            .backgroundColor(Color.Transparent)
+            .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+            .focusable(true)
+            .border({
+              width: this.focusKey === 'consent-terms' ? TvMode.focusRingWidth() : 0,
+              color: this.focusKey === 'consent-terms'
+                ? this.colors().textPrimary : Color.Transparent,
+              radius: 6
+            })
+            .onFocus(() => {
+              this.focusKey = 'consent-terms';
+            })
+            .onBlur(() => {
+              if (this.focusKey === 'consent-terms') {
+                this.focusKey = '';
+              }
+            })
             .onClick(() => {
               router.pushUrl({ url: 'pages/LegalPage', params: { title: 'terms' } });
+            })
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => {
+                router.pushUrl({ url: 'pages/LegalPage', params: { title: 'terms' } });
+              })) {
+                event.stopPropagation();
+              }
             })
         }
         .width('100%')
@@ -77,15 +130,41 @@ export struct PrivacyConsentDialog {
             .fontColor(this.colors().textSecondary)
             .backgroundColor(this.colors().cardBackground)
             .border({ width: 1, color: this.colors().divider, radius: ThemeConstants.BUTTON_RADIUS })
+            .focusable(true)
+            .id('consent-decline')
             .stateStyles({
               pressed: {
                 .backgroundColor(this.colors().surfacePressed)
               }
-            })
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusKey === 'consent-decline' ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === 'consent-decline'
+          ? this.colors().textPrimary : Color.Transparent,
+        radius: ThemeConstants.BUTTON_RADIUS
+      })
+      .onFocus(() => {
+        this.focusKey = 'consent-decline';
+      })
+      .onBlur(() => {
+        if (this.focusKey === 'consent-decline') {
+          this.focusKey = '';
+        }
+      })
             .onClick(() => {
               this.onDecline();
             })
+            // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => {
+                this.onDecline();
+              })) {
+                event.stopPropagation();
+              }
+            })
           Button('同意并继续', { type: ButtonType.Normal, stateEffect: false })
+            .id('consent-agree')
             .layoutWeight(1)
             .height(ThemeConstants.BUTTON_HEIGHT)
             .fontSize(ThemeConstants.BODY_MEDIUM)
@@ -93,13 +172,41 @@ export struct PrivacyConsentDialog {
             .fontColor(this.colors().onBrand)
             .backgroundColor(this.colors().brandPrimary)
             .borderRadius(ThemeConstants.BUTTON_RADIUS)
+            .focusable(true)
             .stateStyles({
               pressed: {
                 .backgroundColor(this.colors().brandPrimaryPressed)
               }
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusKey === 'consent-agree' ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === 'consent-agree'
+          ? this.colors().textPrimary : Color.Transparent,
+        radius: ThemeConstants.BUTTON_RADIUS
+      })
+      .onFocus(() => {
+        this.focusKey = 'consent-agree';
+      })
+      .onBlur(() => {
+        if (this.focusKey === 'consent-agree') {
+          this.focusKey = '';
+        }
+      })
+            // 弹窗是异步判断后才挂上来的，defaultFocus 那一套在这里不生效，只能主动要焦点
+            .onAppear(() => {
+              TvMode.requestFocus(this.getUIContext(), 'consent-agree');
             })
             .onClick(() => {
               this.onAgree();
+            })
+            // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick，这里自己触发（见 TvMode）
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => {
+                this.onAgree();
+              })) {
+                event.stopPropagation();
+              }
             })
         }
         .width('100%')

@@ -31,6 +31,27 @@ export class AppViewModel {
   notifyLocalPrefsChanged(): void {
     this.onLocalPrefsChanged();
   }
+
+  /**
+   * 输入框草稿值（单例保存）。
+   *
+   * 为什么放单例而不是页面里的普通成员：ArkUI-X 上 TextInput 的 onChange 回调里
+   * 给 struct 的普通成员赋值，随后在按钮回调里再读，会拿到空串（实测连接服务器
+   * 直接报"请输入服务器地址"）—— 组件实例在渲染中被重建时这类成员不可靠。
+   * 单例的字段不受组件重建影响，是 ArkUI-X 下保存这类"纯输入态"的稳妥位置。
+   * 注意：草稿**不进** @State，写入不触发任何 UI 重建（输入期间重建 TextInput
+   * 会让引擎侧回调悬空，见 TvMode.handleInputEnterKey 的说明）。
+   */
+  private drafts: Map<string, string> = new Map();
+
+  setDraft(key: string, value: string): void {
+    this.drafts.set(key, value);
+  }
+
+  getDraft(key: string): string {
+    const v: string | undefined = this.drafts.get(key);
+    return v === undefined ? '' : v;
+  }
   /** @deprecated use themeMode */
   theme: string = 'dark';
 

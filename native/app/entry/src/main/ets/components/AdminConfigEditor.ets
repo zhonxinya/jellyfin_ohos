@@ -1,6 +1,8 @@
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { JsonUtil } from '../common/JsonUtil';
+import { SettingCell } from './SettingCell';
+import { PrimaryButton } from './PrimaryButton';
 
 export type AdminConfigFieldType = 'text' | 'number' | 'toggle';
 export type AdminConfigValue = string | number | boolean;
@@ -26,6 +28,7 @@ export class AdminConfigField {
  */
 @Component
 export struct AdminConfigEditor {
+
   @Prop draft: ESObject | null = null;
   @Prop fields: AdminConfigField[] = [];
   @Prop saving: boolean = false;
@@ -52,8 +55,22 @@ export struct AdminConfigEditor {
 
   @Builder
   FieldRow(field: AdminConfigField) {
-    Column({ space: 6 }) {
-      Row() {
+    if (field.type === 'toggle') {
+      // 行容器本平台不进焦点树，开关行交给 SettingCell（内部是透明标签按钮焦点层）
+      SettingCell({
+        title: field.label,
+        subtitle: field.description,
+        showToggle: true,
+        toggleOn: this.booleanValue(field.key),
+        controlId: `admin-cfg-${field.key}`,
+        onToggle: (value: boolean) => {
+          if (!this.saving) {
+            this.onChange(field.key, value);
+          }
+        }
+      })
+    } else {
+      Column({ space: 6 }) {
         Column({ space: 2 }) {
           Text(field.label)
             .fontSize(ThemeConstants.BODY_MEDIUM)
@@ -65,46 +82,34 @@ export struct AdminConfigEditor {
           }
         }
         .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
 
-        if (field.type === 'toggle') {
-          Toggle({ type: ToggleType.Switch, isOn: this.booleanValue(field.key) })
-            .selectedColor(this.colors().brandPrimary)
+        if (field.type === 'text') {
+          TextInput({ text: this.textValue(field.key), placeholder: field.label })
+            .width('100%')
             .enabled(!this.saving)
-            .onChange((value: boolean) => {
+            .fontColor(this.colors().textPrimary)
+            .backgroundColor(this.colors().surfacePressed)
+            .onChange((value: string) => {
               this.onChange(field.key, value);
+            })
+        } else {
+          TextInput({ text: `${this.numberValue(field.key)}`, placeholder: field.label })
+            .width('100%')
+            .enabled(!this.saving)
+            .type(InputType.Number)
+            .fontColor(this.colors().textPrimary)
+            .backgroundColor(this.colors().surfacePressed)
+            .onChange((value: string) => {
+              const parsed: number = Number(value);
+              if (!Number.isNaN(parsed)) {
+                this.onChange(field.key, parsed);
+              }
             })
         }
       }
       .width('100%')
-      .alignItems(VerticalAlign.Center)
-
-      if (field.type === 'text') {
-        TextInput({ text: this.textValue(field.key), placeholder: field.label })
-          .width('100%')
-          .enabled(!this.saving)
-          .fontColor(this.colors().textPrimary)
-          .backgroundColor(this.colors().surfacePressed)
-          .onChange((value: string) => {
-            this.onChange(field.key, value);
-          })
-      } else if (field.type === 'number') {
-        TextInput({ text: `${this.numberValue(field.key)}`, placeholder: field.label })
-          .width('100%')
-          .enabled(!this.saving)
-          .type(InputType.Number)
-          .fontColor(this.colors().textPrimary)
-          .backgroundColor(this.colors().surfacePressed)
-          .onChange((value: string) => {
-            const parsed: number = Number(value);
-            if (!Number.isNaN(parsed)) {
-              this.onChange(field.key, parsed);
-            }
-          })
-      }
+      .padding({ left: 16, right: 16, top: 12, bottom: 12 })
     }
-    .width('100%')
-    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
   }
 
   build() {
@@ -114,27 +119,18 @@ export struct AdminConfigEditor {
           this.FieldRow(field)
         }, (field: AdminConfigField) => field.key)
 
-        Button() {
-          Row({ space: 8 }) {
-            if (this.saving) {
-              LoadingProgress()
-                .width(18)
-                .height(18)
-                .color(this.colors().onBrand)
-            }
-            Text(this.saving ? '保存中...' : '保存')
-              .fontSize(ThemeConstants.BODY_MEDIUM)
-              .fontColor(this.colors().onBrand)
+        // 自定义子节点的 Button 在本平台进不了焦点树，主操作统一走 PrimaryButton
+        PrimaryButton({
+          label: this.saving ? '保存中...' : '保存',
+          fullWidth: false,
+          busy: this.saving,
+          controlId: 'admin-cfg-save',
+          onTap: () => {
+            this.onSave();
           }
-        }
-        .width('100%')
-        .height(42)
-        .margin({ left: 16, right: 16, top: 8, bottom: 8 })
-        .backgroundColor(this.saving ? this.colors().textSecondary : this.colors().brandPrimary)
-        .enabled(!this.saving)
-        .onClick(() => {
-          this.onSave();
         })
+        .width('100%')
+        .margin({ left: 16, right: 16, top: 8, bottom: 8 })
       }
       .width('100%')
       .backgroundColor(this.colors().cardBackground)

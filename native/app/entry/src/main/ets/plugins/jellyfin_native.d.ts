@@ -13,6 +13,18 @@ declare module 'libjellyfin_native.so' {
 
   interface JellyfinNativeModule {
     getVersion(): string;
+    platformName(): string;
+    androidVideoOpen(url: string, x: number, y: number, w: number, h: number): string;
+    /**
+     * 播放层控制。
+     *
+     * `rect` 需要 **4 个**数值（x, y, w, h）—— 声明里原只有 3 个可选参数，
+     * 与 `native/napi` 的 `AndroidVideoControl`（`argc >= 5` 才读参数）不一致，
+     * 于是「改视频比例」没法把新矩形推给原生层，画面纹丝不动（v1001083 实测）。
+     */
+    androidVideoControl(action: string, arg?: number, arg2?: number, arg3?: number,
+                        arg4?: number): string;
+    androidVideoState(): string;
     configureServer(serverUrl: string): string;
     setDeviceId(deviceId: string): string;
     login(username: string, password: string): string;
@@ -231,6 +243,7 @@ declare module 'libjellyfin_native.so' {
     fetchSubtitleText(url: string): string;
     setImageCacheDir(dir: string): string;
     setCaBundlePath(path: string): string;
+    setCaBundlePem(pem: string): string;
     hasCaBundle(): string;
     loadImage(url: string): string;
     clearImageCache(): string;

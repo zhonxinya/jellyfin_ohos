@@ -21,8 +21,11 @@ import {
 } from '../common/ItemMetadataModels';
 import { PageHeader } from '../components/PageHeader';
 import { SectionCard } from '../components/SectionCard';
+import { SettingCell } from '../components/SettingCell';
+import { SettingsToggleRow } from '../components/SettingsToggleRow';
 import { ChipButton } from '../components/ChipButton';
 import { PrimaryButton } from '../components/PrimaryButton';
+import { TvMode } from '../common/TvMode';
 import { SecondaryButton } from '../components/SecondaryButton';
 import { TextButton } from '../components/TextButton';
 import { LoadingState } from '../components/LoadingState';
@@ -47,6 +50,8 @@ const UNSET_LABEL: string = '不设置';
 @Entry
 @Component
 struct ItemMetadataPage {
+
+  @State private focusKey: string = '';
   @State private status: string = UiState.LOADING;
   @State private errorMsg: string = '';
   @State private actionMessage: string = '';
@@ -125,6 +130,8 @@ struct ItemMetadataPage {
 
   // ── 二次确认弹层 ──────────────────────────────────────────────────────
   @State private confirmKind: string = '';
+  /** 打开确认框的控件 id：弹层卸载会带走焦点，关闭后要还给它 */
+  @State private confirmReturnId: string = '';
   @State private pendingCandidate: RemoteSearchCandidate | null = null;
   @State private pendingDeleteType: string = '';
   @State private pendingDeleteIndex: number = 0;
@@ -537,7 +544,20 @@ struct ItemMetadataPage {
 
   private askApply(candidate: RemoteSearchCandidate): void {
     this.pendingCandidate = candidate;
+    this.confirmReturnId = `meta-apply-${candidate.name}`;
     this.confirmKind = 'apply';
+  }
+
+  /**
+   * 关闭确认框并把焦点还给打开它的控件。
+   *
+   * 确认框由 `if` 渲染，关闭时焦点所在的按钮直接卸载 —— 不补一次申请，
+   * 遥控器就停在"没有焦点的页面"上（方向键与确定键全无响应）。
+   */
+  private closeConfirm(): void {
+    this.confirmKind = '';
+    this.pendingCandidate = null;
+    TvMode.requestFocusActivateRetry(this.getUIContext(), this.confirmReturnId);
   }
 
   /** 「应用识别结果」确认文案（`@Builder` 里不好做可空收窄，文案在这里拼好） */
@@ -559,8 +579,7 @@ struct ItemMetadataPage {
 
   private async applyCandidate(): Promise<void> {
     const candidate: RemoteSearchCandidate | null = this.pendingCandidate;
-    this.confirmKind = '';
-    this.pendingCandidate = null;
+    this.closeConfirm();
     if (candidate === null) {
       return;
     }
@@ -630,13 +649,14 @@ struct ItemMetadataPage {
   private askDeleteImage(image: ItemImage): void {
     this.pendingDeleteType = image.type;
     this.pendingDeleteIndex = image.index;
+    this.confirmReturnId = `meta-delete-${image.type}-${image.index}`;
     this.confirmKind = 'deleteImage';
   }
 
   private async deleteImage(): Promise<void> {
     const type: string = this.pendingDeleteType;
     const index: number = this.pendingDeleteIndex;
-    this.confirmKind = '';
+    this.closeConfirm();
     if (type.length === 0) {
       return;
     }
@@ -717,14 +737,79 @@ struct ItemMetadataPage {
   // ── 视图 ────────────────────────────────────────────────────────────────
 
   /**
+   * 表单的电视上下键链（见 `inputPrev` / `inputNext`）。
+   *
+   * 只有 `TextInput` / `TextArea` 会把上下键吃成光标移动，所以只需要给输入框接线；
+   * 但"上一个/下一个落点"必须是**输入框上下紧邻**的控件（含 Select 行、开关行、按钮），
+   * 否则光标从输入框出来会跳过中间控件。这里按页面**真实的渲染顺序**列出全部落点，
+   * 条件必须与各 Section 构造器里的 `if` 保持同步（`contentTypeOptions`、
+   * `showsMusicRows`/`itemType`、`providerEntries`、`remoteSearchType`）。
+   * 锁字段/刷新模式的 chip 排不列入链：它们与输入框之间隔着整块面板，
+   * 焦点一旦落到 chip 上，几何导航（不经过输入框）就能继续走。
+   */
+  private inputChain(): string[] {
+    const ids: string[] = [
+      'meta-in-name', 'meta-in-original-title', 'meta-in-sort-title',
+      'meta-ta-overview', 'meta-in-production-year', 'meta-in-premiere-date'
+    ];
+    if (this.contentTypeOptions.length > 0) {
+      ids.push('meta-sel-content-type');
+    }
+    ids.push('meta-ta-genres', 'meta-ta-tags', 'meta-ta-studios', 'meta-ta-locations',
+      'meta-ta-taglines');
+    if (this.showsMusicRows()) {
+      if (this.itemType === 'MusicAlbum' || this.itemType === 'Audio') {
+        ids.push('meta-ta-album-artists');
+      }
+      ids.push('meta-ta-artists');
+      if (this.itemType === 'Audio' || this.itemType === 'MusicVideo') {
+        ids.push('meta-in-album');
+      }
+      if (this.itemType === 'Audio') {
+        ids.push('meta-in-index-number', 'meta-in-parent-index-number');
+      }
+    }
+    ids.push('meta-sel-official-rating', 'meta-in-custom-rating', 'meta-in-community-rating',
+      'meta-in-critic-rating');
+    for (let i = 0; i < this.providerEntries.length; i++) {
+      ids.push(`meta-extid-${this.providerEntries[i].key}`);
+    }
+    ids.push('meta-sel-metadata-language', 'meta-sel-metadata-country', 'meta-toggle-lock');
+    if (this.remoteSearchType.length > 0) {
+      ids.push('meta-in-search-term', 'meta-in-search-year', 'meta-toggle-search-id',
+        'meta-search-go');
+    }
+    ids.push('meta-sel-cover-type', 'meta-in-cover-url', 'meta-cover-fetch', 'meta-save');
+    return ids;
+  }
+
+  /** 输入框 UP 的落点（链首返回空串 = 交给默认行为） */
+  private inputPrev(inputId: string): string {
+    const chain: string[] = this.inputChain();
+    const index: number = chain.indexOf(inputId);
+    return index > 0 ? chain[index - 1] : '';
+  }
+
+  /** 输入框 DOWN 的落点（链尾返回空串） */
+  private inputNext(inputId: string): string {
+    const chain: string[] = this.inputChain();
+    const index: number = chain.indexOf(inputId);
+    return index >= 0 && index < chain.length - 1 ? chain[index + 1] : '';
+  }
+
+  /**
    * 文本输入行。
    *
    * `inputKind` 决定键盘类型：`text` / `number`（整数）/ `decimal`（带小数点）。
    * 社区评分是小数，用 `number` 会把 `6.2` 过滤成 `62`（设备实测），所以必须区分。
+   *
+   * `inputId` 是电视上下键链的锚点（见 `inputChain`）：TextInput 会把方向键吃成
+   * 光标移动，遥控器进了输入框就出不来，必须由输入框自己把 UP/DOWN 改写为
+   * "聚焦相邻控件"（`TvMode.handleInputVerticalNav`）。
    */
   @Builder
-  TextRow(title: string, hint: string, value: string, placeholder: string, inputKind: string,
-          onChange: (value: string) => void) {
+  TextRow(inputId: string, title: string, hint: string, value: string, placeholder: string,
+          inputKind: string, onChange: (value: string) => void) {
     Column({ space: 6 }) {
       Text(title)
         .fontSize(ThemeConstants.TITLE_MEDIUM)
@@ -737,6 +822,7 @@ struct ItemMetadataPage {
           .width('100%')
       }
       TextInput({ text: value, placeholder: placeholder })
+        .id(inputId)
         .width('100%')
         .height(ThemeConstants.INPUT_HEIGHT)
         .type(inputKind === 'number'
@@ -748,6 +834,12 @@ struct ItemMetadataPage {
         .onChange((text: string) => {
           onChange(text);
         })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+            this.inputPrev(inputId), this.inputNext(inputId))) {
+            event.stopPropagation();
+          }
+        })
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -755,8 +847,9 @@ struct ItemMetadataPage {
       bottom: 8 })
   }
 
+  /** 多行文本输入行 —— `inputId` 同 `TextRow`。 */
   @Builder
-  TextAreaRow(title: string, hint: string, value: string, placeholder: string,
+  TextAreaRow(inputId: string, title: string, hint: string, value: string, placeholder: string,
               onChange: (value: string) => void) {
     Column({ space: 6 }) {
       Text(title)
@@ -770,6 +863,7 @@ struct ItemMetadataPage {
           .width('100%')
       }
       TextArea({ text: value, placeholder: placeholder })
+        .id(inputId)
         .width('100%')
         .height(ThemeConstants.TEXTAREA_HEIGHT)
         .backgroundColor(this.colors().surfacePressed)
@@ -778,6 +872,12 @@ struct ItemMetadataPage {
         .onChange((text: string) => {
           onChange(text);
         })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+            this.inputPrev(inputId), this.inputNext(inputId))) {
+            event.stopPropagation();
+          }
+        })
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -785,9 +885,16 @@ struct ItemMetadataPage {
       bottom: 8 })
   }
 
+  /**
+   * 下拉选择行 —— `controlId` 供上下键链作为落点（见 `inputChain`）。
+   *
+   * 外层 Button 的登记问题：本页主体内容不是弹层/条件覆盖层，
+   * `Button({type}) { 子节点 }` 与 `MediaCard` 同形态（真机已验证可聚焦）；
+   * 若上机发现落点失效，按 SettingCell 换「视觉层 + 透明标签按钮」叠层。
+   */
   @Builder
-  SelectRow(title: string, hint: string, options: MetadataOption[], current: string,
-            onPick: (value: string) => void) {
+  SelectRow(controlId: string, title: string, hint: string, options: MetadataOption[],
+            current: string, onPick: (value: string) => void) {
     Column({ space: 6 }) {
       Text(title)
         .fontSize(ThemeConstants.TITLE_MEDIUM)
@@ -799,17 +906,55 @@ struct ItemMetadataPage {
           .fontColor(this.colors().textSecondary)
           .width('100%')
       }
-      Select(this.selectOptions(options, UNSET_LABEL))
-        .value(this.selectLabel(options, current, UNSET_LABEL))
-        .selected(this.selectIndex(options, current))
+      // 行容器登记不进焦点树 → 外裹 Button 承接焦点（同 SettingCell）
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        Row() {
+          Select(this.selectOptions(options, UNSET_LABEL))
+            .value(this.selectLabel(options, current, UNSET_LABEL))
+            .selected(this.selectIndex(options, current))
+            .width('100%')
+            .height(ThemeConstants.INPUT_HEIGHT)
+            .backgroundColor(this.colors().surfacePressed)
+            .fontColor(this.colors().textPrimary)
+            .border({ width: 1, color: this.colors().divider, radius: 8 })
+            // 遥控器确定键打不开 Select 的弹层（DPAD_CENTER 不转点击），焦点交给外层行，
+            // 电视上确定键循环切换选项（首项「不设置」也参与循环）
+            .focusable(false)
+            .onSelect((index: number, _value: string) => {
+              onPick(index === 0 ? '' : options[index - 1].value);
+            })
+        }
         .width('100%')
-        .height(ThemeConstants.INPUT_HEIGHT)
-        .backgroundColor(this.colors().surfacePressed)
-        .fontColor(this.colors().textPrimary)
-        .border({ width: 1, color: this.colors().divider, radius: 8 })
-        .onSelect((index: number, _value: string) => {
-          onPick(index === 0 ? '' : options[index - 1].value);
-        })
+      }
+      .id(controlId)
+      .width('100%')
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .focusable(true)
+      .border({
+        width: this.focusKey === controlId ? TvMode.focusRingWidth() : 0,
+        color: this.colors().brandPrimary,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusKey = controlId;
+      })
+      .onBlur(() => {
+        if (this.focusKey === controlId) {
+          this.focusKey = '';
+        }
+      })
+      .onKeyEvent((event: KeyEvent) => {
+        if (TvMode.handleConfirmKey(event, () => {
+          if (options.length > 0) {
+            const currentIndex: number = this.selectIndex(options, current);
+            const nextIndex: number = currentIndex >= options.length ? 0 : currentIndex + 1;
+            onPick(nextIndex === 0 ? '' : options[nextIndex - 1].value);
+          }
+        })) {
+          event.stopPropagation();
+        }
+      })
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -817,62 +962,53 @@ struct ItemMetadataPage {
       bottom: 8 })
   }
 
-  @Builder
-  ToggleRow(title: string, hint: string, value: boolean, onToggle: (value: boolean) => void) {
-    Row({ space: 12 }) {
-      Column({ space: 4 }) {
-        Text(title)
-          .fontSize(ThemeConstants.TITLE_MEDIUM)
-          .fontColor(this.colors().textPrimary)
-        if (hint.length > 0) {
-          Text(hint)
-            .fontSize(ThemeConstants.META_SMALL)
-            .fontColor(this.colors().textSecondary)
-        }
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      Toggle({ type: ToggleType.Switch, isOn: value })
-        .selectedColor(this.colors().brandPrimary)
-        .onChange((isOn: boolean) => {
-          onToggle(isOn);
-        })
-    }
-    .width('100%')
-    .padding(ThemeConstants.PAGE_PADDING)
-    .alignItems(VerticalAlign.Center)
-  }
+  /**
+   * 开关行统一走 `SettingCell`。
+   *
+   * 原来这里是 `Row().focusable(true)` —— 本平台不把容器登记为焦点目标，遥控器根本进不来
+   * （`Button({type}) { 自定义子节点 }` 同样拿不到焦点）。`SettingCell` 用「内容层 + 透明
+   * 标签按钮焦点层」的叠层实现，是设置类页面的既有解法。
+   */
+  // 开关行直接实例化 SettingsToggleRow（@Component + @Prop）：
+  // 页面内 @Builder 按值收状态，父级重渲染不会刷新开关图形。
+
+
 
   @Builder
   BasicSection() {
     SectionCard({ title: '基本信息', icon: $r('sys.symbol.info_circle'), showHeaderIcon: true }) {
       Column() {
-        this.TextRow('名称', '条目显示名；不能为空', this.name, '影片名', 'text',
+        this.TextRow('meta-in-name', '名称', '条目显示名；不能为空', this.name, '影片名', 'text',
           (value: string) => {
             this.name = value;
           })
-        this.TextRow('原始标题', '外文原名（`OriginalTitle`）', this.originalTitle, '可选', 'text',
+        this.TextRow('meta-in-original-title', '原始标题', '外文原名（`OriginalTitle`）',
+          this.originalTitle, '可选', 'text',
           (value: string) => {
             this.originalTitle = value;
           })
-        this.TextRow('排序标题', '强制用于排序的标题（`ForcedSortName`）', this.forcedSortName,
+        this.TextRow('meta-in-sort-title', '排序标题', '强制用于排序的标题（`ForcedSortName`）',
+          this.forcedSortName,
           '留空 = 按名称排序', 'text', (value: string) => {
             this.forcedSortName = value;
           })
-        this.TextAreaRow('简介', '展示在详情页的剧情简介', this.overview, '可选',
+        this.TextAreaRow('meta-ta-overview', '简介', '展示在详情页的剧情简介', this.overview,
+          '可选',
           (value: string) => {
             this.overview = value;
           })
-        this.TextRow('发行年', '清空 = 从条目上移除年份', this.productionYear, '例如 2017', 'number',
+        this.TextRow('meta-in-production-year', '发行年', '清空 = 从条目上移除年份',
+          this.productionYear, '例如 2017', 'number',
           (value: string) => {
             this.productionYear = value;
           })
-        this.TextRow('首播日期', 'ISO 日期，例如 2017-11-10；清空 = 移除',
+        this.TextRow('meta-in-premiere-date', '首播日期', 'ISO 日期，例如 2017-11-10；清空 = 移除',
           this.premiereDate, 'YYYY-MM-DD', 'text', (value: string) => {
             this.premiereDate = value;
           })
         if (this.contentTypeOptions.length > 0) {
-          this.SelectRow('内容类型', '覆盖从媒体库继承的类型（服务端单独一个端点保存）',
+          this.SelectRow('meta-sel-content-type', '内容类型',
+            '覆盖从媒体库继承的类型（服务端单独一个端点保存）',
             this.contentTypeOptions, this.contentType, (value: string) => {
               this.contentType = value;
             })
@@ -886,23 +1022,28 @@ struct ItemMetadataPage {
   CategorySection() {
     SectionCard({ title: '分类', icon: $r('sys.symbol.list_bullet'), showHeaderIcon: true }) {
       Column() {
-        this.TextAreaRow('类型', '每行一项，例如：悬疑 / 犯罪', this.genresText, '每行一项',
+        this.TextAreaRow('meta-ta-genres', '类型', '每行一项，例如：悬疑 / 犯罪', this.genresText,
+          '每行一项',
           (value: string) => {
             this.genresText = value;
           })
-        this.TextAreaRow('标签', '每行一项，用于筛选与分类', this.tagsText, '每行一项',
+        this.TextAreaRow('meta-ta-tags', '标签', '每行一项，用于筛选与分类', this.tagsText,
+          '每行一项',
           (value: string) => {
             this.tagsText = value;
           })
-        this.TextAreaRow('制片公司', '每行一家（服务端存为名称）', this.studiosText, '每行一家',
+        this.TextAreaRow('meta-ta-studios', '制片公司', '每行一家（服务端存为名称）',
+          this.studiosText, '每行一家',
           (value: string) => {
             this.studiosText = value;
           })
-        this.TextAreaRow('拍摄地点', '每行一个', this.locationsText, '每行一个',
+        this.TextAreaRow('meta-ta-locations', '拍摄地点', '每行一个', this.locationsText,
+          '每行一个',
           (value: string) => {
             this.locationsText = value;
           })
-        this.TextAreaRow('宣传语', '服务端只保留第一行（`Taglines.FirstOrDefault()`）',
+        this.TextAreaRow('meta-ta-taglines', '宣传语',
+          '服务端只保留第一行（`Taglines.FirstOrDefault()`）',
           this.taglinesText, '每行一句', (value: string) => {
             this.taglinesText = value;
           })
@@ -928,29 +1069,33 @@ struct ItemMetadataPage {
     SectionCard({ title: '音乐', icon: $r('sys.symbol.music'), showHeaderIcon: true }) {
       Column() {
         if (this.itemType === 'MusicAlbum' || this.itemType === 'Audio') {
-          this.TextAreaRow('专辑艺术家', '每行一位（`AlbumArtists`）；专辑「识别」按它精确匹配',
+          this.TextAreaRow('meta-ta-album-artists', '专辑艺术家',
+            '每行一位（`AlbumArtists`）；专辑「识别」按它精确匹配',
             this.albumArtistsText, '每行一位', (value: string) => {
               this.albumArtistsText = value;
             })
         }
         if (this.itemType !== 'MusicArtist') {
-          this.TextAreaRow('艺术家', '每行一位（`ArtistItems`）；参与演唱/演奏的艺术家',
+          this.TextAreaRow('meta-ta-artists', '艺术家',
+            '每行一位（`ArtistItems`）；参与演唱/演奏的艺术家',
             this.artistsText, '每行一位', (value: string) => {
               this.artistsText = value;
             })
         }
         if (this.itemType === 'Audio' || this.itemType === 'MusicVideo') {
-          this.TextRow('所属专辑', '这一首/这支 MV 归属的专辑（`Album`）；专辑条目请改「名称」',
+          this.TextRow('meta-in-album', '所属专辑',
+            '这一首/这支 MV 归属的专辑（`Album`）；专辑条目请改「名称」',
             this.album, '可选', 'text', (value: string) => {
               this.album = value;
             })
         }
         if (this.itemType === 'Audio') {
-          this.TextRow('音轨号', '专辑内序号（`IndexNumber`）；清空 = 移除',
+          this.TextRow('meta-in-index-number', '音轨号', '专辑内序号（`IndexNumber`）；清空 = 移除',
             this.indexNumber, '例如 3', 'number', (value: string) => {
               this.indexNumber = value;
             })
-          this.TextRow('碟号', '多碟专辑的碟序号（`ParentIndexNumber`）；清空 = 移除',
+          this.TextRow('meta-in-parent-index-number', '碟号',
+            '多碟专辑的碟序号（`ParentIndexNumber`）；清空 = 移除',
             this.parentIndexNumber, '例如 1', 'number', (value: string) => {
               this.parentIndexNumber = value;
             })
@@ -964,20 +1109,23 @@ struct ItemMetadataPage {
   RatingSection() {
     SectionCard({ title: '分级与评分', icon: $r('sys.symbol.star'), showHeaderIcon: true }) {
       Column() {
-        this.SelectRow('官方分级', this.parentalRatings.length > 0
+        this.SelectRow('meta-sel-official-rating', '官方分级', this.parentalRatings.length > 0
           ? '来自服务端的家长分级表' : '服务端没有下发分级表，可改用下面的自定义分级',
           this.parentalRatings, this.officialRating, (value: string) => {
             this.officialRating = value;
           })
-        this.TextRow('自定义分级', '服务端按字符串存（`CustomRating`）', this.customRating, '可选',
+        this.TextRow('meta-in-custom-rating', '自定义分级', '服务端按字符串存（`CustomRating`）',
+          this.customRating, '可选',
           'text', (value: string) => {
             this.customRating = value;
           })
-        this.TextRow('社区评分', '0~10 的分数；清空 = 移除', this.communityRating, '例如 7.8',
+        this.TextRow('meta-in-community-rating', '社区评分', '0~10 的分数；清空 = 移除',
+          this.communityRating, '例如 7.8',
           'decimal', (value: string) => {
             this.communityRating = value;
           })
-        this.TextRow('影评人评分', '0~100 的分数；清空 = 移除', this.criticRating, '例如 60',
+        this.TextRow('meta-in-critic-rating', '影评人评分', '0~100 的分数；清空 = 移除',
+          this.criticRating, '例如 60',
           'number', (value: string) => {
             this.criticRating = value;
           })
@@ -1004,6 +1152,7 @@ struct ItemMetadataPage {
               .fontColor(this.colors().textPrimary)
               .width('100%')
             TextInput({ text: entry.value, placeholder: `例如 ${entry.key} 的 ID` })
+              .id(`meta-extid-${entry.key}`)
               .width('100%')
               .height(ThemeConstants.INPUT_HEIGHT)
               .backgroundColor(this.colors().surfacePressed)
@@ -1012,6 +1161,14 @@ struct ItemMetadataPage {
               .onChange((text: string) => {
                 // 直接改实例字段：`providerEntries` 本身不参与渲染，保存时读的是同一批对象
                 entry.value = text;
+              })
+              .onKeyEvent((event: KeyEvent) => {
+                // 电视上下键链（见 inputChain）：key 为 ASCII 提供方名，可直接作焦点 id
+                const extId: string = `meta-extid-${entry.key}`;
+                if (TvMode.handleInputVerticalNav(this.getUIContext(), event,
+                  this.inputPrev(extId), this.inputNext(extId))) {
+                  event.stopPropagation();
+                }
               })
             if (index < this.providerEntries.length - 1) {
               Divider().color(this.colors().divider).strokeWidth(0.5)
@@ -1036,18 +1193,24 @@ struct ItemMetadataPage {
   LanguageSection() {
     SectionCard({ title: '语言与锁定', icon: $r('sys.symbol.lock'), showHeaderIcon: true }) {
       Column() {
-        this.SelectRow('元数据语言', '抓取元数据时优先使用的语言（三字母码）',
+        this.SelectRow('meta-sel-metadata-language', '元数据语言',
+          '抓取元数据时优先使用的语言（三字母码）',
           this.cultures, this.preferredMetadataLanguage, (value: string) => {
             this.preferredMetadataLanguage = value;
           })
-        this.SelectRow('元数据国家/地区', '影响分级与首播信息（两字母码）',
+        this.SelectRow('meta-sel-metadata-country', '元数据国家/地区', '影响分级与首播信息（两字母码）',
           this.countries, this.preferredMetadataCountryCode, (value: string) => {
             this.preferredMetadataCountryCode = value;
           })
-        this.ToggleRow('锁定条目', '锁定后服务端不再用抓取结果覆盖它（`LockData`）', this.lockData,
-          (value: boolean) => {
+        SettingsToggleRow({
+          title: '锁定条目',
+          subtitle: '锁定后服务端不再用抓取结果覆盖它（`LockData`）',
+          isOn: this.lockData,
+          controlId: 'meta-toggle-lock',
+          onChange: (value: boolean) => {
             this.lockData = value;
-          })
+          }
+        })
         Column({ space: 8 }) {
           Text('锁定的字段')
             .fontSize(ThemeConstants.TITLE_MEDIUM)
@@ -1084,24 +1247,30 @@ struct ItemMetadataPage {
     SectionCard({ title: '识别（远程搜索）', icon: $r('sys.symbol.magnifyingglass'),
       showHeaderIcon: true }) {
       Column() {
-        this.TextRow('搜索名称', this.searchHint(), this.searchTerm,
+        this.TextRow('meta-in-search-term', '搜索名称', this.searchHint(), this.searchTerm,
           this.name, 'text', (value: string) => {
             this.searchTerm = value;
           })
-        this.TextRow('发行年', '填了更准；留空 = 不限', this.searchYear, '可选', 'number',
+        this.TextRow('meta-in-search-year', '发行年', '填了更准；留空 = 不限', this.searchYear,
+          '可选', 'number',
           (value: string) => {
             this.searchYear = value;
           })
-        this.ToggleRow('用当前外部 ID 精确搜索',
-          '按 ID 查比按名字查准得多（改错 ID 后纠正时用）', this.searchByIdentifier,
-          (value: boolean) => {
+        SettingsToggleRow({
+          title: '用当前外部 ID 精确搜索',
+          subtitle: '按 ID 查比按名字查准得多（改错 ID 后纠正时用）',
+          isOn: this.searchByIdentifier,
+          controlId: 'meta-toggle-search-id',
+          onChange: (value: boolean) => {
             this.searchByIdentifier = value;
-          })
+          }
+        })
         Row({ space: 12 }) {
           SecondaryButton({
             label: this.searching ? '搜索中…' : '开始搜索',
             fullWidth: false,
             buttonEnabled: !this.searching,
+            controlId: 'meta-search-go',
             onTap: () => {
               this.search();
             }
@@ -1141,10 +1310,15 @@ struct ItemMetadataPage {
             .width('100%')
             .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,
               bottom: 4 })
-          this.ToggleRow('同时替换图片', this.replaceImagesHint(),
-            this.replaceImagesOnApply, (value: boolean) => {
+          SettingsToggleRow({
+            title: '同时替换图片',
+            subtitle: this.replaceImagesHint(),
+            isOn: this.replaceImagesOnApply,
+            controlId: 'meta-toggle-replace-images',
+            onChange: (value: boolean) => {
               this.replaceImagesOnApply = value;
-            })
+            }
+          })
           ForEach(this.candidates, (candidate: RemoteSearchCandidate) => {
             this.CandidateRow(candidate)
           }, (candidate: RemoteSearchCandidate) => `${candidate.name}-${candidate.raw.length}`)
@@ -1194,6 +1368,7 @@ struct ItemMetadataPage {
       .layoutWeight(1)
       TextButton({
         label: '应用',
+        controlId: `meta-apply-${candidate.name}`,
         onTap: () => {
           this.askApply(candidate);
         }
@@ -1237,21 +1412,33 @@ struct ItemMetadataPage {
         .width('100%')
         .padding(ThemeConstants.PAGE_PADDING)
 
-        this.ToggleRow('替换全部元数据', '仅在「完全刷新」下生效：会覆盖你手改过的字段',
-          this.replaceAllMetadata, (value: boolean) => {
+        SettingsToggleRow({
+          title: '替换全部元数据',
+          subtitle: '仅在「完全刷新」下生效：会覆盖你手改过的字段',
+          isOn: this.replaceAllMetadata,
+          controlId: 'meta-toggle-replace-all-meta',
+          onChange: (value: boolean) => {
             this.replaceAllMetadata = value;
-          })
-        this.ToggleRow('替换全部图片', '仅在「完全刷新」下生效：会删除并重新抓取图片',
-          this.replaceAllImages, (value: boolean) => {
+          }
+        })
+        SettingsToggleRow({
+          title: '替换全部图片',
+          subtitle: '仅在「完全刷新」下生效：会删除并重新抓取图片',
+          isOn: this.replaceAllImages,
+          controlId: 'meta-toggle-replace-all-images',
+          onChange: (value: boolean) => {
             this.replaceAllImages = value;
-          })
+          }
+        })
         Row({ space: 12 }) {
           SecondaryButton({
             label: this.refreshing ? '已请求…' : '刷新这个条目',
             fullWidth: false,
             buttonEnabled: !this.refreshing,
+            controlId: 'meta-refresh',
             onTap: () => {
               if (this.refreshMode === 'FullRefresh' && this.replaceAllMetadata) {
+                this.confirmReturnId = 'meta-refresh';
                 this.confirmKind = 'refreshFull';
               } else {
                 this.refresh();
@@ -1300,6 +1487,7 @@ struct ItemMetadataPage {
             TextButton({
               label: '删除',
               tone: 'danger',
+              controlId: `meta-delete-${image.type}-${image.index}`,
               onTap: () => {
                 this.askDeleteImage(image);
               }
@@ -1311,11 +1499,13 @@ struct ItemMetadataPage {
         }, (image: ItemImage) => `${image.type}-${image.index}-${image.url}`)
 
         Divider().color(this.colors().divider).strokeWidth(0.5)
-        this.SelectRow('图片类型', '「海报」就是 Primary', this.imageTypeOptions(), this.coverType,
+        this.SelectRow('meta-sel-cover-type', '图片类型', '「海报」就是 Primary',
+          this.imageTypeOptions(), this.coverType,
           (value: string) => {
             this.coverType = value.length > 0 ? value : 'Primary';
           })
-        this.TextRow('从地址添加', '由**服务器**去抓取这个地址的图片并保存', this.coverUrl,
+        this.TextRow('meta-in-cover-url', '从地址添加',
+          '由**服务器**去抓取这个地址的图片并保存', this.coverUrl,
           'https://…', 'text', (value: string) => {
             this.coverUrl = value;
           })
@@ -1324,6 +1514,7 @@ struct ItemMetadataPage {
             label: this.coverBusy ? '处理中…' : '抓取并设为封面',
             fullWidth: false,
             buttonEnabled: !this.coverBusy,
+            controlId: 'meta-cover-fetch',
             onTap: () => {
               this.setCoverFromUrl();
             }
@@ -1364,8 +1555,7 @@ struct ItemMetadataPage {
           TextButton({
             label: '取消',
             onTap: () => {
-              this.confirmKind = '';
-              this.pendingCandidate = null;
+              this.closeConfirm();
             }
           })
           Button(confirmLabel)
@@ -1373,8 +1563,35 @@ struct ItemMetadataPage {
             .padding({ left: 16, right: 16 })
             .backgroundColor(this.colors().brandPrimary)
             .fontColor(this.colors().onBrand)
+            .id('meta-confirm')
+            .focusable(true)
+            .stateStyles({
+              // 焦点环只在**真正聚焦**时画：无条件描边会让电视上每个控件都常挂一圈框
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusKey === 'meta-confirm' ? TvMode.focusRingWidth() : 0,
+        color: this.colors().textPrimary,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusKey = 'meta-confirm';
+      })
+      .onBlur(() => {
+        if (this.focusKey === 'meta-confirm') {
+          this.focusKey = '';
+        }
+      })
+            .onAppear(() => {
+              TvMode.requestFocus(this.getUIContext(), 'meta-confirm');
+            })
             .onClick(() => {
               onConfirm();
+            })
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => { onConfirm(); })) {
+                event.stopPropagation();
+              }
             })
         }
         .width('100%')
@@ -1392,9 +1609,10 @@ struct ItemMetadataPage {
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
     .backgroundColor(this.colors().scrim)
+    // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
+    .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
     .onClick(() => {
-      this.confirmKind = '';
-      this.pendingCandidate = null;
+      this.closeConfirm();
     })
   }
 
@@ -1481,6 +1699,7 @@ struct ItemMetadataPage {
             PrimaryButton({
               label: this.saving ? '保存中…' : '保存',
               buttonEnabled: !this.saving,
+              controlId: 'meta-save',
               onTap: () => {
                 this.save();
               }
@@ -1510,7 +1729,7 @@ struct ItemMetadataPage {
         this.ConfirmOverlay('完全刷新并替换元数据',
           '「完全刷新」+「替换全部元数据」会重新抓取并覆盖当前所有字段，包括你手改过的内容。',
           '继续', () => {
-            this.confirmKind = '';
+            this.closeConfirm();
             this.refresh();
           })
       }

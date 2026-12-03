@@ -22,7 +22,13 @@ struct ContinueWatchingPage {
   @State private loadingMore: boolean = false;
   @State private footerTriggered: boolean = false;
   @State private viewMode: string = 'grid';
+  /** 从压栈页返回时自增，让卡片列表把焦点还回上次落点（见 MediaCollectionView.restoreTick） */
+  @State private restoreTick: number = 0;
   private readonly pageSize: number = ThemeConstants.PAGE_SIZE;
+
+  onPageShow(): void {
+    this.restoreTick++;
+  }
 
   aboutToAppear(): void {
     this.loadPage(false);
@@ -94,6 +100,7 @@ struct ContinueWatchingPage {
   build() {
     Column() {
       PageHeader({
+        backControlId: 'cw-header-back',
         title: '继续观看',
         onBack: () => { router.back(); }
       })
@@ -111,10 +118,13 @@ struct ContinueWatchingPage {
         }
       } else {
         MediaCollectionView({
+            escapeUpTargetId: 'cw-header-back',
           items: $items,
           viewMode: this.viewMode,
           loadingMore: this.loadingMore,
           hasMore: this.hasMore,
+          focusFirst: true,
+          restoreTick: this.restoreTick,
           // 本页的条目都带观看进度：封面上给一个"继续播放"快捷按钮
           quickPlay: true,
           onQuickPlay: (item: MediaItem) => { this.continuePlay(item); },

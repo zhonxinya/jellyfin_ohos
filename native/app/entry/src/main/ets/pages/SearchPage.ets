@@ -3,6 +3,7 @@ import { JellyfinNative, NativeResult } from '../plugins/JellyfinNative';
 import { JsonUtil } from '../common/JsonUtil';
 import { UiState } from '../common/UiState';
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { MediaItem } from '../models/MediaItem';
 import { MediaItemMenu } from '../common/MediaItemMenu';
@@ -43,10 +44,22 @@ const kTypeValues: string[] = ['', 'Movie', 'Series', 'Episode',
  * 另外两处修正：点搜索建议**直达该条目**（原来是把建议名当关键词再搜一遍）；
  * `aboutToDisappear` 里清掉防抖定时器（原来离开页面后仍可能触发一次搜索）。
  */
+/** 草稿 key（存 AppViewModel 单例，见其注释） */
+const DRAFT_KEYWORD: string = 'search.keyword';
+
 @Entry
 @Component
 struct SearchPage {
+
+  @State private focusKey: string = '';
   @State private query: string = '';
+  /**
+   * 实时输入值（普通成员，不触发重建）。
+   * 与 `query` 的分工：`keyword` 跟着键盘走，`query` 只在提交搜索/清空时更新。
+   * 输入过程若写 @State 会重建 TextInput，IME 会话中重建会让引擎侧 onSubmit
+   * 回调悬空 → 按回车必崩（dropbox tombstone，见 LoginPage 同类注释）。
+   */
+  /** 草稿 key：搜索关键词（存 AppViewModel 单例，见其注释） */
   @State private status: string = UiState.INITIAL;
   @State private errorMsg: string = '';
   @State private items: MediaItem[] = [];
@@ -62,8 +75,14 @@ struct SearchPage {
   private parentId: string = '';
   @State private scopeTitle: string = '';
   @State private totalCount: number = -1;
+  /** 从压栈页返回时自增，让卡片列表把焦点还回上次落点（见 MediaCollectionView.restoreTick） */
+  @State private restoreTick: number = 0;
   private debounceId: number = -1;
   private readonly pageSize: number = ThemeConstants.PAGE_SIZE;
+
+  onPageShow(): void {
+    this.restoreTick++;
+  }
 
   aboutToAppear(): void {
     const params: Record<string, Object> = router.getParams() as Record<string, Object>;
@@ -142,7 +161,9 @@ struct SearchPage {
   }
 
   private scheduleSearch(value: string): void {
-    this.query = value;
+    // 只更新普通成员：输入过程不写 @State，避免重建 TextInput
+    // （IME 会话中重建会让引擎侧 onSubmit 回调悬空，回车必崩，见 LoginPage 注释）
+    AppViewModel.getInstance().setDraft(DRAFT_KEYWORD, value);
     if (this.debounceId >= 0) {
       clearTimeout(this.debounceId);
       this.debounceId = -1;
@@ -159,6 +180,7 @@ struct SearchPage {
   }
 
   private clearQuery(): void {
+    AppViewModel.getInstance().setDraft(DRAFT_KEYWORD, '');
     this.query = '';
     this.hintItems = [];
     this.items = [];
@@ -168,7 +190,8 @@ struct SearchPage {
 
   private async loadHints(): Promise<void> {
     // 建议也跟随搜索范围/类型筛选：否则会出现"库里搜不到、建议里却有"的不一致
-    const raw: string = await JellyfinNative.searchHints(this.query.trim(), 6, this.parentId,
+    const raw: string = await JellyfinNative.searchHints(
+      AppViewModel.getInstance().getDraft(DRAFT_KEYWORD).trim(), 6, this.parentId,
       this.currentTypes());
     const result: NativeResult = JellyfinNative.parseResult(raw);
     if (!result.ok || result.data === null) {
@@ -289,6 +312,8 @@ struct SearchPage {
             ChipButton({
               label: label,
               selected: this.typeIndex === index,
+              // 电视输入框的 DOWN 落点（见 SearchBar.downId）
+              controlId: index === 0 ? 'search-first-chip' : '',
               onTap: () => {
                 this.onTypeTap(index);
               }
@@ -328,7 +353,8 @@ struct SearchPage {
 
         Flex({ wrap: FlexWrap.Wrap }) {
           ForEach(this.history, (term: string) => {
-            Row() {
+            // 根用 `Button`：容器 `.focusable(true)` 在本平台登记不进焦点树
+            Button({ type: ButtonType.Normal, stateEffect: false }) {
               Text(term)
                 .fontSize(ThemeConstants.META_MEDIUM)
                 .fontColor(this.colors().textPrimary)
@@ -339,15 +365,40 @@ struct SearchPage {
             .margin({ right: 8, bottom: 8 })
             .backgroundColor(this.colors().cardBackground)
             .borderRadius(ThemeConstants.CHIP_RADIUS)
+            // 可聚焦：搜索历史也要能用遥控器选中
+            .focusable(true)
             .stateStyles({
               pressed: {
                 .backgroundColor(this.colors().chipBackgroundPressed)
+              }
+            })
+            .border({
+              width: this.focusKey === `history-${term}` ? TvMode.focusRingWidth() : 0,
+              color: this.colors().brandPrimary,
+              radius: ThemeConstants.CHIP_RADIUS
+            })
+            .onFocus(() => {
+              this.focusKey = `history-${term}`;
+            })
+            .onBlur(() => {
+              if (this.focusKey === `history-${term}`) {
+                this.focusKey = '';
               }
             })
             .onClick(() => {
               this.query = term;
               this.hintItems = [];
               this.runSearch(false);
+            })
+            // 遥控器确定键（ArkUI-X 不会把 DPAD_CENTER 交给 onClick）
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => {
+                this.query = term;
+                this.hintItems = [];
+                this.runSearch(false);
+              })) {
+                event.stopPropagation();
+              }
             })
           }, (term: string) => term)
         }
@@ -366,10 +417,18 @@ struct SearchPage {
         placeholder: $r('app.string.search_hint'),
         keyword: this.query,
         showClear: true,
+        inputId: 'search-input',
+        submitId: 'search-submit',
+        // 电视上软键盘「完成」后把光标交回搜索按钮（输入框会吞方向键）
+        nextId: 'search-submit',
+        // 输入框里按 DOWN 走到类型筛选第一个 chip（否则遥控器进了输入框就出不去）
+        downId: 'search-first-chip',
         onChange: (value: string) => {
           this.scheduleSearch(value);
         },
         onSearch: () => {
+          // 提交时才同步 query（此时 IME 会话已结束，重建安全）
+          this.query = AppViewModel.getInstance().getDraft(DRAFT_KEYWORD);
           this.hintItems = [];
           this.runSearch(false);
         },
@@ -386,7 +445,11 @@ struct SearchPage {
         Column() {
           EmptyState({
             message: '搜索你的媒体库',
-            detail: '输入片名、演员或剧集名称，回车即可搜索',
+            // 电视遥控器上没有「回车」键：原来对电视用户说"回车即可搜索"，
+            // 等于让他去按一个不存在的键（v1001082 TCL 走查结论）
+            detail: TvMode.isTv()
+              ? '输入片名、演员或剧集名称，按遥控器「确定」键搜索'
+              : '输入片名、演员或剧集名称，回车即可搜索',
             icon: $r('sys.symbol.magnifyingglass')
           })
           this.HistoryBlock()
@@ -430,10 +493,13 @@ struct SearchPage {
         .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING, bottom: 8 })
 
         MediaCollectionView({
+            // 首行卡片 UP 逃逸到搜索输入框（引擎方向键被 Refresh 边界挡住）
+            escapeUpTargetId: 'search-input',
           items: $items,
           viewMode: this.viewMode,
           loadingMore: this.loadingMore,
           hasMore: this.hasMore,
+          restoreTick: this.restoreTick,
           onItemTap: (item: MediaItem) => {
             router.pushUrl({ url: 'pages/DetailPage', params: { itemId: item.id } });
           },
@@ -461,16 +527,20 @@ struct SearchPage {
     List() {
       ForEach(this.hintItems, (hint: MediaItem) => {
         ListItem() {
-          Row() {
-            Text(hint.displayTitle())
-              .fontSize(ThemeConstants.BODY_MEDIUM)
-              .fontColor(this.colors().textPrimary)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            Text(hint.typeLabel())
-              .fontSize(ThemeConstants.META_SMALL)
-              .fontColor(this.colors().textTertiary)
+          // 根用 `Button`：容器 `.focusable(true)` 在本平台登记不进焦点树
+          Button({ type: ButtonType.Normal, stateEffect: false }) {
+            Row() {
+              Text(hint.displayTitle())
+                .fontSize(ThemeConstants.BODY_MEDIUM)
+                .fontColor(this.colors().textPrimary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              Text(hint.typeLabel())
+                .fontSize(ThemeConstants.META_SMALL)
+                .fontColor(this.colors().textTertiary)
+            }
+            .width('100%')
           }
           .width('100%')
           .padding({
@@ -480,15 +550,39 @@ struct SearchPage {
             bottom: 12
           })
           .backgroundColor(this.colors().cardBackground)
+          // 可聚焦：搜索建议要能用遥控器选中
+          .focusable(true)
           .stateStyles({
             pressed: {
               .backgroundColor(this.colors().surfacePressed)
+            }
+          })
+          .border({
+            width: this.focusKey === `hint-${hint.id}` ? TvMode.focusRingWidth() : 0,
+            color: this.colors().brandPrimary,
+            radius: 8
+          })
+          .onFocus(() => {
+            this.focusKey = `hint-${hint.id}`;
+          })
+          .onBlur(() => {
+            if (this.focusKey === `hint-${hint.id}`) {
+              this.focusKey = '';
             }
           })
           .onClick(() => {
             // 直达条目：原实现把建议名当关键词再搜一次，用户得多点一步才能进详情
             this.rememberQuery(hint.name);
             router.pushUrl({ url: 'pages/DetailPage', params: { itemId: hint.id } });
+          })
+          // 遥控器确定键（ArkUI-X 不会把 DPAD_CENTER 交给 onClick）
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => {
+              this.rememberQuery(hint.name);
+              router.pushUrl({ url: 'pages/DetailPage', params: { itemId: hint.id } });
+            })) {
+              event.stopPropagation();
+            }
           })
         }
       }, (hint: MediaItem) => hint.id)
@@ -516,5 +610,9 @@ struct SearchPage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.colors().pageBackground)
+    // 电视上没有触摸：进页面先把光标放到搜索框（要输入就该弹键盘，而不是让方向键失效）
+    .onAppear(() => {
+      TvMode.requestFocus(this.getUIContext(), 'search-input');
+    })
   }
 }

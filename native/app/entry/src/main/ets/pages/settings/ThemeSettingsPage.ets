@@ -4,6 +4,8 @@ import { SessionStore } from '../../services/SessionStore';
 import { AppViewModel } from '../../viewmodel/AppViewModel';
 import { ThemeColors, ThemeConstants } from '../../common/ThemeConstants';
 import { PageHeader } from '../../components/PageHeader';
+import { SettingRadioRow } from '../../components/SettingRadioRow';
+import { TvMode } from '../../common/TvMode';
 import { JsonUtil } from '../../common/JsonUtil';
 
 /**
@@ -87,48 +89,28 @@ export struct ThemeSettingsPage {
     persistPreference('accent', value);
   }
 
-  /** Flutter RadioListTile：dense、contentPadding h16、选中项强调 */
-  @Builder
-  RadioRow(selected: boolean, title: string, subtitle: string, onTap: () => void) {
-    Row({ space: 16 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        Circle()
-          .width(20)
-          .height(20)
-          .fill(Color.Transparent)
-          .stroke(this.selectedStroke(selected))
-          .strokeWidth(2)
-        if (selected) {
-          Circle()
-            .width(10)
-            .height(10)
-            .fill(this.colors().brandPrimary)
-        }
-      }
-      .width(40)
-      .height(40)
-      Column({ space: 2 }) {
-        Text(title)
-          .fontSize(ThemeConstants.BODY_MEDIUM)
-          .fontColor(this.colors().textPrimary)
-        if (subtitle.length > 0) {
-          Text(subtitle)
-            .fontSize(ThemeConstants.LABEL_SMALL)
-            .fontColor(this.colors().textSecondary)
-        }
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-    }
-    .width('100%')
-    .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-    .onClick(() => {
-      onTap();
-    })
+  /**
+   * 选中后行会被重建（ForEach 的 key 带选中态，见下方），旧焦点节点随旧行销毁，
+   * 电视上焦点会掉回「返回」。重建完成后把焦点还给新行。
+   */
+  private refocusRow(id: string): void {
+    setTimeout(() => {
+      TvMode.requestFocus(this.getUIContext(), id);
+    }, 120);
   }
 
-  private selectedStroke(selected: boolean): ResourceColor {
-    return selected ? this.colors().brandPrimary : this.colors().textSecondary;
+  /** Flutter RadioListTile：dense、contentPadding h16、选中项强调 */
+  @Builder
+  RadioRow(selected: boolean, title: string, subtitle: string, controlId: string,
+    onTap: () => void) {
+    // 单选行统一走 SettingRadioRow：本平台 Row 根节点进不了焦点树，遥控器选不中
+    SettingRadioRow({
+      selected: selected,
+      title: title,
+      subtitle: subtitle,
+      controlId: controlId,
+      onTap: onTap
+    })
   }
 
   /** Flutter _SectionHeader：icon18 primary + 14 bold 标题 + 12 副标题 */
@@ -175,10 +157,13 @@ export struct ThemeSettingsPage {
             this.SectionHead($r('sys.symbol.paintpalette'), '\u5916\u89c2\u6a21\u5f0f', '\u9009\u62e9\u5e94\u7528\u7684\u6574\u4f53\u4eae\u5ea6\u98ce\u683c')
             Column() {
               ForEach(MODE_OPTIONS, (mode: ThemeOption) => {
-                this.RadioRow(this.themeMode === mode.value, mode.label, mode.subtitle, () => {
-                  this.selectMode(mode.value);
-                })
-              }, (mode: ThemeOption) => mode.value)
+                this.RadioRow(this.themeMode === mode.value, mode.label, mode.subtitle,
+                  `theme-mode-${mode.value}`, () => {
+                    this.selectMode(mode.value);
+                    this.refocusRow(`theme-mode-${mode.value}`);
+                  })
+                // key 里带选中态：ForEach 同一 key 不会重跑 item 构建，选中态永远画不出来
+              }, (mode: ThemeOption) => `${mode.value}-${this.themeMode === mode.value}`)
             }
             .width('100%')
             .backgroundColor(this.colors().cardBackground)
@@ -190,10 +175,12 @@ export struct ThemeSettingsPage {
             Column() {
               ForEach(ACCENT_OPTIONS, (accent: AccentOption) => {
                 this.RadioRow(this.accent === accent.value, accent.label,
-                  this.accent === accent.value ? '\u5df2\u9009\u62e9' : '', () => {
+                  this.accent === accent.value ? '\u5df2\u9009\u62e9' : '',
+                  `theme-accent-${accent.value}`, () => {
                     this.selectAccent(accent.value);
+                    this.refocusRow(`theme-accent-${accent.value}`);
                   })
-              }, (accent: AccentOption) => accent.value)
+              }, (accent: AccentOption) => `${accent.value}-${this.accent === accent.value}`)
             }
             .width('100%')
             .backgroundColor(this.colors().cardBackground)

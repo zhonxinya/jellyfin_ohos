@@ -8,6 +8,11 @@ import { PageHeader } from '../../components/PageHeader';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
 import { TimeFormat } from '../../common/TimeFormat';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SecondaryButton } from '../../components/SecondaryButton';
+import { DangerButton } from '../../components/DangerButton';
+import { ChipButton } from '../../components/ChipButton';
+import { TvMode } from '../../common/TvMode';
 
 interface TaskInfo {
   id: string;
@@ -100,6 +105,22 @@ struct TasksPage {
     return AppViewModel.getInstance().colors();
   }
 
+  /** 弹层关闭后光标回哪（先去设成触发确认的那张卡片） */
+  private focusReturnId: string = '';
+
+  private refocus(id: string = ''): void {
+    const target: string = id.length > 0 ? id : this.focusReturnId;
+    if (target.length > 0) {
+      TvMode.requestFocusRetry(target);
+    }
+  }
+
+  private closeStop(): void {
+    this.showStopConfirm = false;
+    // 弹层节点随 if 卸载，焦点不会自己回来
+    this.refocus();
+  }
+
   aboutToAppear(): void {
     this.reload();
   }
@@ -130,6 +151,7 @@ struct TasksPage {
 
   private async startTask(task: TaskInfo): Promise<void> {
     if (this.actionBusy || task.id.length === 0) return;
+    this.focusReturnId = `task-card-${task.id}`;
     this.actionBusy = true;
     this.actionMessage = '';
     const path: string = `/ScheduledTasks/Running/${encodeURIComponent(task.id)}`;
@@ -141,11 +163,13 @@ struct TasksPage {
     }
     this.actionMessage = `任务“${task.name}”已启动`;
     this.reload();
+    this.refocus();
   }
 
   private requestStop(task: TaskInfo): void {
     if (this.actionBusy || task.id.length === 0) return;
     this.pendingTask = task;
+    this.focusReturnId = `task-card-${task.id}`;
     this.showStopConfirm = true;
   }
 
@@ -159,11 +183,13 @@ struct TasksPage {
     this.actionBusy = false;
     if (message.length > 0) {
       this.actionMessage = message;
+      this.refocus();
       return;
     }
     this.actionMessage = `任务“${this.pendingTask.name}”已停止`;
     this.pendingTask = emptyTask();
     this.reload();
+    this.refocus();
   }
 
   @Builder
@@ -194,25 +220,23 @@ struct TasksPage {
       .layoutWeight(1)
       Row({ space: 6 }) {
         if (task.state === 'Running' || task.state === 'Cancelling') {
-          Button('停止')
-            .height(36)
-            .padding({ left: 12, right: 12 })
-            .backgroundColor(this.colors().errorLight)
-            .fontColor(this.colors().onBrand)
-            .enabled(!this.actionBusy && task.state === 'Running')
-            .onClick(() => {
+          ChipButton({
+            label: this.actionBusy ? '处理中...' : '停止',
+            tone: 'danger',
+            controlId: `task-card-${task.id}`,
+            onTap: () => {
               this.requestStop(task);
-            })
+            }
+          })
         } else {
-          Button('启动')
-            .height(36)
-            .padding({ left: 12, right: 12 })
-            .backgroundColor(this.colors().brandPrimary)
-            .fontColor(this.colors().onBrand)
-            .enabled(!this.actionBusy)
-            .onClick(() => {
+          ChipButton({
+            label: this.actionBusy ? '处理中...' : '启动',
+            selected: true,
+            controlId: `task-card-${task.id}`,
+            onTap: () => {
               this.startTask(task);
-            })
+            }
+          })
         }
       }
     }
@@ -220,6 +244,15 @@ struct TasksPage {
     .padding(14)
     .backgroundColor(this.colors().cardBackground)
     .borderRadius(10)
+  }
+
+  /** 电视返回键：先关弹层，再让路由出栈。 */
+  onBackPress(): boolean {
+    if (this.showStopConfirm) {
+      this.closeStop();
+      return true;
+    }
+    return false;
   }
 
   build() {
@@ -281,21 +314,25 @@ struct TasksPage {
               .fontColor(this.colors().textSecondary)
               .width('100%')
             Row({ space: 8 }) {
-              Button('取消')
-                .layoutWeight(1)
-                .backgroundColor(this.colors().surfacePressed)
-                .fontColor(this.colors().textPrimary)
-                .onClick(() => {
-                  this.showStopConfirm = false;
-                })
-              Button(this.actionBusy ? '处理中...' : '停止')
-                .layoutWeight(1)
-                .backgroundColor(this.colors().errorLight)
-                .fontColor(this.colors().onBrand)
-                .enabled(!this.actionBusy)
-                .onClick(() => {
+              SecondaryButton({
+                label: '取消',
+                fullWidth: false,
+                controlId: 'task-stop-cancel',
+                onTap: () => {
+                  this.closeStop();
+                }
+              })
+              .layoutWeight(1)
+              DangerButton({
+                label: this.actionBusy ? '处理中...' : '停止',
+                fullWidth: false,
+                busy: this.actionBusy,
+                controlId: 'task-stop-submit',
+                onTap: () => {
                   this.stopTask();
-                })
+                }
+              })
+              .layoutWeight(1)
             }
             .width('100%')
           }
@@ -311,8 +348,13 @@ struct TasksPage {
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .backgroundColor(this.colors().scrim)
+        // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
+        .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
+        .onAppear(() => {
+          this.refocus('task-stop-cancel');
+        })
         .onClick(() => {
-          this.showStopConfirm = false;
+          this.closeStop();
         })
       }
     }

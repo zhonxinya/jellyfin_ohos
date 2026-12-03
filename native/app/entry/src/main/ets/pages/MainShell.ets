@@ -1,11 +1,15 @@
 import router from '@ohos.router';
 import window from '@ohos.window';
+import promptAction from '@ohos.promptAction';
 import common from '@ohos.app.ability.common';
 import { WindowFullscreen, FullscreenResult } from '../common/WindowFullscreen';
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { MusicPlayback, MusicPlaybackState } from '../common/MusicPlayback';
 import { AppIconButton } from '../components/AppIconButton';
+import { ShellTab } from '../components/ShellTab';
+import { ShellDrawerItem } from '../components/ShellDrawerItem';
 import { AppTopBar } from '../components/AppTopBar';
 import { JellyfinImage } from '../components/JellyfinImage';
 import { HomePage } from './HomePage';
@@ -41,6 +45,14 @@ const kTopInsetKey: string = 'shellTopInsetVp';
 @Component
 struct MainShell {
   @State private shellTabIndex: number = 0;
+  /**
+   * 当前获得焦点的页签下标（-1 表示页签行没有焦点）。
+   *
+   * 为什么不用 `stateStyles.focused`：ArkUI-X 的 Android 适配层上它**只加不清** ——
+   * 实测媒体库栅格里会同时亮起三四张卡的描边，页签行同理（两个页签同时带框）。
+   * 焦点环改由 `onFocus`/`onBlur` 驱动一个显式状态位，什么时候画、什么时候擦都可控。
+   */
+  @State private focusedTabIndex: number = -1;
   @State private themeTick: number = 0;
   @State private drawerOpen: boolean = false;
   /**
@@ -90,6 +102,8 @@ struct MainShell {
   @State private miniArtist: string = '';
   @State private miniCover: string = '';
   @State private miniPlaying: boolean = false;
+  /** 迷你条信息区是否持有遥控器焦点（显式状态驱动焦点环，见类内说明） */
+  @State private miniInfoFocused: boolean = false;
   private miniTimer: number = -1;
 
   aboutToAppear(): void {
@@ -134,6 +148,33 @@ struct MainShell {
     this.applyChromeForTab(this.shellTabIndex);
     // 系统栏刚被还回来（播放页/别的沉浸式页面退出）：底色必须按本页主题重新染一次
     WindowFullscreen.styleNavigationBarWith(this.windowRef, this.colors().cardBackground);
+    // 从压栈页面返回时焦点节点已随原页面销毁：重新给外壳一个焦点锚点
+    this.requestShellFocus();
+  }
+
+  /** 上一次按返回键的时刻（0=没按过）；双击返回退出用 */
+  private lastBackAt: number = 0;
+
+  /**
+   * 外壳根页面的返回键语义（电视）：
+   * 1. 抽屉开着 → 先收抽屉（此前 BACK 会**直接退出应用**，误按一次就退到桌面）；
+   * 2. 否则 2 秒内再按一次才退出，第一次给 toast 提示 —— 电视遥控器误触返回键很常见，
+   *    直接退应用对用户是"应用崩了"的体感。
+   * 返回 true = 本次消费掉，不交给系统退出。
+   */
+  onBackPress(): boolean {
+    if (this.drawerOpen) {
+      this.closeDrawer();
+      return true;
+    }
+    const now: number = Date.now();
+    if (now - this.lastBackAt < 2000) {
+      // 放行：系统执行退出
+      return false;
+    }
+    this.lastBackAt = now;
+    promptAction.showToast({ message: '再按一次返回键退出', duration: 1500 });
+    return true;
   }
 
   /**
@@ -270,6 +311,116 @@ struct MainShell {
   }
 
   /**
+   * 电视上把光标放回当前页签：抽屉关闭、页面首次进入时都要有个确定的落点。
+   *
+   * **必须延后一帧**：`onAppear` / `onPageShow` 触发时页签节点还没挂进焦点树，
+   * 立即 `requestFocus(id)` 会静默失败（`getFocusController().requestFocus` 查不到 id 只返回 false，
+   * 不抛异常）。电视实测表现：冷启动、以及从详情页/播放页返回后**没有任何焦点**，
+   * 遥控器方向键与确定键完全无响应，用户只能重启应用。
+   *
+   * 单帧延后仍不够：冷启动时 Surface 与焦点树要建 0.5 秒以上，所以改成**有限次重试**，
+   * 并且一旦页签真正拿到焦点（`onFocus` 回写 `focusedTabIndex`）就立刻收手 ——
+   * 否则重试会把用户已经移到内容区的光标又拽回页签行。
+   */
+  private requestShellFocus(attempt: number = 0): void {
+    const target: string = `shell-tab-${this.shellTabIndex}`;
+    // 第 0 次**同步**申请：实测在本平台上，`onAppear` 里同步申请是有效的（空态页的
+    // 「重试」按钮就是这么做才拿到焦点的），而 `setTimeout` 里的申请会静默落空 ——
+    // 屏上 HUD 实测：连申请六次，`focusControl` 一律返回 false，页签至今 `tab=-1`。
+    if (attempt === 0) {
+      TvMode.logFocus(`请求外壳焦点(同步) -> ${target}`);
+      TvMode.requestFocus(this.getUIContext(), target);
+    } else {
+      setTimeout(() => {
+        if (this.focusedTabIndex >= 0) {
+          return;
+        }
+        TvMode.logFocus(`请求外壳焦点(重试${attempt}) -> ${target}`);
+        TvMode.requestFocus(this.getUIContext(), target);
+        if (attempt < 4) {
+          this.requestShellFocus(attempt + 1);
+        }
+      }, 300);
+    }
+  }
+
+  private closeDrawer(): void {
+    this.closeDrawerParkFocus();
+    this.drawerOpen = false;
+    // 抽屉关闭后原来的焦点节点已被销毁，不重新要焦点的话遥控器会彻底失灵
+    TvMode.setOverlayFocusLock(false);
+    this.requestShellFocus();
+  }
+
+  /**
+   * 关抽屉前把焦点停到活节点上（官方语义：clearFocus 强制移至页面根容器）。
+   *
+   * 为什么必须先停焦点：抽屉行此刻正持有焦点，`drawerOpen = false` 会把它连着
+   * 焦点一起销毁 —— 引擎焦点悬挂在已删除节点上，压栈页面的显式申请会
+   * 「落上即被夺、之后静默失效」（v1001044 真机时间线：卡片 onFocus→onBlur
+   * 紧邻，随后 4 轮重申请全部无声无息且无错误码）。
+   */
+  private closeDrawerParkFocus(): void {
+    try {
+      this.getUIContext().getFocusController().clearFocus();
+    } catch (error) {
+      TvMode.logFocus(`clearFocus 失败：${TvMode.focusErrorMeaning(error)}`);
+    }
+  }
+
+  /**
+   * 打开抽屉：置状态后**立刻**申请首行焦点。
+   *
+   * 为什么不放在抽屉的 onAppear 里：抽屉是条件渲染的，`onAppear` 时机随节点创建，
+   * 数据/动画未稳时申请会落空；这里连续几轮"先 activate 再申请"兜底。
+   *
+   * 为什么 activate 是必须的：v1001035 真机复测确认，**方向键导航（引擎行为）只在
+   * 焦点系统激活后生效** —— 不激活时确定键（组件自处理）可用、方向键全死，
+   * 曾被误判为"`if` 分支节点不进焦点树"。申请是幂等的，多按几次没有副作用。
+   */
+  private openDrawer(): void {
+    // 先上弹层焦点锁：货架数据异步到位时的首卡自动聚焦不得把焦点从抽屉里夺走
+    TvMode.setOverlayFocusLock(true);
+    this.drawerOpen = true;
+    this.requestDrawerFocus(0);
+  }
+
+  private requestDrawerFocus(attempt: number): void {
+    if (!this.drawerOpen || attempt >= 5) {
+      return;
+    }
+    TvMode.requestFocus(this.getUIContext(), 'drawer-first');
+    setTimeout(() => {
+      this.requestDrawerFocus(attempt + 1);
+    }, 180);
+  }
+
+  /** 页签切换的唯一入口：底部页签与抽屉都走这里，避免两处逻辑漂移 */
+  private selectTab(index: number): void {
+    /*
+     * 电视上「设置」不再是 Tabs 的页签，而是独立压栈页。
+     *
+     * 原因见 pages/SettingsRoutePage.ets 的注释：该 TabContent 的焦点域在本平台
+     * 无法被遥控器进入（requestFocus 返回 HIT 但焦点不驻留），而压栈页 + Grid
+     * 是工程里已验证可聚焦的形态。当前页签保持不变，返回后仍停在原页面。
+     */
+    if (index === kSettingsTabIndex && TvMode.isTv()) {
+      router.pushUrl({ url: 'pages/SettingsRoutePage' });
+      return;
+    }
+    this.shellTabIndex = index;
+    if (index === kVideoTabIndex) {
+      // 切到「视频」页：重读短视频媒体库配置（设置页可能刚改过）+ 进入全屏沉浸式
+      this.videoTabTick = this.videoTabTick + 1;
+    }
+    if (index === kSettingsTabIndex) {
+      // 切到「设置」页：让"读本地偏好"的那几行重算（见 settingsTabTick 的说明）
+      this.settingsTabTick = this.settingsTabTick + 1;
+    }
+    this.applyChromeForTab(index);
+  }
+
+  /**
    * 底部「正在播放」迷你条。
    *
    * 为什么需要它：音乐播放已与播放页解耦（离开播放页继续播），没有这条就"看不到、暂停不了、
@@ -284,38 +435,68 @@ struct MainShell {
       Divider()
         .color(this.colors().divider)
         .strokeWidth(0.5)
-      Row({ space: 8 }) {
-        Row({ space: 10 }) {
-          JellyfinImage({
-            url: this.miniCover,
-            imgWidth: 40,
-            imgHeight: 40,
-            cornerRadius: 6,
-            placeholderIcon: 'music'
-          })
-          Column({ space: 2 }) {
-            Text(this.miniTitle)
-              .fontSize(ThemeConstants.META_MEDIUM)
-              .fontColor(this.colors().textPrimary)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%')
-            if (this.miniArtist.length > 0) {
-              Text(this.miniArtist)
-                .fontSize(ThemeConstants.LABEL_SMALL)
-                .fontColor(this.colors().textSecondary)
+      Row({ space: TvMode.sz(8) }) {
+        // 信息区根用 `Button` 而不是 `Row`：可聚焦容器（Row/Column）不登记焦点
+        // （`focusControl.requestFocus` 对它返回 false，遥控器永远落不上去），
+        // 与 `ShellTab` / `ShellDrawerItem` 同一修法；焦点环也改显式状态驱动
+        // （`stateStyles.focused` 在本平台只加不清）。
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          Row({ space: TvMode.sz(10) }) {
+            JellyfinImage({
+              url: this.miniCover,
+              imgWidth: TvMode.sz(40),
+              imgHeight: TvMode.sz(40),
+              cornerRadius: 6,
+              placeholderIcon: 'music'
+            })
+            Column({ space: 2 }) {
+              Text(this.miniTitle)
+                .fontSize(ThemeConstants.META_MEDIUM)
+                .fontColor(this.colors().textPrimary)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
+              if (this.miniArtist.length > 0) {
+                Text(this.miniArtist)
+                  .fontSize(ThemeConstants.LABEL_SMALL)
+                  .fontColor(this.colors().textSecondary)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+              }
             }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
           }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
+          .width('100%')
+          .height('100%')
+          .padding({ left: 4, right: 4 })
         }
         .layoutWeight(1)
         .height('100%')
+        .padding(0)
+        .backgroundColor(this.miniInfoFocused ? this.colors().surfacePressed : Color.Transparent)
+        .border({
+          width: this.miniInfoFocused ? TvMode.focusRingWidth() : 0,
+          color: this.colors().brandPrimary,
+          radius: TvMode.sz(8)
+        })
+        .onFocus(() => {
+          this.miniInfoFocused = true;
+        })
+        .onBlur(() => {
+          this.miniInfoFocused = false;
+        })
         .onClick(() => {
           this.openMusicPlayer();
+        })
+        // 遥控器确定键（ArkUI-X 不会把 DPAD_CENTER 交给 onClick）
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleConfirmKey(event, () => {
+            this.openMusicPlayer();
+          })) {
+            event.stopPropagation();
+          }
         })
 
         AppIconButton({
@@ -345,7 +526,7 @@ struct MainShell {
         })
       }
       .width('100%')
-      .height(64)
+      .height(TvMode.sz(64))
       .padding({ left: ThemeConstants.PAGE_PADDING, right: 4 })
     }
     .width('100%')
@@ -353,75 +534,38 @@ struct MainShell {
   }
 
   /**
-   * 标签项：图标 22fp + 文字 10fp。
-   * 对齐参考项目 tabBuilder：**选中与未选中共用同一个图标**，只靠颜色区分
-   * （选中 `brand_primary`、未选中 `text_secondary`），不再画下划线指示器。
+   * 标签项与抽屉行都已抽成独立组件 `components/ShellTab` / `components/ShellDrawerItem`。
+   *
+   * 为什么不能留在这里当 `@Builder`：ArkUI-X 的 Android 引擎上 `@Builder` 生成的节点
+   * **不会登记进焦点树**（同一个 id 用 `focusControl.requestFocus` 查，build() 根节点返回 true、
+   * `@Builder` 里的页签/抽屉行返回 false），遥控器因此永远没有落点。
+   * 此外可聚焦容器（Row/Column）同样不登记焦点，两者必须都以 `Button` 为根。
    */
-  @Builder
-  TabItem(index: number, icon: Resource, label: ResourceStr) {
-    Column({ space: 4 }) {
-      SymbolGlyph(icon)
-        .fontSize(ThemeConstants.TAB_ICON)
-        .fontColor([this.shellTabIndex === index ? this.colors().brandPrimary : this.colors().textSecondary])
-      Text(label)
-        .fontSize(ThemeConstants.TAB_LABEL)
-        .fontColor(this.shellTabIndex === index ? this.colors().brandPrimary : this.colors().textSecondary)
-    }
-    .layoutWeight(1)
-    .height('100%')
-    .justifyContent(FlexAlign.Center)
-    .onClick(() => {
-      this.shellTabIndex = index;
-      if (index === kVideoTabIndex) {
-        // 切到「视频」页：重读短视频媒体库配置（设置页可能刚改过）+ 进入全屏沉浸式
-        this.videoTabTick = this.videoTabTick + 1;
-      }
-      if (index === kSettingsTabIndex) {
-        // 切到「设置」页：让"读本地偏好"的那几行重算（见 settingsTabTick 的说明）
-        this.settingsTabTick = this.settingsTabTick + 1;
-      }
-      this.applyChromeForTab(index);
-    })
-  }
 
   private openSearch(): void {
-    this.drawerOpen = false;
+    this.closeDrawerKeepFocus();
     router.pushUrl({ url: 'pages/SearchPage' });
   }
 
   private openAdmin(): void {
-    this.drawerOpen = false;
+    this.closeDrawerKeepFocus();
     router.pushUrl({ url: 'pages/admin/AdminHubPage' });
   }
 
   private pushPage(url: string): void {
-    this.drawerOpen = false;
+    this.closeDrawerKeepFocus();
     router.pushUrl({ url: url });
   }
 
-  /** 抽屉行：52vp / 图标 20fp / 标题 16fp，按下态 surface_pressed（对齐参考项目设置行） */
-  @Builder
-  DrawerItem(label: string, icon: Resource, onTap: () => void) {
-    Row({ space: 14 }) {
-      SymbolGlyph(icon)
-        .fontSize(ThemeConstants.ICON_LARGE)
-        .fontColor([this.colors().textSecondary])
-        .width(28)
-      Text(label)
-        .fontSize(ThemeConstants.TITLE_MEDIUM)
-        .fontColor(this.colors().textPrimary)
-        .layoutWeight(1)
-    }
-    .width('100%')
-    .height(52)
-    .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING })
-    .backgroundColor(Color.Transparent)
-    .stateStyles({
-      pressed: {
-        .backgroundColor(this.colors().surfacePressed)
-      }
-    })
-    .onClick(onTap)
+  /**
+   * 抽屉行点了"压栈跳转"类动作时的收尾：抽屉层收起 + 清焦点锁，但不申请外壳焦点
+   * （页面马上整体切换，申请了也没意义）。与 `closeDrawer` 的差别仅在于后者要
+   * 把焦点还给底部页签。
+   */
+  private closeDrawerKeepFocus(): void {
+    this.closeDrawerParkFocus();
+    this.drawerOpen = false;
+    TvMode.setOverlayFocusLock(false);
   }
 
   @Builder
@@ -449,7 +593,7 @@ struct MainShell {
           variant: 'ghost',
           iconSize: 18,
           onTap: () => {
-            this.drawerOpen = false;
+            this.closeDrawer();
           }
         })
       }
@@ -458,35 +602,82 @@ struct MainShell {
       .alignItems(VerticalAlign.Center)
 
       this.DrawerDivider()
-      this.DrawerItem('首页', $r('sys.symbol.square_grid_2x2'), () => {
-        this.drawerOpen = false;
-        this.shellTabIndex = 0;
+      ShellDrawerItem({
+        controlId: 'drawer-first',
+        icon: $r('sys.symbol.square_grid_2x2'),
+        label: '首页',
+        themeTick: this.themeTick,
+        onTap: () => {
+          this.selectTab(0);
+          this.closeDrawer();
+        }
       })
-      this.DrawerItem('媒体库', $r('sys.symbol.rectangle_stack'), () => {
-        this.drawerOpen = false;
-        this.shellTabIndex = 0;
-      })
+      // 原来紧跟一条「媒体库」，与「首页」指向同一个页签（首页本身就是各媒体库的瓦片列表）。
+      // 两个名字、同一个落点，会让人以为点错了没反应 —— 该行已移除。
       this.DrawerDivider()
-      this.DrawerItem('搜索', $r('sys.symbol.magnifyingglass'), () => { this.openSearch(); })
+      ShellDrawerItem({
+        icon: $r('sys.symbol.magnifyingglass'),
+        label: '搜索',
+        themeTick: this.themeTick,
+        onTap: () => {
+          this.openSearch();
+        }
+      })
       // 「视频」（短视频模式）与底部页签同一入口：抽屉里也放一个，长列表里更容易发现
-      this.DrawerItem('视频', $r('sys.symbol.play_circle'), () => {
-        this.drawerOpen = false;
-        this.shellTabIndex = kVideoTabIndex;
+      ShellDrawerItem({
+        icon: $r('sys.symbol.play_circle'),
+        label: '视频',
+        themeTick: this.themeTick,
+        onTap: () => {
+          this.selectTab(kVideoTabIndex);
+          this.closeDrawer();
+        }
       })
       // 「音乐」同上（与底部页签同一入口）
-      this.DrawerItem('音乐', $r('sys.symbol.music'), () => {
-        this.drawerOpen = false;
-        this.shellTabIndex = kMusicTabIndex;
+      ShellDrawerItem({
+        icon: $r('sys.symbol.music'),
+        label: '音乐',
+        themeTick: this.themeTick,
+        onTap: () => {
+          this.selectTab(kMusicTabIndex);
+          this.closeDrawer();
+        }
       })
-      this.DrawerItem('继续观看', $r('sys.symbol.play_circle'), () => { this.pushPage('pages/ContinueWatchingPage'); })
-      this.DrawerItem('播放列表', $r('sys.symbol.list_bullet'), () => { this.pushPage('pages/PlaylistsPage'); })
+      ShellDrawerItem({
+        icon: $r('sys.symbol.play_circle'),
+        label: '继续观看',
+        themeTick: this.themeTick,
+        onTap: () => {
+          this.pushPage('pages/ContinueWatchingPage');
+        }
+      })
+      ShellDrawerItem({
+        icon: $r('sys.symbol.list_bullet'),
+        label: '播放列表',
+        themeTick: this.themeTick,
+        onTap: () => {
+          this.pushPage('pages/PlaylistsPage');
+        }
+      })
       this.DrawerDivider()
       if (AppViewModel.getInstance().isAdmin) {
-        this.DrawerItem('控制台', $r('sys.symbol.gearshape'), () => { this.openAdmin(); })
+        ShellDrawerItem({
+          icon: $r('sys.symbol.gearshape'),
+          label: '控制台',
+          themeTick: this.themeTick,
+          onTap: () => {
+            this.openAdmin();
+          }
+        })
       }
-      this.DrawerItem('设置', $r('sys.symbol.gearshape'), () => {
-        this.drawerOpen = false;
-        this.shellTabIndex = kSettingsTabIndex;
+      ShellDrawerItem({
+        icon: $r('sys.symbol.gearshape'),
+        label: '设置',
+        themeTick: this.themeTick,
+        onTap: () => {
+          this.selectTab(kSettingsTabIndex);
+          this.closeDrawer();
+        }
       })
 
       Blank()
@@ -499,10 +690,149 @@ struct MainShell {
         .width('100%')
         .padding({ left: ThemeConstants.PAGE_PADDING, top: 12, bottom: 16 })
     }
-    .width(280)
+    .width(TvMode.sz(280))
     .height('100%')
     .backgroundColor(this.colors().cardBackground)
-    .shadow({ radius: 18, color: '#66000000', offsetX: 4, offsetY: 0 })
+    .shadow({ radius: 18, color: this.colors().shadowColor, offsetX: 4, offsetY: 0 })
+    // 不做横向滑入过渡（v1001038）：translate 过渡在真机上**偶发渲染残缺** ——
+    // 抽屉打开后只有焦点环碎片上屏，行内容与遮罩全部不画（v1001029 首次实锤并去掉过渡，
+    // v1001035 恢复过渡后 v1001038 复测再次复现，且都发生在"从压栈页返回后开抽屉"的路上）。
+    // 出入场动画只有外层 Row 的整体淡入淡出兜着，观感略生硬但稳定优先。
+  }
+
+  /**
+   * 页签行内容（4 个 ShellTab）。TV 顶部/手机底部两个分支共用同一套页签定义，
+   * 两分支同时只存在一个，controlId 不会冲突。
+   */
+  @Builder
+  TabBarItems() {
+      ShellTab({
+        index: 0, selected: this.shellTabIndex === 0, controlId: 'shell-tab-0',
+        icon: $r('sys.symbol.square_grid_2x2'), label: $r('app.string.tab_home'),
+        themeTick: this.themeTick,
+        onSelect: () => {
+          this.selectTab(0);
+        },
+        onFocused: () => {
+          this.focusedTabIndex = 0;
+        }
+      })
+      ShellTab({
+        index: 1, selected: this.shellTabIndex === 1, controlId: 'shell-tab-1',
+        icon: $r('sys.symbol.play_circle'), label: '视频',
+        themeTick: this.themeTick,
+        onSelect: () => {
+          this.selectTab(1);
+        },
+        onFocused: () => {
+          this.focusedTabIndex = 1;
+        }
+      })
+      ShellTab({
+        index: kMusicTabIndex, selected: this.shellTabIndex === kMusicTabIndex,
+        controlId: `shell-tab-${kMusicTabIndex}`,
+        icon: $r('sys.symbol.music'), label: '音乐',
+        themeTick: this.themeTick,
+        onSelect: () => {
+          this.selectTab(kMusicTabIndex);
+        },
+        onFocused: () => {
+          this.focusedTabIndex = kMusicTabIndex;
+        }
+      })
+      ShellTab({
+        index: kSettingsTabIndex, selected: this.shellTabIndex === kSettingsTabIndex,
+        controlId: `shell-tab-${kSettingsTabIndex}`,
+        icon: $r('sys.symbol.gearshape'), label: $r('app.string.nav_settings'),
+        themeTick: this.themeTick,
+        onSelect: () => {
+          this.selectTab(kSettingsTabIndex);
+        },
+        onFocused: () => {
+          this.focusedTabIndex = kSettingsTabIndex;
+        }
+      })
+  }
+
+  /**
+   * 顶部菜单栏页签的左右移动（紧凑页签的 onMoveTab 回调）：
+   * 引擎对 middle 插槽内同排页签的左右走焦静默失效，改为显式申请相邻页签；
+   * 越界返回 false 交回引擎。只移焦点不切页（与引擎行为一致，确定键才切页）。
+   */
+  private moveTopBarTab(index: number, delta: number): boolean {
+    const target: number = index + delta;
+    if (target < 0 || target > kSettingsTabIndex) {
+      return false;
+    }
+    TvMode.requestFocus(this.getUIContext(), `shell-tab-${target}`);
+    return true;
+  }
+
+  /**
+   * 电视顶部菜单栏里的页签入口（紧凑横排，经 AppTopBar 的 middle 插槽注入）。
+   * 独立页签行已移除 —— 用户要求把功能入口合并进顶部菜单栏行。
+   */
+  @Builder
+  TopBarTabs() {
+    Row({ space: TvMode.sz(4) }) {      ShellTab({
+        index: 0, compact: true, selected: this.shellTabIndex === 0, controlId: 'shell-tab-0',
+        icon: $r('sys.symbol.square_grid_2x2'), label: $r('app.string.tab_home'),
+        themeTick: this.themeTick,
+        onMoveTab: (delta: number): boolean => this.moveTopBarTab(0, delta),
+        onSelect: () => {
+          this.selectTab(0);
+        },
+        onFocused: () => {
+          this.focusedTabIndex = 0;
+        }
+      })
+      ShellTab({
+        index: 1, compact: true, selected: this.shellTabIndex === 1, controlId: 'shell-tab-1',
+        icon: $r('sys.symbol.play_circle'), label: '视频',
+        themeTick: this.themeTick,
+        onMoveTab: (delta: number): boolean => this.moveTopBarTab(1, delta),
+        onSelect: () => {
+          this.selectTab(1);
+        },
+        onFocused: () => {
+          this.focusedTabIndex = 1;
+        }
+      })
+      ShellTab({
+        index: kMusicTabIndex, compact: true, selected: this.shellTabIndex === kMusicTabIndex,
+        controlId: `shell-tab-${kMusicTabIndex}`,
+        icon: $r('sys.symbol.music'), label: '音乐',
+        themeTick: this.themeTick,
+        onMoveTab: (delta: number): boolean => this.moveTopBarTab(kMusicTabIndex, delta),
+        onSelect: () => {
+          this.selectTab(kMusicTabIndex);
+        },
+        onFocused: () => {
+          this.focusedTabIndex = kMusicTabIndex;
+        }
+      })
+      ShellTab({
+        index: kSettingsTabIndex, compact: true, selected: this.shellTabIndex === kSettingsTabIndex,
+        controlId: `shell-tab-${kSettingsTabIndex}`,
+        icon: $r('sys.symbol.gearshape'), label: $r('app.string.nav_settings'),
+        themeTick: this.themeTick,
+        onMoveTab: (delta: number): boolean => this.moveTopBarTab(kSettingsTabIndex, delta),
+        onSelect: () => {
+          this.selectTab(kSettingsTabIndex);
+        },
+        onFocused: () => {
+          this.focusedTabIndex = kSettingsTabIndex;
+        }
+      })
+    }
+    .height('100%')
+    .alignItems(VerticalAlign.Center)
+    // 与左侧 "Jellyfin" 标题留出呼吸位（美化前两者几乎贴在一起，标题看起来像被截断）
+    .padding({ left: TvMode.sz(14) })
+    // 页签挂载即申请：`onAppear` 同步申请是本平台上唯一被验证有效的时机
+    .onAppear(() => {
+      TvMode.requestFocus(this.getUIContext(), `shell-tab-${this.shellTabIndex}`);
+    })
   }
 
   build() {
@@ -514,30 +844,37 @@ struct MainShell {
     Column() {
       Stack() {
         Column() {
-          // 「视频」页不显示外壳顶栏（沉浸式视频流）。
-          //
-          // 为什么：该页的心智是"打开就刷"，顶栏的抽屉/搜索入口在这条动线上用不上，
-          // 而 56vp 的顶栏是从画面里直接扣掉的 —— 竖屏手机上这接近可见高度的 1/10。
-          // 页面自己的浮层工具行已经提供「方向 / 设置」入口，底部页签仍可切换到别的页。
-          if (this.shellTabIndex !== kVideoTabIndex) {
-            AppTopBar({
-              title: 'Jellyfin',
-              showBack: true,
-              backIcon: $r('sys.symbol.list_bullet'),
-              onBackTap: () => {
-                this.drawerOpen = true;
-              },
-              action: () => {
-                this.TopBarActions();
-              }
-            })
+          // 顶栏：电视上它就是**唯一的顶部菜单栏** —— 页签入口（媒体库/视频/音乐/设置）
+          // 经 middle 插槽合并进来（独立页签行已按需求移除）；手机上「视频」页签
+          // 仍隐藏顶栏（沉浸式省高度），页签留在底部。
+          // 视频页主动全屏时整条顶栏收起（Visibility.None，理由见底部页签行注释）。
+          if (TvMode.isTv() || this.shellTabIndex !== kVideoTabIndex) {
+            Row() {
+              AppTopBar({
+                title: 'Jellyfin',
+                showBack: true,
+                backIcon: $r('sys.symbol.list_bullet'),
+                onBackTap: () => {
+                  this.openDrawer();
+                },
+                middle: () => {
+                  this.TopBarTabs();
+                },
+                action: () => {
+                  this.TopBarActions();
+                }
+              })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Top)
+            .visibility(this.videoFullscreen ? Visibility.None : Visibility.Visible)
           }
 
           Tabs({ barPosition: BarPosition.End, index: this.shellTabIndex }) {
             TabContent() {
               HomePage({ themeTick: $themeTick })
             }
-            .tabBar($r('app.string.tab_library'))
+            .tabBar($r('app.string.tab_home'))
 
             // 「视频」页：短视频模式的承载页。内容来自设置里勾选的短视频媒体库（见
             // pages/settings/ShortVideoSettingsPage），因此它既不属于"媒体库浏览"，
@@ -575,34 +912,52 @@ struct MainShell {
           .width('100%')
           .barMode(BarMode.Fixed)
           .barHeight(0)
+          /*
+           * 注意：**不要**给 Tabs 加 `.focusable(false)`。
+           *
+           * 那样确实能阻止 Tabs 自带的"左右键切页签"（在货架最右一张卡按右键会把整个页签切走，
+           * 见下面 onChange 的说明），但副作用更严重：Tabs 退出焦点树后，引擎无法把光标
+           * 从顶栏页签送进 TabContent —— 冷启动后按 DOWN 完全没反应，内容区彻底不可达
+           * （v1001076 TCL 实测，已回退）。
+           *
+           * 当前取舍：保留内容可达，边缘按右键可能跳到相邻页签。根治办法是在各内容组件
+           * 的第一/最后一列消费左右键（与 MediaCard.onUpPressed 同一套做法），见 docs 待办。
+           */
           .onChange((index: number) => {
             this.shellTabIndex = index;
             this.applyChromeForTab(index);
           })
 
-          // 主动全屏时整条页签栏收起（`Tabs` 是 layoutWeight(1)，自然拿到这 56vp）。
-          // 用 `if` 而不是 `opacity(0)`：透明的页签按钮**仍然可点**，
-          // "藏起来却还吃触摸"是本项目已经踩过的一类 bug（见 ShortVideoPage 的工具行说明）。
-          if (!this.videoFullscreen) {
-            // 「正在播放」迷你条：播放与播放页解耦后，用户离开播放页也能看到/控制/回到播放
-            if (this.miniVisible) {
-              this.MiniPlayerBar()
-            }
+          // 「正在播放」迷你条：播放与播放页解耦后，用户离开播放页也能看到/控制/回到播放。
+          // TV 上页签栏在顶部，迷你条落在内容区最底边；手机上仍紧贴底部页签栏上方。
+          if (this.miniVisible && !this.videoFullscreen) {
+            this.MiniPlayerBar()
+          }
+
+          // 手机：页签栏保持在底部（TV 分支见 Tabs 上方）
+          if (!TvMode.isTv()) {
             Row() {
-              this.TabItem(0, $r('sys.symbol.square_grid_2x2'), $r('app.string.tab_library'))
-              this.TabItem(1, $r('sys.symbol.play_circle'), '视频')
-              this.TabItem(kMusicTabIndex, $r('sys.symbol.music'), '音乐')
-              this.TabItem(kSettingsTabIndex, $r('sys.symbol.gearshape'), $r('app.string.nav_settings'))
+              this.TabBarItems()
             }
             .width('100%')
             .height(ThemeConstants.TAB_BAR_HEIGHT)
             .backgroundColor(this.colors().cardBackground)
+            .visibility(this.videoFullscreen ? Visibility.None : Visibility.Visible)
+            .onAppear(() => {
+              TvMode.requestFocus(this.getUIContext(), `shell-tab-${this.shellTabIndex}`);
+            })
           }
         }
         .width('100%')
         .height('100%')
         .backgroundColor(this.colors().pageBackground)
 
+        // 抽屉层条件渲染（`if`）。历史备注：曾改为常驻挂载 + `Visibility.None` 收起
+        // （v1001027~1001034），当时判断"`if` 分支的节点不进焦点树导致方向键不能在行间移动"；
+        // v1001035 真机复测推翻 —— 行间导航失败的真正原因是**焦点系统未激活**
+        // （`activate()` 后方向键导航才生效，见 openDrawer），且常驻挂载会让
+        // **压栈页面的显式焦点申请整体静默失效**（HUD 实测：focusControl 返回 true 但
+        // 焦点不动、focusController 不抛错也不生效），代价过大，故回退条件渲染。
         if (this.drawerOpen) {
           Row() {
             this.NavigationDrawer()
@@ -611,11 +966,13 @@ struct MainShell {
               .height('100%')
               .backgroundColor(this.colors().scrimHeavy)
               .onClick(() => {
-                this.drawerOpen = false;
+                this.closeDrawer();
               })
           }
           .width('100%')
           .height('100%')
+          // 整层（含遮罩）淡入淡出；抽屉自身的横向滑入挂在 NavigationDrawer 上
+          .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
         }
       }
       .width('100%')
@@ -624,6 +981,10 @@ struct MainShell {
     .width('100%')
     .height('100%')
     .backgroundColor(this.colors().cardBackground)
+    // 电视上没有触摸：外壳首次装载后必须先给一个焦点节点，否则方向键与确认键全无响应
+    .onAppear(() => {
+      this.requestShellFocus();
+    })
   }
 
   @Builder

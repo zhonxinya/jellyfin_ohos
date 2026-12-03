@@ -83,6 +83,21 @@ export class MediaItem {
     return Math.min(1, Math.max(0, p));
   }
 
+  /**
+   * 该条目类型是否值得展示社区评分。
+   *
+   * Jellyfin 对**音乐类**条目也会返回 `CommunityRating`（艺术家 8.0、专辑 7.4 之类），
+   * 但那是服务端按播放/收藏等信号推出来的数，跟"这部片子好不好看"完全不是一回事，
+   * 用户看到「艺术家 · 8.0 分」只会困惑这个分数在说什么（v1001083 TCL 实测）。
+   * 播放列表/合集不是作品，同理不展示。
+   */
+  showsCommunityRating(): boolean {
+    // 单集也不展示：服务端只给个别集打了分（三国 E1 有 6.0 分、E2~E5 没有），
+    // 同一排分集卡片里一半带分一半不带，看起来像数据错乱。
+    return this.type !== 'MusicArtist' && this.type !== 'MusicAlbum' &&
+      this.type !== 'Audio' && this.type !== 'Playlist' && this.type !== 'Episode';
+  }
+
   metaLine(): string {
     const parts: string[] = [];
     // 播放列表/合集先给"共 N 项"——这类条目本身没有年份/时长，数量才是用户关心的信息
@@ -92,7 +107,7 @@ export class MediaItem {
     if (this.year.length > 0) {
       parts.push(this.year);
     }
-    if (this.communityRating > 0) {
+    if (this.communityRating > 0 && this.showsCommunityRating()) {
       // 用文字"分"表示评分，不再用 ★ 字符当图标（参考项目里图标一律用系统符号）
       parts.push(`${this.communityRating.toFixed(1)} 分`);
     }
@@ -130,19 +145,70 @@ export class MediaItem {
     if (this.type === 'Episode') {
       return '单集';
     }
+    if (this.type === 'Season') {
+      return '季';
+    }
     if (this.type === 'BoxSet') {
       return '合集';
     }
     if (this.type === 'Playlist') {
       return '播放列表';
     }
-    if (this.type === 'Audio' || this.type === 'MusicAlbum') {
+    if (this.type === 'Audio') {
       return '音乐';
+    }
+    if (this.type === 'MusicAlbum') {
+      return '专辑';
+    }
+    // 音乐页的「艺术家」栅格此前落到兜底分支，卡片右上角直接显示英文枚举
+    // `MusicArtist`（v1001081 TCL 走查发现）
+    if (this.type === 'MusicArtist') {
+      return '艺术家';
+    }
+    if (this.type === 'MusicVideo') {
+      return 'MV';
+    }
+    if (this.type === 'Person') {
+      return '人物';
+    }
+    if (this.type === 'Genre') {
+      return '类型';
+    }
+    if (this.type === 'Studio') {
+      return '制片公司';
+    }
+    if (this.type === 'Video') {
+      return '视频';
+    }
+    if (this.type === 'Trailer') {
+      return '预告片';
+    }
+    if (this.type === 'Photo') {
+      return '照片';
+    }
+    if (this.type === 'PhotoAlbum') {
+      return '相册';
+    }
+    if (this.type === 'Book') {
+      return '图书';
     }
     if (this.isFolder || this.type === 'CollectionFolder' || this.type === 'Folder') {
       return '文件夹';
     }
-    return this.type;
+    /*
+     * 兜底**返回空串**而不是 `this.type`。
+     *
+     * 原来直接回传 Jellyfin 的枚举名（`MusicArtist`、`PhotoAlbum`…），
+     * 原因是类型表不全；但把英文枚举画到封面上，用户只会觉得是乱码/未完成。
+     * 现在交给调用方判断空串 —— 认不出来的类型就是不显示徽标
+     * （调用方条件为 `typeLabel().length > 0`）。
+     */
+    return '';
+  }
+
+  /** 是否有可展示的类型徽标（见 `typeLabel` 末段说明） */
+  hasTypeLabel(): boolean {
+    return this.typeLabel().length > 0;
   }
 
   imageUrl(maxWidth: number = 300, imageType: string = 'Primary'): string {

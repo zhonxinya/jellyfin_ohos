@@ -13,6 +13,7 @@ import { UiState } from '../common/UiState';
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
 import { WindowLayout } from '../common/WindowLayout';
 import { PlayerAspect, PlayerAspectMode, AspectBox, kScaleTypeFitCrop } from '../common/PlayerAspect';
+import { TvMode } from '../common/TvMode';
 import { WindowFullscreen, WindowInsets, PlayerOrientation } from '../common/WindowFullscreen';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { formatSeconds } from '../common/format';
@@ -20,6 +21,7 @@ import { AppIconButton } from '../components/AppIconButton';
 import { PlayerToolButton } from '../components/PlayerToolButton';
 import { EmptyState } from '../components/EmptyState';
 import { PlaybackState } from '../common/PlaybackState';
+import { PlaybackReturnSignal } from '../common/PlaybackReturnSignal';
 import { SubtitleCue, parseSubtitleVtt, subtitleTextAt } from '../common/SubtitleTrack';
 
 /** 控制条自动隐藏延时（毫秒）：给用户留出"看到并点中控件"的时间 */
@@ -242,7 +244,18 @@ function isImageSubtitleCodec(codec: string): boolean {
 @Entry
 @Component
 struct PlayerPage {
+
+  /**
+   * 当前持有遥控器焦点的控件键（`''` = 没有）。
+   *
+   * 与 `DetailPage.focusKey` 同一修法：原先全页共用一个 `focusedRing` 布尔，
+   * 任何一处拿到焦点都会给**所有**可聚焦控件画上边框 —— 音频/字幕面板里
+   * 一整列轨道行会同时亮框（TrackRow 在 ForEach 里，问题被条目数放大）。
+   */
+  @State private focusKey: string = '';
   @State private itemId: string = '';
+  /** 宿主详情页的条目 id（播剧中某一集时=剧 id；电影时为空）。返回信号要用它对上详情页（任务#1565） */
+  private hostSeriesId: string = '';
   @State private title: string = '播放';
   /** 集数/季信息文案：参数解析时一次性算好，不在 build 里调用 getter（见下方稳定性修复说明） */
   @State private typeLabel: string = '';
@@ -254,6 +267,17 @@ struct PlayerPage {
   @State private status: string = UiState.INITIAL;
   /** FFmpeg 软解回放状态：逐帧拉取并用 PixelMap 渲染（硬解不支持的编码走这条路） */
   @State private softPlaying: boolean = false;
+  /**
+   * Android 原生播放层（Java MediaPlayer）是否在用。
+   *
+   * 为什么需要单独一条路径：ArkUI-X 在 Android 上没有可用的原生渲染通路
+   * （XComponent 的 OHNativeWindow 不是标准 ANativeWindow，eglCreateWindowSurface
+   * 直接失败 0x12241），因此 Android 走 Java 侧 MediaPlayer + 独立 SurfaceView，
+   * 见 android-overlay 的 JfVideoLayer.java 与 native 的 androidVideo* 接口。
+   */
+  @State private androidPlaying: boolean = false;
+  /** 原生播放层当前地址（用于判断"是否已经为同一地址起过播放"） */
+  private androidVideoUrl: string = '';
   /**
    * 软解暂停：软解会话没有 pause API，暂停即"停掉拉帧定时器"，
    * 恢复时重新启动定时器继续从当前 pts 拉帧（画面停在最后一帧，符合暂停语义）。
@@ -479,6 +503,19 @@ struct PlayerPage {
   private startPositionMs: number = 0;
   /** 续播只做一次（重开播放/切轨道后不重复 seek 回起点） */
   private resumeApplied: boolean = false;
+  /**
+   * 播放器**最后确认**的真实位置（来自轮询回读，任务#1564）。
+   * 本机对 HLS 的本地 seek 会崩（what=-38），崩溃瞬间 `positionMs` 停在"未落地的
+   * seek 目标"上；重建会话若以它为起点会再次落进同一个坏位置、重试形同虚设。
+   * 崩溃恢复时回退到这里。
+   */
+  private lastConfirmedPositionMs: number = 0;
+  /** 遥控器连按快进/快退的递进步长状态（任务#1559）：上次按键时刻/方向/连按数 */
+  private tvSeekChainTs: number = 0;
+  private tvSeekChainForward: boolean = true;
+  private tvSeekChainCount: number = 0;
+  /** 大步跳转的防抖重建定时器：最后一次按键 500ms 后才真正落位（任务#1559） */
+  private tvSeekRebuildTimerId: number = -1;
   private feedbackTimerId: number = -1;
   private seekBaseMs: number = 0;
   /** 本次手势判定出的方向：'' 未定 / 'seek' 水平 / 'level' 垂直（亮度或音量） */
@@ -587,8 +624,13 @@ struct PlayerPage {
       const optsVal: Object | undefined = params['playbackOptions'];
       const startVal: Object | undefined = params['startPositionMs'];
       const typeVal: Object | undefined = params['itemType'];
+      const seriesVal: Object | undefined = params['seriesId'];
       if (typeof idVal === 'string') {
         this.itemId = idVal;
+      }
+      if (typeof seriesVal === 'string' && seriesVal.length > 0) {
+        // 播剧集中的某一集时宿主详情页的 itemId（剧集场景 itemId=集 id，详情页认的是剧 id）
+        this.hostSeriesId = seriesVal;
       }
       if (typeof typeVal === 'string') {
         this.itemType = typeVal;
@@ -631,7 +673,12 @@ struct PlayerPage {
     this.applyVideoSizeFromStreams();
     this.openPlayer();
     this.timerId = setInterval(() => {
-      if (this.isPlaying) {
+      // 门禁不能用 isPlaying：Android 原生层与软解的 isPlaying 本身就来自轮询结果。
+      // 起播后 1s 内的首次轮询会赶上 Java 侧"尚未 prepared"（state.playing=false），
+      // 若用它做门禁就会把轮询永久 latch 住——实测表现为进度条停在 0:00、
+      // 控件不再自动隐藏、中心键图标停留在"播放"（视频其实一直在放）。
+      // 只要会话还活着就继续轮询，暂停态由轮询结果自己反映。
+      if (this.androidPlaying || this.softPlaying || this.isPlaying) {
         this.refreshState();
       }
     }, 1000);
@@ -686,6 +733,11 @@ struct PlayerPage {
   }
 
   aboutToDisappear(): void {
+    // 告诉详情页：这个条目刚播过，返回后要刷新进度与「已看」标记。
+    // 剧集场景同时登记剧 id：播放页的 itemId 是**集** id，详情页认的是剧 id，
+    // 只 mark 集 id 时「从某集返回剧详情页」永远不会触发重载（任务#1565）。
+    PlaybackReturnSignal.mark(this.itemId);
+    PlaybackReturnSignal.mark(this.hostSeriesId);
     // 页面销毁必须退出画中画：小窗与页面共用同一个 XComponent surface，
     // 页面没了小窗就成了孤儿（系统也会因此报错）
     this.stopPiP();
@@ -710,6 +762,11 @@ struct PlayerPage {
     if (this.rippleTimerId >= 0) {
       clearTimeout(this.rippleTimerId);
       this.rippleTimerId = -1;
+    }
+    // 大步跳转的防抖重建：页面都没了就不该再拉起新会话（任务#1559）
+    if (this.tvSeekRebuildTimerId >= 0) {
+      clearTimeout(this.tvSeekRebuildTimerId);
+      this.tvSeekRebuildTimerId = -1;
     }
     this.stopTouchPollTimer();
     this.releaseWindowOverrides();
@@ -899,6 +956,73 @@ struct PlayerPage {
       })
   }
 
+  /**
+   * 电视「待机焦点」：控制条自动隐藏后，原焦点节点随 `if (showControls)` 一并被卸载，
+   * 遥控器会失去导航起点（表现为按键完全无响应）。这里放一个不可见的锚点接住焦点，
+   * 任意按键先唤回控制条 —— 与手机"点一下画面唤出控制条"等价。
+   *
+   * **必须是「文字标签 Button」，不能用 `Column().focusable(true)`。**
+   * 本平台（ArkUI-X on Android）只把文字标签 Button 登记为焦点目标：容器加
+   * `focusable(true)` 时 `requestFocus` 会"假性成功"但不生效，节点永远不触发 onFocus。
+   * v1001092 TCL 实测（原实现就是 Column）后果为：控制条自动隐藏后按「下/上」不唤出
+   * 控制条、按「确定」不暂停，遥控器除返回键外全部失灵 —— 用户只能退出播放页。
+   */
+  @Builder
+  IdleFocusAnchor() {
+    Button(' ')
+      .width(TvMode.sz(2))
+      .height(TvMode.sz(2))
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .opacity(0.01)
+      .position({ x: 0, y: 0 })
+      .focusable(true)
+      .id('player-idle-anchor')
+      .onAppear(() => {
+        TvMode.requestFocus(this.getUIContext(), 'player-idle-anchor');
+      })
+      .onKeyEvent((event: KeyEvent) => {
+        if (!TvMode.isKeyPress(event)) {
+          return;
+        }
+        // 返回键：控制条隐藏时焦点就停在本锚点上，页面根的 onKeyEvent 是否收到
+        // 依赖事件冒泡（本平台实测并不可靠），这里直接退出，避免用户困在播放页。
+        if (event.keyCode === TvMode.KEY_BACK) {
+          this.flushStop();
+          router.back();
+          event.stopPropagation();
+          return;
+        }
+        if (this.controlsLocked) {
+          // 锁定态：唤出锁提示，焦点由解锁按钮的 onAppear 接走
+          this.showLockBadge();
+          event.stopPropagation();
+          return;
+        }
+        // 控制条隐藏时的遥控器直键（Netflix / YouTube TV 惯例）：
+        // 左右 = ±10s 快进快退（带涟漪反馈，不唤出控制条）；
+        // 确定 = 播放/暂停；其余（含上下）= 唤出控制条。
+        // 控制条显示后本节点随 `if (showControls)` 卸载，左右键自然交还给按钮导航。
+        if (event.keyCode === TvMode.KEY_DPAD_LEFT) {
+          this.tvSeekBy(false);
+          event.stopPropagation();
+          return;
+        }
+        if (event.keyCode === TvMode.KEY_DPAD_RIGHT) {
+          this.tvSeekBy(true);
+          event.stopPropagation();
+          return;
+        }
+        if (event.keyCode === TvMode.KEY_DPAD_CENTER) {
+          this.onPlayPause();
+          event.stopPropagation();
+          return;
+        }
+        this.revealControls();
+        event.stopPropagation();
+      })
+  }
+
   /** 用户主动撤下控制面板（与自动隐藏区分：这个不看是否正在播放） */
   private hideControlsByUser(): void {
     if (this.hideTimerId >= 0) {
@@ -1030,6 +1154,15 @@ struct PlayerPage {
     this.aspectMode = PlayerAspect.next(this.aspectMode);
     this.applyAspectToAvPlayer();
     this.applyAspectToSoftRenderer();
+    /*
+     * Android 原生视频层是**独立的 SurfaceView**（见 JfVideoLayer），不参与 ArkUI 布局：
+     * 改了 `aspectMode` 只是让 XComponent 的盒子变了，原生 SurfaceView 仍停在旧矩形上，
+     * 画面纹丝不动。必须显式把新矩形推下去（`androidVideoControl('rect', …)`）。
+     */
+    if (this.androidVideoUrl.length > 0) {
+      const rect: number[] = this.videoSurfaceRectPx();
+      JellyfinNative.androidVideoControl('rect', rect[0], rect[1], rect[2], rect[3]);
+    }
     const source: string = PlayerAspect.describe(this.videoWidthPx, this.videoHeightPx);
     this.gestureIcon = 'aspect';
     this.gestureFeedback = `${PlayerAspect.label(this.aspectMode)}`
@@ -1399,6 +1532,58 @@ struct PlayerPage {
   }
 
   /**
+   * 遥控器快进/快退（任务#1559）：同向 700ms 内连按递进步长 10s → 30s → 60s。
+   *
+   * 为什么大步跳转不走本地 seek：这台 TCL 的 MediaPlayer 对 HLS 的 seek 要么无声
+   * 忽略、要么 what=-38 打崩会话（#1563 的实测依据）。大步跳改为**最后一次按键
+   * 500ms 后**以目标位置重建会话 —— `openAndroidPlayer` 会把起点注入
+   * PlaybackInfo（StartTimeTicks），服务端 ffmpeg 断点起转、天然落位。
+   * 连按期间只动 `positionMs`（涟漪即时反馈），不落位、不反复拉流。
+   */
+  private tvSeekBy(forward: boolean): void {
+    const now: number = Date.now();
+    if (now - this.tvSeekChainTs <= 700 && this.tvSeekChainForward === forward) {
+      this.tvSeekChainCount += 1;
+    } else {
+      this.tvSeekChainCount = 1;
+    }
+    this.tvSeekChainTs = now;
+    this.tvSeekChainForward = forward;
+    const step: number = this.tvSeekChainCount <= 1 ? kSkipStepMs
+      : (this.tvSeekChainCount <= 3 ? kSkipStepMs * 3 : kSkipStepMs * 6);
+    let target: number = Math.max(0, this.positionMs + (forward ? step : -step));
+    if (this.durationMs > 0) {
+      target = Math.min(target, this.durationMs);
+    }
+    this.positionMs = target;
+    this.showSeekRipple(forward);
+    this.gestureIcon = 'seek';
+    this.lastSeekForward = forward;
+    this.gestureFeedback = `${forward ? '+' : '-'}${Math.round(step / 1000)} 秒`;
+    this.gestureRatio = this.durationMs > 0 ? target / this.durationMs : -1;
+    this.showFeedback = true;
+    this.dismissFeedback();
+    if (this.tvSeekRebuildTimerId >= 0) {
+      clearTimeout(this.tvSeekRebuildTimerId);
+    }
+    this.tvSeekRebuildTimerId = setTimeout(() => {
+      this.tvSeekRebuildTimerId = -1;
+      this.tvSeekRebuildAt(target);
+    }, 500);
+  }
+
+  /** 大步跳转的落位：Android 走服务端断点重建；鸿蒙 avPlayer 本地 seek 可靠，沿用原路 */
+  private tvSeekRebuildAt(targetMs: number): void {
+    if (!this.androidPlaying) {
+      this.seekTo(targetMs);
+      return;
+    }
+    this.startPositionMs = targetMs;
+    this.resumeApplied = false;
+    this.openPlayer();
+  }
+
+  /**
    * 相对跳转（±步长），硬解与软解两条路径都支持。
    *
    * 修复：此前所有 seek 都只操作 `avPlayer`，于是**软解播放时按 ±10s 没有任何反应**。
@@ -1586,6 +1771,13 @@ struct PlayerPage {
     this.startSoftTimer();
     // 软解播放期间同样保持屏幕常亮（与硬解路径一致）
     this.applyKeepScreenOn(true);
+    // ── 软解接管成功必须退出错误态 ────────────────────────────────────────
+    // 设备实测（TCL，v1001142）：硬解崩溃落到整屏错误覆盖层后点「软解」，
+    // 会话其实开起来了，但 status 仍停在 ERROR —— 覆盖层继续盖住软解画面、
+    // 软解提示又被错误态抑制（见下方 softStatus 渲染条件），用户看到的就是
+    // "按了没反应"。这里复位到 SUCCESS，让画面真正露出来。
+    this.status = UiState.SUCCESS;
+    this.errorMsg = '';
   }
 
   /** XComponent 的像素尺寸：优先用组件实测尺寸，未拿到时退化为整屏像素 */
@@ -1944,6 +2136,8 @@ struct PlayerPage {
   private closeTrackSheet(): void {
     this.showTrackSheet = false;
     this.revealControls();
+    // 面板的焦点节点随面板卸载，把焦点交回控制条主操作
+    TvMode.requestFocus(this.getUIContext(), 'player-play');
   }
 
   /**
@@ -2123,6 +2317,34 @@ struct PlayerPage {
     }
   }
 
+  /** 重建播放会话时的起点：播放中以最新轮询位置为准，首次进入用续播参数 */
+  private rebuildStartMs(): number {
+    return this.positionMs > 1000 ? this.positionMs : this.startPositionMs;
+  }
+
+  /**
+   * 把"从 startMs 起播"写进 PlaybackInfo 请求参数（`startTimeTicks`）。
+   *
+   * 为什么交给服务端而不是本地 seek（真机实测）：本机 MediaPlayer 对 HLS 的 seek
+   * 要么无声忽略（《功夫》9:55 续播实际从 0 播起），要么打崩会话（what=-38）。
+   * 而 10.8 服务端会把请求里的 StartTimeTicks 编进转码 URL（StreamInfo.BuildParams
+   * → ffmpeg `-ss` 断点起转、HLS 保留原始时间戳），播放器拿到的流天然从断点开始。
+   */
+  private applyServerStartTime(startMs: number): void {
+    try {
+      const opts: ESObject = JSON.parse(this.playbackOptions) as ESObject;
+      opts['startTimeTicks'] = startMs > 1000 ? startMs * 10000 : 0;
+      this.playbackOptions = JSON.stringify(opts);
+    } catch (err) {
+
+    }
+  }
+
+  /** 服务端是否已把起点编进了取流地址（带则无需也不应再本地 seek） */
+  private urlHasServerStart(url: string): boolean {
+    return url.indexOf('StartTimeTicks') >= 0;
+  }
+
   /**
    * 加载并显示某条 Jellyfin 字幕流。
    *
@@ -2282,11 +2504,21 @@ struct PlayerPage {
     this.audioStreamIndex = audioIndex;
     this.subtitleStreamIndex = subtitleIndex;
     this.persistTrackOptions();
+    if (resumeMs > 1000) {
+      this.startPositionMs = resumeMs;
+    }
+    // 切轨 = "切换媒体"：先给旧播放会话补发最终状态（含当前位置），再重建。
+    // 不补发的话旧会话要等服务端超时才消失，期间「继续观看」读到的是它的旧位置
+    // （任务#1565；AGENTS 播放状态约定：切换媒体时要及时补发最终状态）。
+    if (this.itemId.length > 0 && resumeMs > 1000) {
+      JellyfinNative.reportPlaybackStopped(this.itemId, resumeMs * 10000);
+    }
 
+    // Android 路径内部会注入 startTimeTicks，服务端断点起转直接回原位（不再本地 seek）
     await this.openPlayer();
-    // 回到切换前的位置（AVPlayer 在 prepared 后 seek 最稳妥，这里做一次兜底 seek）
+    // 兜底：鸿蒙 AVPlayer 路径（seek 可靠）或服务端未把起点编进 URL 时，prepared 后 seek 回原位
     setTimeout(() => {
-      if (resumeMs > 1000) {
+      if (resumeMs > 1000 && !this.androidPlaying && !this.urlHasServerStart(this.playUrl)) {
         this.seekAvPlayer(resumeMs, '切轨道后回原位');
         this.positionMs = resumeMs;
       }
@@ -2381,29 +2613,72 @@ struct PlayerPage {
    */
   @Builder
   TrackRow(label: string, selected: boolean, kind: string, value: number) {
-    Row() {
-      Text(label)
-        .fontSize(ThemeConstants.BODY_MEDIUM)
-        .fontWeight(selected ? FontWeight.Medium : FontWeight.Regular)
-        .fontColor(selected ? this.colors().brandPrimary : this.colors().textPrimary)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .layoutWeight(1)
-      if (selected) {
-        Text('✓')
-          .fontSize(ThemeConstants.TITLE_MEDIUM)
-          .fontColor(this.colors().brandPrimary)
-          .margin({ left: 8 })
+    /*
+     * 叠层结构：视觉层画「行」（不参与焦点）+ 透明标签按钮承担焦点/点击/确定键。
+     *
+     * 原来整行是 `Row().focusable(true)` —— 本平台只把「文字标签 Button」登记为焦点目标，
+     * 容器加 focusable 一律不登记：申请焦点不报错但永不生效。后果是整个音轨/字幕列表
+     * 都无法用遥控器选中（面板打开了却点不动），电视上等于功能不可用（v1001092 静态核对）。
+     */
+    Stack({ alignContent: Alignment.Center }) {
+      // ① 视觉层
+      Row() {
+        Text(label)
+          .fontSize(ThemeConstants.BODY_MEDIUM)
+          .fontWeight(selected ? FontWeight.Medium : FontWeight.Regular)
+          .fontColor(selected ? this.colors().brandPrimary : this.colors().textPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        if (selected) {
+          Text('✓')
+            .fontSize(ThemeConstants.TITLE_MEDIUM)
+            .fontColor(this.colors().brandPrimary)
+            .margin({ left: 8 })
+        }
       }
+      .width('100%')
+      .height(48)
+      .padding({ left: 12, right: 12 })
+      .borderRadius(ThemeConstants.CHIP_RADIUS)
+      .backgroundColor(selected ? this.colors().chipBackgroundPressed : '#00000000')
+
+      // ② 焦点层：透明标签按钮（高度写 48 而不是 '100%'：本平台 '100%' 会反向撑高父容器）
+      Button(' ')
+        .id(`track-${kind}-${value}`)
+        .position({ x: 0, y: 0 })
+        .width('100%')
+        .height(48)
+        .padding(0)
+        .backgroundColor(Color.Transparent)
+        .borderRadius(ThemeConstants.CHIP_RADIUS)
+        // 焦点环显式驱动（stateStyles.focused 本平台只加不清），键按轨道区分
+        .border({
+          width: this.focusKey === `track-${kind}-${value}` ? TvMode.focusRingWidth() : 0,
+          color: this.focusKey === `track-${kind}-${value}`
+            ? this.colors().brandPrimary
+            : Color.Transparent,
+          radius: ThemeConstants.CHIP_RADIUS
+        })
+        .onFocus(() => {
+          this.focusKey = `track-${kind}-${value}`;
+        })
+        .onBlur(() => {
+          if (this.focusKey === `track-${kind}-${value}`) {
+            this.focusKey = '';
+          }
+        })
+        .onClick(() => {
+          this.onTrackRowTap(kind, value);
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleConfirmKey(event, () => { this.onTrackRowTap(kind, value); })) {
+            event.stopPropagation();
+          }
+        })
     }
     .width('100%')
     .height(48)
-    .padding({ left: 12, right: 12 })
-    .borderRadius(ThemeConstants.CHIP_RADIUS)
-    .backgroundColor(selected ? this.colors().chipBackgroundPressed : '#00000000')
-    .onClick(() => {
-      this.onTrackRowTap(kind, value);
-    })
   }
 
   /** 轨道行点击分发：kind 见 TrackSheet（av / jfaudio / sub / suboff / none） */
@@ -2417,6 +2692,11 @@ struct PlayerPage {
     } else if (kind === 'suboff') {
       this.clearSubtitle();
     }
+    // 轨道列表的 ForEach key 带选中态（不带标记不会移动），切换会重建行、丢焦点；
+    // 面板不关的情况下把焦点还给刚选的行
+    setTimeout(() => {
+      TvMode.requestFocus(this.getUIContext(), `track-${kind}-${value}`);
+    }, 120);
   }
 
   /** 某条字幕流的编码（用于决定请求格式与是否图形字幕） */
@@ -2849,6 +3129,12 @@ struct PlayerPage {
     if (this.durationMs > 0) {
       target = Math.min(target, this.durationMs);
     }
+    if (this.androidPlaying) {
+      JellyfinNative.androidVideoControl('seek', target);
+      this.positionMs = target;
+      this.syncDrawnSubtitle();
+      return;
+    }
     if (this.softPlaying) {
       // 软解的 seek 是**排队**的：原生侧只记录目标，真正的 av_seek_frame 由下一次拉帧
       // 在解码线程执行（UI 线程不做同步 HTTP；也避免与解码线程抢 AVFormatContext）。
@@ -2986,6 +3272,20 @@ struct PlayerPage {
   }
 
   /**
+   * seek 未落地（无声忽略或崩溃）时把 `positionMs` 回退到播放器最后确认的位置，
+   * 返回是否发生了回退（任务#1564）。阈值 20s：单次 ±10s 的小跳不算"坏位置"，
+   * 只有明显偏离真实播放点（大步跳、连续跳后崩溃）才纠偏。
+   */
+  private revertToConfirmedPosition(): boolean {
+    if (this.androidPlaying && this.lastConfirmedPositionMs > 1000
+      && Math.abs(this.positionMs - this.lastConfirmedPositionMs) > 20000) {
+      this.positionMs = this.lastConfirmedPositionMs;
+      return true;
+    }
+    return false;
+  }
+
+  /**
    * 从 `playerOpen` 返回的 `playbackInfo` 里取视频流位深（取不到记 0 = 未知）。
    *
    * 为什么不用宿主传来的 `mediaStreams`：那是**当前详情条目**的流列表，
@@ -3048,8 +3348,121 @@ struct PlayerPage {
     }
   }
 
+  /**
+   * Android 播放：Java MediaPlayer 原生播放层。
+   *
+   * 与鸿蒙路径的分工：播放地址解析仍由 C++ 完成（`playerOpen` → PlaybackInfo → playUrl，
+   * 带 api_key 与 DeviceProfile 协商），Android 只负责"把地址交给系统播放器 + 摆好视频层位置"。
+   */
+  private async openAndroidPlayer(): Promise<void> {
+    // 每次（重）建会话都带上当前起点：服务端据此断点起转，续播/切轨不再依赖本地 seek
+    this.applyServerStartTime(this.rebuildStartMs());
+    const raw: string = await JellyfinNative.playerOpen(this.itemId, this.playbackOptions);
+    const result: NativeResult = JellyfinNative.parseResult(raw);
+    if (!result.ok) {
+      this.status = UiState.ERROR;
+      this.errorMsg = result.message.length > 0 ? result.message : '打开播放器失败';
+      return;
+    }
+    const resolvedUrl: string = JsonUtil.getString(result.data, 'playUrl', '');
+    if (resolvedUrl.length === 0) {
+      this.status = UiState.ERROR;
+      this.errorMsg = '无法获取播放地址';
+      return;
+    }
+    this.playUrl = resolvedUrl;
+    this.mediaSourceId = JsonUtil.getString(result.data, 'mediaSourceId', '');
+    this.playMethod = JsonUtil.getString(result.data, 'playMethod', '');
+    this.applyMediaStreamsFromPlaybackInfo(result.data);
+    this.applyVideoBitDepth(result.data);
+
+    const rect: number[] = this.videoSurfaceRectPx();
+    const opened: string = await JellyfinNative.androidVideoOpen(resolvedUrl, rect[0], rect[1],
+      rect[2], rect[3]);
+    const openedResult: NativeResult = JellyfinNative.parseResult(opened);
+    if (!openedResult.ok) {
+      this.status = UiState.ERROR;
+      this.errorMsg = openedResult.message.length > 0 ? openedResult.message : '原生播放器打开失败';
+      return;
+    }
+    this.androidVideoUrl = resolvedUrl;
+    this.androidPlaying = true;
+    this.isPlaying = true;
+    this.status = UiState.SUCCESS;
+    // 断点续播首选服务端断点起转（startTimeTicks 已随请求发出，URL 自带起点）。
+    // 本机 MediaPlayer 对 HLS 的 seek 不可靠（无声忽略或 what=-38 崩会话），只当
+    // 兜底：URL 里没有起点偏移（服务端过旧/未生效）时才试一次原生 seek。
+    // 渐进转码流（stream.ts，accept-ranges: none）缓冲区之外 seek 会触发 onError，
+    // 只能从 0 起播。
+    if (this.startPositionMs > 1000 && resolvedUrl.indexOf('.m3u8') >= 0
+      && !this.urlHasServerStart(resolvedUrl)) {
+      JellyfinNative.androidVideoControl('seek', this.startPositionMs);
+      this.positionMs = this.startPositionMs;
+    }
+    if (this.itemId.length > 0) {
+      JellyfinNative.reportPlaybackProgress(this.itemId, this.positionMs * 10000, false);
+    }
+    this.scheduleHideControls();
+  }
+
+  /** 视频面（XComponent）在窗口内的像素矩形：[x, y, w, h]，用于摆放原生视频层 */
+  private videoSurfaceRectPx(): number[] {
+    let x: number = 0;
+    let y: number = 0;
+    let w: number = this.surfaceWidthPx;
+    let h: number = this.surfaceHeightPx;
+    try {
+      const info = this.getUIContext().getComponentUtils().getRectangleById('jellyfin_player');
+      if (info !== undefined && info !== null) {
+        x = Number(info.windowOffset.x);
+        y = Number(info.windowOffset.y);
+        w = Number(info.size.width);
+        h = Number(info.size.height);
+      }
+    } catch (error) {
+      hilog.warn(0x0000, 'PlayerPage', 'videoSurfaceRectPx fallback: %{public}s',
+        JSON.stringify(error));
+    }
+    if (!(w > 0) || !(h > 0)) {
+      /*
+       * 完全没量到视频面尺寸（`getRectangleById` 在 ArkUI-X/Android 上会抛，
+       * `onAreaChange` 也可能晚于本函数）时的兜底几何。
+       *
+       * **绝不能按「屏高 × 9/16」反算高度** —— 那等于把 1920×1080 的电视屏算成
+       * 607px 高，上下各留 236px 黑边，44% 的画面被黑边吃掉。
+       * v1001082 TCL 实测：1920×1080 的片源只渲染在 y=236..844 这条带里。
+       *
+       * 正确做法是用与 XComponent **同一个来源**的几何：`aspectBox()`（它已经按
+       * 「视频比例」模式算好了画面盒子，vp），再换算成像素并在屏幕内居中。
+       * 拿不到盒子时才退化为铺满整屏 —— 16:9 片源在 16:9 电视上本来就该满屏。
+       */
+      const density: number = this.density();
+      const displayInfo: display.Display = display.getDefaultDisplaySync();
+      const screenW: number = Math.round(displayInfo.width);
+      const screenH: number = Math.round(displayInfo.height);
+      const box: AspectBox = this.aspectBox();
+      const boxW: number = Math.round(box.width * density);
+      const boxH: number = Math.round(box.height * density);
+      if (boxW > 0 && boxH > 0) {
+        w = boxW;
+        h = boxH;
+      } else {
+        w = screenW;
+        h = screenH;
+      }
+      x = Math.round((screenW - w) / 2);
+      y = Math.round((screenH - h) / 2);
+    }
+    return [Math.round(x), Math.round(y), Math.round(w), Math.round(h)];
+  }
+
   private async openPlayer(): Promise<void> {
     this.status = UiState.LOADING;
+    // Android：走 Java MediaPlayer 原生播放层（见 androidPlaying 字段说明）
+    if (JellyfinNative.isAndroid()) {
+      await this.openAndroidPlayer();
+      return;
+    }
     // 用 **itemId** 作为 `playerOpen` 的目标，而不是"已拿到的 playUrl"。
     //
     // 为什么（设备实测的真实缺陷）：原来这里写的是
@@ -3282,6 +3695,13 @@ struct PlayerPage {
     // 只有所有路都走不通时才进错误态（那时错误页是必要的终态）。
     this.resumeApplied = false;
     this.clearPrepareTimer();
+    // 崩溃恢复先回退到"稳定位置"（任务#1564）：本机 MediaPlayer 对 HLS 的本地 seek
+    // 会崩（what=-38），崩溃瞬间 positionMs 停在未落地的 seek 目标上。若照它重建会话
+    // （服务端断点起转或本地 seek 兜底），等于对着同一个坏位置再来一次 —— 设备实测
+    // "重试在原位置重开、再崩，形同虚设"。回退到播放器最后确认过的位置再重建。
+    if (this.revertToConfirmedPosition()) {
+      this.setSoftNotice('定位失败，已回到上次播放位置重试…', false);
+    }
     // 转码流（HLS）不能回退软解：软解会话是"HTTP Range 顺序读一个文件"，
     // 读不了 m3u8 + TS 分片（会一路失败到超时）。这时先尝试"关掉 DeviceProfile 改直连"，
     // 直连失败后再由下面的软解回退接手（见 fallbackFromTranscode）。
@@ -3415,6 +3835,47 @@ struct PlayerPage {
     if (this.gestureAxis === 'seek') {
       return;
     }
+    if (this.androidPlaying) {
+      // Android 原生播放层：进度/状态都来自 Java MediaPlayer（异步拉取，不阻塞 UI 线程）
+      JellyfinNative.androidVideoState().then((raw: string) => {
+        const state: NativeResult = JellyfinNative.parseResult(raw);
+        if (!state.ok) {
+          return;
+        }
+        this.positionMs = JsonUtil.getNumber(state.data, 'positionMs', this.positionMs);
+        const duration: number = JsonUtil.getNumber(state.data, 'durationMs', 0);
+        if (duration > 0) {
+          this.durationMs = duration;
+        }
+        // prepared 之前不要据 playing 翻转 isPlaying：起播后首次轮询常赶上
+        // "尚未 prepared"，此时视频仍在起播中，把 isPlaying 打成 false 会让
+        // 中心键图标闪一下"播放"、控件不自动隐藏（见上方轮询门禁的说明）。
+        const prepared: boolean = JsonUtil.getBoolean(state.data, 'prepared', true);
+        if (prepared) {
+          this.isPlaying = JsonUtil.getBoolean(state.data, 'playing', this.isPlaying);
+          // 记录"播放器自己报出来的位置"作为崩溃恢复的稳定点（任务#1564）：
+          // seek 落地后这里自然追上；seek 崩了则停留在最后一个真实播放过的位置。
+          const realMs: number = JsonUtil.getNumber(state.data, 'positionMs', 0);
+          if (realMs > 1000) {
+            this.lastConfirmedPositionMs = realMs;
+          }
+        }
+        const err: string = JsonUtil.getString(state.data, 'error', '');
+        if (err.length > 0 && this.status !== UiState.ERROR) {
+          // 必须走统一失败入口，不能直接置 ERROR —— 设备实测（TCL，v1001142）：
+          // Android 电视上播放走 Java MediaPlayer（JfVideoLayer），错误只能从这里
+          // **轮询**取得；旧代码在这里直接 status=ERROR，绕过了 handlePlaybackFailure
+          // 的整条自动回退链（服务器转码 → 本机软解），《双瞳》硬解崩溃
+          // （what=1 extra=-2147483648）于是被原样丢在错误页，用户只剩手动按钮。
+          // 回退链对 Android 路径同样有效（tryServerTranscode→openPlayer 会再走
+          // androidVideoOpen），且每次 openInternal 都清空 lastError，新流再报错
+          // 会推进到链的下一环，不会重复触发同一环。
+          this.handlePlaybackFailure(err);
+        }
+        this.syncDrawnSubtitle();
+      });
+      return;
+    }
     if (this.softPlaying) {
       // 软解路径的进度来自解码帧的时间戳（见 pullSoftFrame），
       // 此前这里只读 avPlayer（软解时它已停掉），于是**软解播放时进度条一直不走**。
@@ -3455,6 +3916,24 @@ struct PlayerPage {
    * 暂停/恢复都补报一次播放进度，保证服务端的"继续观看"与多端同步不掉队。
    */
   private onPlayPause(): void {
+    if (this.androidPlaying) {
+      if (this.isPlaying) {
+        JellyfinNative.androidVideoControl('pause');
+        this.isPlaying = false;
+        if (this.itemId.length > 0) {
+          JellyfinNative.reportPlaybackProgress(this.itemId, this.positionMs * 10000, true);
+        }
+        this.showControls = true;
+      } else {
+        JellyfinNative.androidVideoControl('play');
+        this.isPlaying = true;
+        if (this.itemId.length > 0) {
+          JellyfinNative.reportPlaybackProgress(this.itemId, this.positionMs * 10000, false);
+        }
+        this.scheduleHideControls();
+      }
+      return;
+    }
     if (this.softPlaying) {
       if (this.softPaused) {
         this.softPaused = false;
@@ -3526,12 +4005,51 @@ struct PlayerPage {
     if (this.itemId.length > 0 && hasProgress) {
       JellyfinNative.reportPlaybackStopped(this.itemId, this.positionMs * 10000);
     }
+    // ── 电视：先静音、延后拆层（任务#1558）──────────────────────────────
+    // 实测（TCL v1001142，偶发）：播放页 BACK 回详情页后，详情页卡在转场中间态
+    // —— 整页左偏约 150px、右侧白条、按键完全无响应，只能 force-stop。
+    // 疑似竞态：SurfaceView（JfVideoLayer，zOrderMediaOverlay）的移除与页面转场
+    // 的窗口事务同帧发生。防御性修复：BACK 时先暂停（立即静音、画面停在最后一帧），
+    // 真正的释放延到转场动画之后。setTimeout 回调不依赖页面存活
+    //（androidVideoControl/playerStop 都是静态 NAPI），页面销毁后照样完成释放。
+    if (TvMode.isTv()) {
+      this.pausePlayersForTvBack();
+      setTimeout((): void => {
+        this.closePlayers();
+      }, 600);
+      return;
+    }
+    this.closePlayers();
+  }
+
+  /** 真正的播放器/视频层释放（flushStop 的尾段，电视路径上被延后执行） */
+  private closePlayers(): void {
+    if (this.androidPlaying) {
+      // 释放 Java 侧 MediaPlayer 与 SurfaceView（否则退出播放页后视频层还挂在 decorView 上）
+      this.androidPlaying = false;
+      this.androidVideoUrl = '';
+      JellyfinNative.androidVideoControl('close');
+    }
     if (this.avPlayer !== null) {
       this.avPlayer.stop();
       this.avPlayer.release();
       this.avPlayer = null;
     }
     JellyfinNative.playerStop();
+  }
+
+  /** 电视 BACK 的即时静音：只暂停，不拆层（拆层延后，见 flushStop） */
+  private pausePlayersForTvBack(): void {
+    if (this.androidPlaying) {
+      JellyfinNative.androidVideoControl('pause');
+    }
+    if (this.avPlayer !== null) {
+      try {
+        this.avPlayer.pause();
+      } catch (err) {
+        // 播放器可能已处于 stopped/completed —— 静音尽力而为，释放照常延后
+      }
+    }
   }
 
   private sliderMax(): number {
@@ -3629,6 +4147,9 @@ struct PlayerPage {
           buttonSize: 48,
           backgroundOverride: this.colors().overlayControlStrong,
           iconColorOverride: this.colors().onOverlay,
+          // v1001142 实测：UP 的几何搜索落不到顶栏（停在进度条 Slider 上），
+          // 顶栏两端的按钮在电视上完全不可达 —— 给 id 供显式接力停靠。
+          controlId: 'player-topbar-back',
           onTap: () => {
             this.flushStop();
             router.back();
@@ -3680,6 +4201,9 @@ struct PlayerPage {
           backgroundOverride: this.colors().overlayControlStrong,
           // 锁定态用品牌色高亮（原来用 🔒/🔓 两个 emoji 区分）
           iconColorOverride: this.controlsLocked ? this.colors().brandPrimary : this.colors().onOverlay,
+          // 锁定入口在电视上必须可达（否则整个锁功能在电视上不可用）：
+          // 由中央播放键的 UP 接力把光标送到这里（见 player-play 焦点层 onKeyEvent）。
+          controlId: 'player-topbar-lock',
           onTap: () => {
             this.controlsLocked = !this.controlsLocked;
             if (this.controlsLocked) {
@@ -3729,8 +4253,9 @@ struct PlayerPage {
           .fontColor(this.colors().onOverlay)
           .fontWeight(FontWeight.Medium)
           // 宽度按"最长可能的时间文案"留足：`1:32:37` 这类带小时的值在 12fp/58vp 时
-          // 会把进度条挤窄且自身被截断。给到 66vp 后，小时级时长也能完整显示。
-          .width(66)
+          // 会把进度条挤窄且自身被截断。给到 66vp 后，小时级时长也能完整显示；
+          // 电视字号放大到 18fp 后同步放宽，否则 `-1:32:37` 会被截掉尾部
+          .width(TvMode.isTv() ? 96 : 66)
           .textAlign(TextAlign.Start)
         Slider({
           value: this.positionMs,
@@ -3744,13 +4269,19 @@ struct PlayerPage {
           // 轨道用半透明白：视频画面明暗不定，纯灰轨道在亮画面上会"看不见"
           .trackColor(this.colors().overlayControl)
           // 轨道 6vp、滑块 18vp：原 5/16 在 1260px 宽屏上偏细，"已播多少"不易一眼读出；
-          // 滑块同时是拖动热区，放大后更好抓。
-          .trackThickness(6)
-          .blockSize({ width: 18, height: 18 })
+          // 滑块同时是拖动热区，放大后更好抓。电视再放大一档（8/26）：
+          // 1280vp 画布的 3 米观距下 6vp 轨道只有一条细线。
+          .trackThickness(TvMode.isTv() ? 8 : 6)
+          .blockSize({ width: TvMode.isTv() ? 26 : 18, height: TvMode.isTv() ? 26 : 18 })
           .blockColor(this.colors().onOverlay)
           // Slider 自身高度决定拖动热区（视觉上仍是细轨道）：40vp ≥ 最小触达标准的一半以上，
           // 竖屏单手拖进度条时不容易滑脱。
-          .height(40)
+          .height(TvMode.isTv() ? 56 : 40)
+          // 电视上把 Slider 请出焦点树（v1001142 实测）：它其实会被登记为焦点目标
+          // （此前"Slider 不登记"的结论有误），但焦点环渲染成一个横贯屏幕的怪框，
+          // 且 LEFT/RIGHT 直接触发 seek —— HLS 转码流 seek 会崩（what=-38）。
+          // 电视上的进度调整本来就走 ±10s 键，Slider 只保留触摸/指针拖动。
+          .focusable(!TvMode.isTv())
           .onChange((value: number, mode: SliderChangeMode) => {
             // 拖动**过程中**只更新界面位置，抬手才真正 seek。
             //
@@ -3779,7 +4310,7 @@ struct PlayerPage {
         Text(this.rightTimeLabel())
           .fontSize(ThemeConstants.META_MEDIUM)
           .fontColor(this.colors().onOverlayMuted)
-          .width(72)
+          .width(TvMode.isTv() ? 108 : 72)
           .textAlign(TextAlign.End)
           .onClick(() => {
             this.showRemaining = !this.showRemaining;
@@ -3806,6 +4337,7 @@ struct PlayerPage {
           label: PlayerAspect.label(this.aspectMode),
           selected: this.aspectMode !== 'contain',
           minWidth: kToolMinWidthVp,
+          controlId: 'player-tool-aspect',
           onTap: () => {
             this.cycleAspect();
           }
@@ -3818,6 +4350,7 @@ struct PlayerPage {
           label: this.orientationLabel(),
           selected: this.orientation !== 'auto',
           minWidth: kToolMinWidthVp,
+          controlId: 'player-tool-orientation',
           onTap: () => {
             this.cycleOrientation();
           }
@@ -3829,6 +4362,7 @@ struct PlayerPage {
           label: '音频/字幕',
           selected: this.showTrackSheet,
           minWidth: kToolMinWidthVp,
+          controlId: 'player-tool-track',
           onTap: () => {
             this.openTrackSheet();
           }
@@ -3839,6 +4373,7 @@ struct PlayerPage {
           label: `${this.playbackSpeed}x`,
           selected: this.playbackSpeed !== 1,
           minWidth: kToolMinWidthVp,
+          controlId: 'player-tool-speed',
           onTap: () => {
             this.cycleSpeed();
           }
@@ -3850,6 +4385,7 @@ struct PlayerPage {
           label: this.pipActive ? '退出小窗' : '画中画',
           selected: this.pipActive,
           minWidth: kToolMinWidthVp,
+          controlId: 'player-tool-pip',
           onTap: () => {
             this.togglePiP();
           }
@@ -3868,6 +4404,7 @@ struct PlayerPage {
           label: '软解',
           selected: this.softPlaying,
           minWidth: kToolMinWidthVp,
+          controlId: 'player-tool-soft',
           onTap: () => {
             if (this.softPlaying) {
               this.stopSoftPlay();
@@ -3927,31 +4464,102 @@ struct PlayerPage {
         backgroundOverride: this.colors().overlayControl,
         iconColorOverride: this.colors().onOverlay,
         onTap: () => {
-          this.skipBy(-kSkipStepMs);
+          if (TvMode.isTv()) {
+            this.tvSeekBy(false);
+          } else {
+            this.skipBy(-kSkipStepMs);
+          }
         }
       })
-      Button({ type: ButtonType.Circle, stateEffect: false }) {
-        SymbolGlyph(this.isPlaying ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
-          .fontSize(34)
-          .fontColor([this.colors().onBrand])
+      /*
+       * 中央播放/暂停键 = 「视觉层 + 透明焦点层」叠层（与 AppIconButton 同一套做法）。
+       *
+       * 原来是 `Button({ type: Circle }) { SymbolGlyph }` 直接挂 focusable —— 本平台
+       * **不把这类"自定义子节点 Button"登记为焦点目标**，`requestFocus('player-play')`
+       * 不报错但永远不生效。后果：控制条显示后遥控器没有落点，左右键在控制条上走不动，
+       * 播放/暂停只能靠"控制条隐藏时按确定"这条替代路径（v1001092 TCL 实测）。
+       */
+      Stack({ alignContent: Alignment.Center }) {
+        // ① 视觉层（不参与焦点）：品牌色圆 + 图标 + 按下反馈
+        Button({ type: ButtonType.Circle, stateEffect: false }) {
+          SymbolGlyph(this.isPlaying ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
+            .fontSize(34)
+            .fontColor([this.colors().onBrand])
+        }
+        .width(76)
+        .height(76)
+        .padding(0)
+        .backgroundColor(this.colors().brandPrimary)
+        .shadow({
+          radius: 16,
+          color: this.colors().buttonShadow,
+          offsetX: 0,
+          offsetY: 6
+        })
+        .stateStyles({
+          pressed: {
+            .backgroundColor(this.colors().brandPrimaryPressed)
+          },
+        })
+        .focusable(false)
+
+        // ② 焦点层（文字标签 Button）：承担 id / 焦点 / 点击 / 确定键
+        Button(' ')
+          .id('player-play')
+          .width(76)
+          .height(76)
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .borderRadius(38)
+          // 焦点环显式驱动（stateStyles.focused 本平台只加不清）；播放主键用白色描边 + 品牌外发光
+          .border({
+            width: this.focusKey === 'player-play' ? TvMode.focusRingWidth() : 0,
+            color: this.focusKey === 'player-play' ? this.colors().onOverlay : Color.Transparent,
+            radius: 38
+          })
+          .shadow(this.focusKey === 'player-play'
+            ? TvMode.focusGlowShadow(this.colors().brandPrimary, this.colors().shadowColor)
+            : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+          .animation({ duration: 160, curve: Curve.EaseOut })
+          .onFocus(() => {
+            this.focusKey = 'player-play';
+          })
+          .onBlur(() => {
+            if (this.focusKey === 'player-play') {
+              this.focusKey = '';
+            }
+          })
+          // 遥控器进入播放页/控制条重新出现时的落点：焦点必须有主，否则方向键找不到起点
+          .onAppear(() => {
+            TvMode.requestFocus(this.getUIContext(), 'player-play');
+          })
+          .onClick(() => {
+            this.onPlayPause();
+          })
+          .onKeyEvent((event: KeyEvent) => {
+            // DOWN 显式接力到底部工具行首个按钮：中央簇与工具行之间只有进度条与
+            // 点击穿透区，而 Slider 在本平台不登记焦点目标（v1001141 实测 DOWN 后
+            // 焦点原地不动）—— 几何导航没有可落的中继点，只能自己把光标送下去。
+            if (TvMode.isTv() && TvMode.isKeyPress(event) && event.keyCode === TvMode.KEY_DPAD_DOWN) {
+              TvMode.requestFocus(this.getUIContext(), 'player-tool-aspect');
+              event.stopPropagation();
+              return;
+            }
+            // UP 显式接力到顶栏锁按钮：顶栏与中央键之间隔着标题区（不可聚焦），
+            // 几何搜索会先撞上进度条 Slider（v1001142 实测 UP 落 Slider、LEFT 误触 seek
+            // 直接把 HLS 会话 seek 崩 what=-38）—— 锁入口必须够得到，只能自己送。
+            if (TvMode.isTv() && TvMode.isKeyPress(event) && event.keyCode === TvMode.KEY_DPAD_UP) {
+              TvMode.requestFocus(this.getUIContext(), 'player-topbar-lock');
+              event.stopPropagation();
+              return;
+            }
+            if (TvMode.handleConfirmKey(event, () => { this.onPlayPause(); })) {
+              event.stopPropagation();
+            }
+          })
       }
       .width(76)
       .height(76)
-      .backgroundColor(this.colors().brandPrimary)
-      .shadow({
-        radius: 16,
-        color: this.colors().buttonShadow,
-        offsetX: 0,
-        offsetY: 6
-      })
-      .stateStyles({
-        pressed: {
-          .backgroundColor(this.colors().brandPrimaryPressed)
-        }
-      })
-      .onClick(() => {
-        this.onPlayPause();
-      })
       AppIconButton({
         icon: $r('sys.symbol.goforward_10'),
         iconSize: 30,
@@ -3959,7 +4567,11 @@ struct PlayerPage {
         backgroundOverride: this.colors().overlayControl,
         iconColorOverride: this.colors().onOverlay,
         onTap: () => {
-          this.skipBy(kSkipStepMs);
+          if (TvMode.isTv()) {
+            this.tvSeekBy(true);
+          } else {
+            this.skipBy(kSkipStepMs);
+          }
         }
       })
     }
@@ -4022,35 +4634,40 @@ struct PlayerPage {
     .scale({ x: this.rippleScale, y: this.rippleScale })
   }
 
+  /** 播放结束后重播：覆盖层卸载时焦点会丢，交回控制条主操作 */
+  private replayAfterCompleted(): void {
+    this.onPlayPause();
+    TvMode.requestFocus(this.getUIContext(), 'player-play');
+  }
+
   @Builder
   CompletedOverlay() {
     Column() {
       Text('播放结束')
         .fontSize(ThemeConstants.TITLE_MEDIUM)
         .fontColor(this.colors().onOverlayMuted)
-      Button({ type: ButtonType.Circle, stateEffect: false }) {
-        SymbolGlyph($r('sys.symbol.arrow_2_circlepath'))
-          .fontSize(ThemeConstants.ICON_XXL)
-          .fontColor([this.colors().onBrand])
-      }
-        .width(72)
-        .height(72)
-        .backgroundColor(this.colors().brandPrimary)
-        .shadow({
-          radius: 12,
-          color: this.colors().buttonShadow,
-          offsetX: 0,
-          offsetY: 4
-        })
-        .stateStyles({
-          pressed: {
-            .backgroundColor(this.colors().brandPrimaryPressed)
-          }
-        })
-        .margin({ top: 8 })
-        .onClick(() => {
-          this.onPlayPause();
-        })
+      /*
+       * 重播键走 `AppIconButton`（「视觉层 + 透明标签按钮焦点层」）：原来的
+       * `Button({type: Circle}) { SymbolGlyph }` 自定义子节点形态在
+       * `if (isCompleted)` 条件覆盖层里不登记进焦点树 —— 与中央播放键 v1001092
+       * 的实测根因相同（docs/android-arkui-x-tv.md「焦点树登记的三条平台限制」）。
+       */
+      AppIconButton({
+        icon: $r('sys.symbol.arrow_2_circlepath'),
+        iconSize: ThemeConstants.ICON_XXL,
+        buttonSize: 72,
+        backgroundOverride: this.colors().brandPrimary,
+        iconColorOverride: this.colors().onBrand,
+        controlId: 'player-replay',
+        onTap: () => {
+          this.replayAfterCompleted();
+        }
+      })
+      .margin({ top: 8 })
+      // 播放结束后焦点落到"重播"：否则遥控器只能摸黑回退
+      .onAppear(() => {
+        TvMode.requestFocus(this.getUIContext(), 'player-replay');
+      })
     }
     .width('100%')
     .height('100%')
@@ -4065,24 +4682,24 @@ struct PlayerPage {
     // ① 锁定时画面应当干净（不挡画面、不挡进度）；
     // ② 单击只**显示**锁，只有点锁本身才解锁 —— 避免"想看看进度却把锁解掉了"。
     Column({ space: 10 }) {
-      // 解锁按钮：锁图标 + 品牌色描边，让"下一步该点哪里"一目了然
-      Column() {
-        SymbolGlyph($r('sys.symbol.lock'))
-          .fontSize(30)
-          .fontColor([this.colors().onOverlay])
-      }
-      .width(72)
-      .height(72)
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
-      .backgroundColor(this.colors().overlayControlStrong)
-      .border({
-        width: 1.5,
-        color: this.colors().brandPrimary,
-        radius: 36
+      // 解锁按钮：锁图标 + 品牌色描边，让"下一步该点哪里"一目了然。
+      // 走 `AppIconButton` 叠层：`Button({type: Circle}) { SymbolGlyph }` 自定义子节点
+      // 形态在 `if (lockBadgeVisible)` 条件覆盖层里不进焦点树（与中央播放键同根因），
+      // 而它是锁定态下电视唯一的交互入口 —— 够不到就只能退出播放，解不了锁。
+      AppIconButton({
+        icon: $r('sys.symbol.lock'),
+        iconSize: 30,
+        buttonSize: 72,
+        backgroundOverride: this.colors().overlayControlStrong,
+        iconColorOverride: this.colors().onOverlay,
+        controlId: 'player-unlock',
+        onTap: () => {
+          this.unlockByUser();
+        }
       })
-      .onClick(() => {
-        this.unlockByUser();
+      // 电视上进入锁定态后唯一的交互入口，必须能被遥控器停靠并激活
+      .onAppear(() => {
+        TvMode.requestFocus(this.getUIContext(), 'player-unlock');
       })
 
       Text('已锁定 · 点锁图标解锁')
@@ -4115,6 +4732,8 @@ struct PlayerPage {
     this.lockBadgeTimerId = setTimeout(() => {
       this.lockBadgeTimerId = -1;
       this.lockBadgeVisible = false;
+      // 解锁按钮随提示卸载，焦点交还待机锚点，否则锁定态下遥控器再次失联
+      TvMode.requestFocus(this.getUIContext(), 'player-idle-anchor');
     }, kLockBadgeMs);
   }
 
@@ -4124,6 +4743,9 @@ struct PlayerPage {
       this.lockBadgeTimerId = -1;
     }
     this.lockBadgeVisible = false;
+    if (this.controlsLocked) {
+      TvMode.requestFocus(this.getUIContext(), 'player-idle-anchor');
+    }
   }
 
   /**
@@ -4191,6 +4813,10 @@ struct PlayerPage {
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
+      // 控制条隐藏/锁定时接住遥控器焦点，避免"按键无响应"
+      if (TvMode.isTv() && (!this.showControls || this.controlsLocked)) {
+        this.IdleFocusAnchor()
+      }
       // XComponent 始终存在：软解时 EGL 直接渲染到它的 surface（不再走 PixelMap 逐帧刷新）
       // 官方 XComponent 原生渲染用法：type=SURFACE + libraryname 指向原生模块，
       // ArkUI 会在 surface 就绪时回调 OH_NativeXComponent_Callback.OnSurfaceCreated(component, window)，
@@ -4275,7 +4901,7 @@ struct PlayerPage {
         Column()
           .width('100%')
           .height('100%')
-          .backgroundColor('#000000')
+          .backgroundColor(this.colors().videoBackground)
           .opacity(this.brightnessSimOpacity())
           .hitTestBehavior(HitTestMode.None)
       }
@@ -4296,7 +4922,7 @@ struct PlayerPage {
         Column() {
           Text(this.subtitleText)
             .fontSize(20)
-            .fontColor('#FFFFFF')
+            .fontColor(this.colors().onOverlay)
             .textAlign(TextAlign.Center)
             .backgroundColor('#99000000')
             .padding({ left: 12, right: 12, top: 6, bottom: 6 })
@@ -4361,12 +4987,46 @@ struct PlayerPage {
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.colors().textPrimary)
               Blank()
-              Text('关闭')
+              /*
+               * 「关闭」用文字标签 Button 而不是 `Text().focusable(true)`：
+               * 本平台只把文字标签 Button 登记为焦点目标，Text 上的 focusable 不生效，
+               * 面板弹出后 `requestFocus('player-track-close')` 是空转 —— 遥控器既进不了
+               * 轨道行、也退不出面板（v1001092 静态核对，与 TrackRow 同一根因）。
+               */
+              Button('关闭')
                 .fontSize(ThemeConstants.META_MEDIUM)
                 .fontColor(this.colors().brandPrimary)
+                .backgroundColor(Color.Transparent)
                 .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .id('player-track-close')
+                .focusable(true)
+                // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
+                .border({
+                  width: this.focusKey === 'player-track-close' ? TvMode.focusRingWidth() : 0,
+                  color: this.focusKey === 'player-track-close'
+                    ? this.colors().brandPrimary
+                    : Color.Transparent,
+                  radius: ThemeConstants.CHIP_RADIUS
+                })
+                .onFocus(() => {
+                  this.focusKey = 'player-track-close';
+                })
+                .onBlur(() => {
+                  if (this.focusKey === 'player-track-close') {
+                    this.focusKey = '';
+                  }
+                })
+                .onAppear(() => {
+                  // 面板弹出后先落在"关闭"：遥控器不会被困在面板里找不到出口
+                  TvMode.requestFocus(this.getUIContext(), 'player-track-close');
+                })
                 .onClick(() => {
                   this.closeTrackSheet();
+                })
+                .onKeyEvent((event: KeyEvent) => {
+                  if (TvMode.handleConfirmKey(event, () => { this.closeTrackSheet(); })) {
+                    event.stopPropagation();
+                  }
                 })
             }
             .width('100%')
@@ -4433,6 +5093,8 @@ struct PlayerPage {
             actionLabel: '重试',
             onAction: () => {
               this.stopped = false;
+              // seek 崩溃后手动"重试"：先从未落地的目标位置纠偏，再重建会话（任务#1564）
+              this.revertToConfirmedPosition();
               this.openPlayer();
             }
           })
@@ -4451,11 +5113,27 @@ struct PlayerPage {
           }
           Button(this.softPlaying ? '停止软解' : '用 FFmpeg 软解播放',
             { type: ButtonType.Normal, stateEffect: false })
+            .id('player-softplay')
             .height(ThemeConstants.BUTTON_HEIGHT)
             .fontSize(ThemeConstants.TITLE_MEDIUM)
             .fontColor(this.colors().onBrand)
             .backgroundColor(this.colors().brandPrimary)
             .borderRadius(ThemeConstants.BUTTON_RADIUS)
+            .focusable(true)
+            // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
+            .border({
+              width: this.focusKey === 'player-softplay' ? TvMode.focusRingWidth() : 0,
+              color: this.focusKey === 'player-softplay' ? this.colors().textPrimary : Color.Transparent,
+              radius: ThemeConstants.BUTTON_RADIUS
+            })
+            .onFocus(() => {
+              this.focusKey = 'player-softplay';
+            })
+            .onBlur(() => {
+              if (this.focusKey === 'player-softplay') {
+                this.focusKey = '';
+              }
+            })
             .stateStyles({
               pressed: {
                 .backgroundColor(this.colors().brandPrimaryPressed)
@@ -4466,6 +5144,18 @@ struct PlayerPage {
                 this.stopSoftPlay();
               } else {
                 this.startSoftPlay();
+              }
+            })
+            // 遥控器确定键：ArkUI-X 不会把 DPAD_CENTER 交给 onClick
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => {
+                if (this.softPlaying) {
+                  this.stopSoftPlay();
+                } else {
+                  this.startSoftPlay();
+                }
+              })) {
+                event.stopPropagation();
               }
             })
         }
@@ -4481,8 +5171,12 @@ struct PlayerPage {
       // 为什么不再常驻：原来的诊断行会把"第 N 帧 / 抓了多少 MB / EGL 是否已渲染 /
       // 锁定与控制条状态"永久压在画面上 —— 那是开发期的调试显示，不属于播放界面。
       // 现在普通提示会自动隐去，只有"已自动切换软解"这类需要用户知情的会保留。
-      // 错误态自己已经在整屏覆盖层里展示文案，这里不重复。
-      if (this.softStatus.length > 0 && this.status !== UiState.ERROR) {
+      //
+      // 错误态也必须显示（设备实测 v1001142 的"软解按钮没反应"根因之一）：
+      // 用户在错误页点「软解」，打开中/转码流不支持/打开失败这些反馈恰恰都发生在
+      // status===ERROR 期间 —— 按旧条件全部被抑制，界面就成了"无反应"。
+      // 软解提示是软解自己的进度/失败信息，与覆盖层里的硬解错误文案不重复。
+      if (this.softStatus.length > 0) {
         Text(this.softStatus)
           .fontSize(ThemeConstants.META_SMALL)
           .fontColor(this.colors().onOverlay)
@@ -4498,6 +5192,26 @@ struct PlayerPage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.colors().videoBackground)
+    // 遥控器「返回」：pushUrl 进来的本页本该由系统路由弹出，但控制条上的按钮会把按键事件
+    // 吃在自己那层，实测按返回既收不起面板也不退出页面（TCL 连按三次仍停在播放页）——
+    // 用户只剩画面左上角那个 48vp 的箭头，而遥控器点不到它。这里在页面根统一接管：
+    // 先 flushStop() 补报最终进度，再回详情页（详情页据此刷新进度与已看标记）。
+    .onKeyEvent((event: KeyEvent) => {
+      if (!TvMode.isKeyPress(event) || event.keyCode !== TvMode.KEY_BACK) {
+        return;
+      }
+      // BACK 分层（任务#1557，v1001142 实测）：音轨面板打开时一次 BACK 直接退出
+      // 播放页，面板与页面两层被一次穿透。弹层必须先关自己（closeTrackSheet
+      // 顺带把焦点交回中央键），再按 BACK 才退页。
+      if (this.showTrackSheet) {
+        this.closeTrackSheet();
+        event.stopPropagation();
+        return;
+      }
+      this.flushStop();
+      router.back();
+      event.stopPropagation();
+    })
     // 播放区实测尺寸：按比例算视频面尺寸时用实测值而不是屏幕尺寸
     //（分屏/悬浮窗/系统栏占位时两者并不相等，用屏幕尺寸会把画面算大导致被裁）
     .onAreaChange((_oldArea: Area, newArea: Area) => {

@@ -3,6 +3,7 @@ import { ThemeColors, ThemeConstants } from '../../common/ThemeConstants';
 import { AppViewModel } from '../../viewmodel/AppViewModel';
 import { PageHeader } from '../../components/PageHeader';
 import { SectionHeader } from '../../components/SectionHeader';
+import { SettingCell } from '../../components/SettingCell';
 
 interface AdminLink {
   title: string;
@@ -22,8 +23,8 @@ interface AdminGroup {
 @Entry
 @Component
 struct AdminHubPage {
-  private groups: AdminGroup[] = [
 
+  private groups: AdminGroup[] = [
     {
       title: '用户与设备',
       icon: 'person_2',
@@ -163,44 +164,22 @@ struct AdminHubPage {
   }
 
   /**
-   * 管理项行 —— 对齐 mybooks_ohos 的 `SettingCell`：
-   * 标题 16fp `text_primary`、副标题 12fp `text_secondary`、尾部 chevron 16fp `text_tertiary`、
-   * 四边 16vp 内边距、按下态 `surface_pressed`（原来用 › 字符 + 14/11fp 文案）。
+   * 管理项行 —— 直接用 `SettingCell`：图标 + 标题 + 副标题 + chevron。
+   * 电视上的焦点由 `SettingCell` 内部的透明标签按钮焦点层承担
+   * （本平台不把 `Button({type}){子节点}` 与可聚焦容器登记为焦点目标）。
    */
   @Builder
   AdminLinkTile(link: AdminLink) {
-    Row({ space: 12 }) {
-      SymbolGlyph(this.iconResource(link.icon))
-        .fontSize(ThemeConstants.ICON_LARGE)
-        .fontColor([this.colors().brandPrimary])
-        .width(28)
-      Column({ space: 4 }) {
-        Text(link.title)
-          .fontSize(ThemeConstants.TITLE_MEDIUM)
-          .fontColor(this.colors().textPrimary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(link.subtitle)
-          .fontSize(ThemeConstants.META_SMALL)
-          .fontColor(this.colors().textSecondary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+    SettingCell({
+      title: link.title,
+      subtitle: link.subtitle,
+      showIcon: true,
+      icon: this.iconResource(link.icon),
+      showChevron: true,
+      controlId: `admin-link-${link.title}`,
+      onTap: () => {
+        this.openLink(link);
       }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(ThemeConstants.ICON_SMALL)
-        .fontColor([this.colors().textTertiary])
-    }
-    .width('100%')
-    .padding(ThemeConstants.PAGE_PADDING)
-    .stateStyles({
-      pressed: {
-        .backgroundColor(this.colors().surfacePressed)
-      }
-    })
-    .onClick(() => {
-      this.openLink(link);
     })
   }
 

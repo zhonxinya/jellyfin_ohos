@@ -11,6 +11,7 @@ import { PlaybackState } from '../common/PlaybackState';
 import { PlayerAspect, kScaleTypeFit, kScaleTypeFitCrop } from '../common/PlayerAspect';
 import { WindowFullscreen, PlayerOrientation } from '../common/WindowFullscreen';
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { JsonUtil } from '../common/JsonUtil';
 import { UiState } from '../common/UiState';
 import { MediaItem } from '../models/MediaItem';
@@ -333,6 +334,14 @@ export struct ShortVideoPage {
    */
   @State private chromeVisible: boolean = true;
   private chromeHideTimerId: number = -1;
+  /**
+   * 遥控器焦点所在控件（`sv-failure-player` / `sv-end-refill` 这类唯一 key）。
+   *
+   * 只有**失败卡片**与**看完卡片**的按钮参与遥控器导航（画面浮层与侧栏动作仍是
+   * 触屏专属，理由见 `IdleFocusAnchor`）。不用 `stateStyles.focused`：本平台只加不清，
+   * 两张卡片的按钮会同时亮框；也不用单个 bool：每张卡片有两个按钮，且卡片会随状态切换。
+   */
+  @State private focusKey: string = '';
   /** 自动跳过倒计时的剩余毫秒（0 = 不显示倒计时） */
   @State private skipLeftMs: number = 0;
   /** 双击快进的瞬时提示（非空即显示） */
@@ -586,6 +595,11 @@ export struct ShortVideoPage {
   private colors(): ThemeColors {
     this.themeTick;
     return AppViewModel.getInstance().colors();
+  }
+
+  /** 遥控器焦点是否在指定控件上（焦点环由它显式驱动，见 `focusKey`） */
+  private focused(key: string): boolean {
+    return this.focusKey === key;
   }
 
   // ─────────────────────────── 取数 ───────────────────────────
@@ -1589,6 +1603,7 @@ export struct ShortVideoPage {
       if (left <= 0) {
         this.cancelAutoSkip();
         this.advance(1);
+        this.focusSurface();
         return;
       }
       this.skipLeftMs = left;
@@ -2097,6 +2112,46 @@ export struct ShortVideoPage {
     router.pushUrl({ url: 'pages/settings/ShortVideoSettingsPage' });
   }
 
+  /** 失败卡片「去播放页」：当前条目交给完整播放页 */
+  private openCurrentInPlayer(): void {
+    const item: MediaItem | null = this.currentItem();
+    if (item !== null) {
+      this.openInPlayer(item);
+    }
+  }
+
+  /** 失败卡片「跳过」：取消倒计时，立刻下一条 */
+  private skipCurrentFailure(): void {
+    this.cancelAutoSkip();
+    this.advance(1);
+    this.focusSurface();
+  }
+
+  /**
+   * 把遥控器焦点交回画面。
+   *
+   * `FailureCard` / `EndCard` 的按钮随 `if` 卸载后，焦点会留在已销毁的节点上（真空态：
+   * 方向键与确定键全无响应）。锚点是常在的，每次这类浮层收起后申请一次即可。
+   */
+  private focusSurface(): void {
+    TvMode.requestFocusActivateRetry(this.getUIContext(), 'sv-idle-anchor');
+  }
+
+  /**
+   * 卡片按钮上的 UP：显式把光标退回画面锚点。
+   *
+   * 不靠引擎的几何寻路：卡片按钮下方与四周没有别的可聚焦节点，一旦它把焦点抛进
+   * "上下都没有目标"的区域，遥控器就停在按钮上再也回不到画面（暂停/快进失效）。
+   * 直接回锚点，语义也符合直觉 —— 上 = 回到画面。
+   */
+  private escapeCard(event: KeyEvent): boolean {
+    if (!TvMode.isKeyPress(event) || event.keyCode !== TvMode.KEY_DPAD_UP) {
+      return false;
+    }
+    this.focusSurface();
+    return true;
+  }
+
   /**
    * 方向按钮的文案：跟随系统 / 横屏 / 竖屏。
    *
@@ -2185,6 +2240,8 @@ export struct ShortVideoPage {
     this.applyOrientation();
     // 刚进全屏时把控件亮出来（用户需要看到"我进了全屏"以及怎么退出去），随后照常自动隐藏
     this.revealChrome(true);
+    // 页签栏收起后焦点还停在它上面 → 整页没有可导航的起点，先把光标放进画面
+    TvMode.requestFocusActivateRetry(this.getUIContext(), 'sv-idle-anchor');
   }
 
   /** 退出主动全屏：方向还原成进全屏之前的选择，底部页签栏回来 */
@@ -3115,10 +3172,24 @@ export struct ShortVideoPage {
           .backgroundColor(this.colors().brandPrimary)
           .borderRadius(ThemeConstants.BUTTON_RADIUS)
           .height(ThemeConstants.BUTTON_HEIGHT)
-          .onClick(() => {
-            const item: MediaItem | null = this.currentItem();
-            if (item !== null) {
-              this.openInPlayer(item);
+          .id('sv-failure-player')
+          .border({
+            width: this.focused('sv-failure-player') ? TvMode.focusRingWidth() : 0,
+            color: this.colors().onOverlay,
+            radius: ThemeConstants.BUTTON_RADIUS
+          })
+          .onFocus(() => {
+            this.focusKey = 'sv-failure-player';
+          })
+          .onBlur(() => {
+            if (this.focusKey === 'sv-failure-player') {
+              this.focusKey = '';
+            }
+          })
+          .onClick(() => { this.openCurrentInPlayer(); })
+          .onKeyEvent((event: KeyEvent) => {
+            if (this.escapeCard(event) || TvMode.handleConfirmKey(event, () => { this.openCurrentInPlayer(); })) {
+              event.stopPropagation();
             }
           })
         Button('跳过', { type: ButtonType.Normal, stateEffect: false })
@@ -3127,9 +3198,25 @@ export struct ShortVideoPage {
           .backgroundColor(this.colors().overlayControl)
           .borderRadius(ThemeConstants.BUTTON_RADIUS)
           .height(ThemeConstants.BUTTON_HEIGHT)
-          .onClick(() => {
-            this.cancelAutoSkip();
-            this.advance(1);
+          .id('sv-failure-skip')
+          .border({
+            width: this.focused('sv-failure-skip') ? TvMode.focusRingWidth() : 0,
+            color: this.colors().onOverlay,
+            radius: ThemeConstants.BUTTON_RADIUS
+          })
+          .onFocus(() => {
+            this.focusKey = 'sv-failure-skip';
+          })
+          .onBlur(() => {
+            if (this.focusKey === 'sv-failure-skip') {
+              this.focusKey = '';
+            }
+          })
+          .onClick(() => { this.skipCurrentFailure(); })
+          .onKeyEvent((event: KeyEvent) => {
+            if (this.escapeCard(event) || TvMode.handleConfirmKey(event, () => { this.skipCurrentFailure(); })) {
+              event.stopPropagation();
+            }
           })
       }
     }
@@ -3156,19 +3243,128 @@ export struct ShortVideoPage {
           .backgroundColor(this.colors().brandPrimary)
           .borderRadius(ThemeConstants.BUTTON_RADIUS)
           .height(ThemeConstants.BUTTON_HEIGHT)
+          .id('sv-end-refill')
+          .border({
+            width: this.focused('sv-end-refill') ? TvMode.focusRingWidth() : 0,
+            color: this.colors().onOverlay,
+            radius: ThemeConstants.BUTTON_RADIUS
+          })
+          .onFocus(() => {
+            this.focusKey = 'sv-end-refill';
+          })
+          .onBlur(() => {
+            if (this.focusKey === 'sv-end-refill') {
+              this.focusKey = '';
+            }
+          })
           .onClick(() => { this.loadFeed(); })
+          .onKeyEvent((event: KeyEvent) => {
+            if (this.escapeCard(event) || TvMode.handleConfirmKey(event, () => { this.loadFeed(); })) {
+              event.stopPropagation();
+            }
+          })
         Button('设置', { type: ButtonType.Normal, stateEffect: false })
           .fontSize(ThemeConstants.META_MEDIUM)
           .fontColor(this.colors().onOverlay)
           .backgroundColor(this.colors().overlayControl)
           .borderRadius(ThemeConstants.BUTTON_RADIUS)
           .height(ThemeConstants.BUTTON_HEIGHT)
+          .id('sv-end-settings')
+          .border({
+            width: this.focused('sv-end-settings') ? TvMode.focusRingWidth() : 0,
+            color: this.colors().onOverlay,
+            radius: ThemeConstants.BUTTON_RADIUS
+          })
+          .onFocus(() => {
+            this.focusKey = 'sv-end-settings';
+          })
+          .onBlur(() => {
+            if (this.focusKey === 'sv-end-settings') {
+              this.focusKey = '';
+            }
+          })
           .onClick(() => { this.openSettings(); })
+          .onKeyEvent((event: KeyEvent) => {
+            if (this.escapeCard(event) || TvMode.handleConfirmKey(event, () => { this.openSettings(); })) {
+              event.stopPropagation();
+            }
+          })
       }
     }
     .padding({ left: 24, right: 24, top: 20, bottom: 20 })
     .backgroundColor(this.colors().overlayControlStrong)
     .borderRadius(ThemeConstants.CARD_RADIUS)
+  }
+
+  /**
+   * 电视「画面待机焦点」。
+   *
+   * 本页内容区是 Swiper + 触屏手势层，没有任何可聚焦控件 —— 遥控器进到「视频」页后
+   * 方向键与确定键全无反应（只有外壳页签栏还能用）。这里放一个 2vp 隐形按钮接住焦点，
+   * 给出遥控器直键（与播放页同一套约定，见 PlayerPage.IdleFocusAnchor）：
+   *
+   * · 确定 = 暂停/继续
+   * · 左右 = ±10 秒
+   * · 上下 = 有新卡片按钮（失败/看完）时先把焦点交给它，否则直接上/下一条
+   *
+   * 画面浮层与侧栏动作**刻意不参与焦点导航**：离屏 Swiper 卡片的同名按钮坐标完全重叠，
+   * 聚焦后没有可靠的路回到锚点（暂停/快进就再也按不到），且自动隐藏逻辑会与焦点打架。
+   * 这些动作在电视上走「设置」页签与「媒体库」详情页。
+   *
+   * **必须是「文字标签 Button」**：容器加 `focusable(true)` 在本平台不登记焦点目标。
+   */
+  @Builder
+  IdleFocusAnchor() {
+    Button(' ')
+      .width(TvMode.sz(2))
+      .height(TvMode.sz(2))
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .opacity(0.01)
+      .position({ x: 0, y: 0 })
+      .focusable(true)
+      .id('sv-idle-anchor')
+      .onAppear(() => {
+        // 本页在 Tabs 里是常驻内存的：首帧挂载时可能还停在别的页签，别抢焦点
+        if (this.activeTab === kVideoTabIndex) {
+          TvMode.requestFocusActivateRetry(this.getUIContext(), 'sv-idle-anchor');
+        }
+      })
+      .onKeyEvent((event: KeyEvent) => {
+        if (!TvMode.isKeyPress(event)) {
+          return;
+        }
+        const key: number = event.keyCode;
+        if (key === TvMode.KEY_DPAD_CENTER) {
+          this.togglePause();
+          event.stopPropagation();
+          return;
+        }
+        if (key === TvMode.KEY_DPAD_LEFT || key === TvMode.KEY_DPAD_RIGHT) {
+          const forward: boolean = key === TvMode.KEY_DPAD_RIGHT;
+          this.skipBy(forward ? kSkipStepMs : -kSkipStepMs);
+          this.showSeekHint(forward);
+          event.stopPropagation();
+          return;
+        }
+        if (key === TvMode.KEY_DPAD_UP || key === TvMode.KEY_DPAD_DOWN) {
+          const up: boolean = key === TvMode.KEY_DPAD_UP;
+          // 失败 / 看完两态有可点的卡片按钮：先把焦点交给它们，否则按键只是"换条"
+          let cardFirst: string = '';
+          if (this.playbackError.length > 0) {
+            cardFirst = 'sv-failure-player';
+          } else if (this.reachedEnd && !this.appendPending) {
+            cardFirst = 'sv-end-refill';
+          }
+          if (cardFirst.length > 0) {
+            TvMode.requestFocusActivateRetry(this.getUIContext(), cardFirst);
+          } else {
+            this.cancelAutoSkip();
+            this.advance(up ? -1 : 1);
+          }
+          event.stopPropagation();
+        }
+      })
   }
 
   build() {
@@ -3263,6 +3459,10 @@ export struct ShortVideoPage {
           })
           .width('100%')
           .height('100%')
+
+          // ③.5 遥控器待机焦点（see IdleFocusAnchor）——放在 Swiper 之上，
+          //      不影响触摸（2vp），只负责接住 D-pad
+          this.IdleFocusAnchor()
 
           // ④ 底部进度（细线 + 时间读数）
           if (this.videoReady || this.paused) {

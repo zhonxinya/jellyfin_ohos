@@ -9,6 +9,9 @@ import { SectionCard } from '../../components/SectionCard';
 import { SettingCell } from '../../components/SettingCell';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SecondaryButton } from '../../components/SecondaryButton';
+import { TvMode } from '../../common/TvMode';
 
 /** 这一段配置的 key（`GET /System/Configuration/{key}` 实测可用） */
 const BRANDING_CONFIG_KEY = 'branding';
@@ -128,6 +131,8 @@ struct BrandingSettingsPage {
 
   @Builder
   TextAreaRow(title: string, hint: string, value: string, placeholder: string,
+              controlId: string, prevId: string, nextId: string,
+              nextIsButton: boolean, prevIsButton: boolean,
               onChange: (value: string) => void) {
     Column({ space: 6 }) {
       Text(title)
@@ -139,11 +144,19 @@ struct BrandingSettingsPage {
         .fontColor(this.colors().textSecondary)
         .width('100%')
       TextArea({ text: value, placeholder: placeholder })
+        .id(controlId)
         .width('100%')
         .height(120)
         .onChange((text: string) => {
           onChange(text);
           this.touch();
+        })
+        // 输入框会吞掉方向键，不显式改道，遥控器进了输入框就出不来
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(
+            this.getUIContext(), event, prevId, nextId, nextIsButton, prevIsButton)) {
+            event.stopPropagation();
+          }
         })
     }
     .alignItems(HorizontalAlign.Start)
@@ -203,6 +216,7 @@ struct BrandingSettingsPage {
                     subtitle: '服务端下发的标记；Web 客户端据此决定是否显示启动画面',
                     showToggle: true,
                     toggleOn: this.splashscreen,
+                    controlId: 'brand-toggle-splash',
                     onToggle: (value: boolean) => {
                       this.splashscreen = value;
                       this.touch();
@@ -212,6 +226,7 @@ struct BrandingSettingsPage {
                   this.TextAreaRow('登录免责声明',
                     '显示在 Web 登录页上的说明文字；本应用的登录页不读取它',
                     this.disclaimer, '例如：本服务器仅供家庭内部使用',
+                    'brand-disclaimer', 'brand-toggle-splash', 'brand-custom-css', false, true,
                     (value: string) => {
                       this.disclaimer = value;
                     })
@@ -225,6 +240,7 @@ struct BrandingSettingsPage {
                   this.TextAreaRow('自定义 CSS',
                     '注入到 Web 客户端的样式表；只影响 Web，不影响本应用界面',
                     this.customCss, '例如：.detailPagePrimaryContainer { background: #111 }',
+                    'brand-custom-css', 'brand-disclaimer', 'brand-settings-save', true, false,
                     (value: string) => {
                       this.customCss = value;
                     })
@@ -248,26 +264,24 @@ struct BrandingSettingsPage {
           .scrollBar(BarState.Auto)
 
           Row({ space: 10 }) {
-            Button('恢复')
-              .layoutWeight(1)
-              .height(44)
-              .backgroundColor(this.colors().surfacePressed)
-              .fontColor(this.colors().textPrimary)
-              .enabled(!this.saving && this.isDirty())
-              .onClick(() => {
+            // busy 而不是 .enabled(false)：禁用会退出焦点树，电视上光标停在保存键时整页遥控器失灵
+            SecondaryButton({
+              label: '恢复', fullWidth: false, busy: this.saving || !this.isDirty(),
+              controlId: 'brand-settings-reset',
+              onTap: () => {
                 this.load();
                 this.actionOk = true;
                 this.actionMessage = '已恢复为服务器上的当前设置';
-              })
-            Button(this.saving ? '保存中...' : '保存')
-              .layoutWeight(2)
-              .height(44)
-              .backgroundColor(this.colors().brandPrimary)
-              .fontColor(this.colors().onBrand)
-              .enabled(!this.saving && this.isDirty())
-              .onClick(() => {
+              }
+            }).layoutWeight(1)
+            PrimaryButton({
+              label: this.saving ? '保存中...' : '保存', fullWidth: false,
+              busy: this.saving || !this.isDirty(),
+              controlId: 'brand-settings-save',
+              onTap: () => {
                 this.save();
-              })
+              }
+            }).layoutWeight(2)
           }
           .width('100%')
           .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,

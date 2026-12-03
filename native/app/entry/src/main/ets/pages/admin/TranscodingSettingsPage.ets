@@ -7,9 +7,14 @@ import { AppViewModel } from '../../viewmodel/AppViewModel';
 import { PageHeader } from '../../components/PageHeader';
 import { SectionCard } from '../../components/SectionCard';
 import { SettingCell } from '../../components/SettingCell';
+import { SettingsToggleRow } from '../../components/SettingsToggleRow';
 import { ChipButton } from '../../components/ChipButton';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
+import { PrimaryButton } from '../../components/PrimaryButton';
+import { SecondaryButton } from '../../components/SecondaryButton';
+import { OptionRow } from '../../components/OptionRow';
+import { TvMode } from '../../common/TvMode';
 
 /** 这一段配置的 key（`GET /System/Configuration/encoding`） */
 const ENCODING_CONFIG_KEY = 'encoding';
@@ -325,6 +330,18 @@ struct TranscodingSettingsPage {
     this.actionMessage = '';
   }
 
+  /**
+   * 关闭弹层并把焦点还给打开它的那一行（行 id 与 `sheet` 同名）。
+   *
+   * 弹层由 `if` 渲染，关闭时焦点所在的选项行直接卸载 —— 不补一次申请，
+   * 遥控器就停在"没有焦点的页面"上，方向键与确定键全无响应。
+   */
+  private closeSheet(): void {
+    const id: string = `trans-row-${this.sheet}`;
+    this.sheet = '';
+    TvMode.requestFocusActivateRetry(this.getUIContext(), id);
+  }
+
   private validationError(): string {
     if (this.h264Crf < 0 || this.h264Crf > 51 || this.h265Crf < 0 || this.h265Crf > 51) {
       return 'CRF 取值范围是 0–51（越小越清晰、体积越大）';
@@ -426,7 +443,7 @@ struct TranscodingSettingsPage {
     } else {
       this.tonemapRange = value;
     }
-    this.sheet = '';
+    this.closeSheet();
     this.touch();
   }
 
@@ -444,21 +461,13 @@ struct TranscodingSettingsPage {
       List({ space: 2 }) {
         ForEach(this.choicesFor(this.sheet), (choice: Choice) => {
           ListItem() {
-            Row() {
-              Text(choice.label)
-                .fontSize(ThemeConstants.BODY_MEDIUM)
-                .fontColor(this.colors().textPrimary)
-                .layoutWeight(1)
-              if (choice.value === this.currentValueOf(this.sheet)) {
-                SymbolGlyph($r('sys.symbol.checkmark'))
-                  .fontSize(ThemeConstants.ICON_SMALL)
-                  .fontColor([this.colors().brandPrimary])
+            OptionRow({
+              label: choice.label,
+              selected: choice.value === this.currentValueOf(this.sheet),
+              controlId: `trans-choice-${choice.value}`,
+              onTap: () => {
+                this.applyChoice(choice.value);
               }
-            }
-            .width('100%')
-            .padding({ top: 10, bottom: 10 })
-            .onClick(() => {
-              this.applyChoice(choice.value);
             })
           }
         }, (choice: Choice) => choice.value)
@@ -466,14 +475,13 @@ struct TranscodingSettingsPage {
       .width('100%')
       .height(320)
       .scrollBar(BarState.Auto)
-      Button('取消')
-        .width('100%')
-        .height(44)
-        .backgroundColor(this.colors().surfacePressed)
-        .fontColor(this.colors().textSecondary)
-        .onClick(() => {
-          this.sheet = '';
-        })
+      SecondaryButton({
+        label: '取消',
+        controlId: 'trans-sheet-cancel',
+        onTap: () => {
+          this.closeSheet();
+        }
+      })
     }
     .padding(20)
     .backgroundColor(this.colors().cardBackground)
@@ -501,6 +509,8 @@ struct TranscodingSettingsPage {
    */
   @Builder
   NumberRow(title: string, hint: string, value: number, signed: boolean,
+            controlId: string, prevId: string, nextId: string,
+            nextIsButton: boolean, prevIsButton: boolean,
             onChange: (value: number) => void) {
     Row({ space: 8 }) {
       Column({ space: 4 }) {
@@ -514,6 +524,7 @@ struct TranscodingSettingsPage {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
       TextInput({ text: `${value}` })
+        .id(controlId)
         .type(signed ? InputType.Normal : InputType.Number)
         .width(100)
         .textAlign(TextAlign.End)
@@ -523,6 +534,13 @@ struct TranscodingSettingsPage {
           onChange(parsed);
           this.touch();
         })
+        // 输入框会吞掉方向键，不显式改道，遥控器进了输入框就出不来
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(
+            this.getUIContext(), event, prevId, nextId, nextIsButton, prevIsButton)) {
+            event.stopPropagation();
+          }
+        })
     }
     .width('100%')
     .padding(ThemeConstants.PAGE_PADDING)
@@ -530,6 +548,8 @@ struct TranscodingSettingsPage {
 
   @Builder
   TextRow(title: string, hint: string, value: string, placeholder: string,
+          controlId: string, prevId: string, nextId: string,
+          nextIsButton: boolean, prevIsButton: boolean,
           onChange: (value: string) => void) {
     Column({ space: 6 }) {
       Text(title)
@@ -541,10 +561,17 @@ struct TranscodingSettingsPage {
         .fontColor(this.colors().textSecondary)
         .width('100%')
       TextInput({ text: value, placeholder: placeholder })
+        .id(controlId)
         .width('100%')
         .onChange((text: string) => {
           onChange(text);
           this.touch();
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(
+            this.getUIContext(), event, prevId, nextId, nextIsButton, prevIsButton)) {
+            event.stopPropagation();
+          }
         })
     }
     .alignItems(HorizontalAlign.Start)
@@ -554,6 +581,8 @@ struct TranscodingSettingsPage {
 
   @Builder
   ListRow(title: string, hint: string, value: string, placeholder: string,
+          controlId: string, prevId: string, nextId: string,
+          nextIsButton: boolean, prevIsButton: boolean,
           onChange: (value: string) => void) {
     Column({ space: 6 }) {
       Text(title)
@@ -565,11 +594,18 @@ struct TranscodingSettingsPage {
         .fontColor(this.colors().textSecondary)
         .width('100%')
       TextArea({ text: value, placeholder: placeholder })
+        .id(controlId)
         .width('100%')
         .height(96)
         .onChange((text: string) => {
           onChange(text);
           this.touch();
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleInputVerticalNav(
+            this.getUIContext(), event, prevId, nextId, nextIsButton, prevIsButton)) {
+            event.stopPropagation();
+          }
         })
     }
     .alignItems(HorizontalAlign.Start)
@@ -577,19 +613,8 @@ struct TranscodingSettingsPage {
     .padding(ThemeConstants.PAGE_PADDING)
   }
 
-  @Builder
-  ToggleRow(title: string, hint: string, on: boolean, onChange: (value: boolean) => void) {
-    SettingCell({
-      title: title,
-      subtitle: hint,
-      showToggle: true,
-      toggleOn: on,
-      onToggle: (value: boolean) => {
-        onChange(value);
-        this.touch();
-      }
-    })
-  }
+  // 开关行统一用 components/SettingsToggleRow（@Component + @Prop）：
+  // 页面内 @Builder 按值收状态，父级重渲染不会刷新开关图形（实测连按不生效）。
 
   build() {
     Stack() {
@@ -645,54 +670,99 @@ struct TranscodingSettingsPage {
                     showIcon: true,
                     icon: $r('sys.symbol.display'),
                     showChevron: true,
+                    controlId: 'trans-row-accel',
                     onTap: () => {
                       this.sheet = 'accel';
                     }
                   })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('启用硬件编码', '用显卡编码（需要上面的类型可用）',
-                    this.hwEncoding, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '启用硬件编码',
+                    subtitle: '用显卡编码（需要上面的类型可用）',
+                    isOn: this.hwEncoding,
+                    controlId: 'trans-toggle-hw-encoding',
+                    onChange: (value: boolean) => {
                       this.hwEncoding = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('优先系统原生硬解', '解码时优先用系统接口而不是 ffmpeg 的 hwaccel',
-                    this.preferNativeHw, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '优先系统原生硬解',
+                    subtitle: '解码时优先用系统接口而不是 ffmpeg 的 hwaccel',
+                    isOn: this.preferNativeHw,
+                    controlId: 'trans-toggle-prefer-native',
+                    onChange: (value: boolean) => {
                       this.preferNativeHw = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('10bit HEVC 硬解', '允许硬件解码 10bit HEVC',
-                    this.depth10Hevc, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '10bit HEVC 硬解',
+                    subtitle: '允许硬件解码 10bit HEVC',
+                    isOn: this.depth10Hevc,
+                    controlId: 'trans-toggle-10bit-hevc',
+                    onChange: (value: boolean) => {
                       this.depth10Hevc = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('10bit VP9 硬解', '允许硬件解码 10bit VP9',
-                    this.depth10Vp9, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '10bit VP9 硬解',
+                    subtitle: '允许硬件解码 10bit VP9',
+                    isOn: this.depth10Vp9,
+                    controlId: 'trans-toggle-10bit-vp9',
+                    onChange: (value: boolean) => {
                       this.depth10Vp9 = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('Intel 低功耗 H.264 编码', '仅 Intel 核显；可能牺牲一点质量换功耗',
-                    this.intelH264, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: 'Intel 低功耗 H.264 编码',
+                    subtitle: '仅 Intel 核显；可能牺牲一点质量换功耗',
+                    isOn: this.intelH264,
+                    controlId: 'trans-toggle-intel-h264',
+                    onChange: (value: boolean) => {
                       this.intelH264 = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('Intel 低功耗 HEVC 编码', '仅 Intel 核显',
-                    this.intelHevc, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: 'Intel 低功耗 HEVC 编码',
+                    subtitle: '仅 Intel 核显',
+                    isOn: this.intelHevc,
+                    controlId: 'trans-toggle-intel-hevc',
+                    onChange: (value: boolean) => {
                       this.intelHevc = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.ListRow('硬件解码编码器', '允许硬解的编码格式，每行一个（例如 h264）',
-                    this.decodingCodecs, 'h264\nhevc',
+                    this.decodingCodecs, 'h264\nhevc', 'trans-decode-codecs',
+                    'trans-toggle-intel-hevc', 'trans-toggle-nvdec', true, true,
                     (value: string) => {
                       this.decodingCodecs = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('增强 NVDEC 解码', 'NVIDIA 显卡上使用增强版 NVDEC 解码器（部分驱动需要关闭）',
-                    this.enhancedNvdec, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '增强 NVDEC 解码',
+                    subtitle: 'NVIDIA 显卡上使用增强版 NVDEC 解码器（部分驱动需要关闭）',
+                    isOn: this.enhancedNvdec,
+                    controlId: 'trans-toggle-nvdec',
+                    onChange: (value: boolean) => {
                       this.enhancedNvdec = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.TextRow('VAAPI 设备', '仅 VAAPI 用得到（例如 /dev/dri/renderD128）',
-                    this.vaapiDevice, '/dev/dri/renderD128',
+                    this.vaapiDevice, '/dev/dri/renderD128', 'trans-vaapi-device',
+                    'trans-toggle-nvdec', 'trans-h264-crf', false, true,
                     (value: string) => {
                       this.vaapiDevice = value;
                     })
@@ -704,14 +774,14 @@ struct TranscodingSettingsPage {
                 showHeaderIcon: true }) {
                 Column() {
                   this.NumberRow('H.264 CRF', '画质/体积权衡，0–51，越小越清晰（默认 23）',
-                    this.h264Crf, false,
-                  (value: number) => {
+                    this.h264Crf, false, 'trans-h264-crf', 'trans-vaapi-device', 'trans-h265-crf',
+                  false, false, (value: number) => {
                       this.h264Crf = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('H.265 CRF', '0–51，越小越清晰（默认 28）',
-                    this.h265Crf, false,
-                  (value: number) => {
+                    this.h265Crf, false, 'trans-h265-crf', 'trans-h264-crf', 'trans-row-preset',
+                  true, false, (value: number) => {
                       this.h265Crf = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
@@ -722,52 +792,71 @@ struct TranscodingSettingsPage {
                     showIcon: true,
                     icon: $r('sys.symbol.video_speed'),
                     showChevron: true,
+                    controlId: 'trans-row-preset',
                     onTap: () => {
                       this.sheet = 'preset';
                     }
                   })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('编码线程数', '用 -1 表示自动（按 CPU 核数决定）',
-                    this.threadCount, true,
-                  (value: number) => {
+                    this.threadCount, true, 'trans-thread-count', 'trans-row-preset',
+                  'trans-toggle-allow-hevc', true, true, (value: number) => {
                       this.threadCount = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('允许 HEVC 编码', '关闭后客户端要 HEVC 时也会用 H.264',
-                    this.allowHevc, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '允许 HEVC 编码',
+                    subtitle: '关闭后客户端要 HEVC 时也会用 H.264',
+                    isOn: this.allowHevc,
+                    controlId: 'trans-toggle-allow-hevc',
+                    onChange: (value: boolean) => {
                       this.allowHevc = value;
-                    })
+                      this.touch();
+                    }
+                  })
                 }
                 .width('100%')
               }
 
               SectionCard({ title: '转码行为', icon: $r('sys.symbol.timer'), showHeaderIcon: true }) {
                 Column() {
-                  this.ToggleRow('启用限速', '转码进度追上播放进度后暂停编码，省 CPU',
-                    this.throttling, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '启用限速',
+                    subtitle: '转码进度追上播放进度后暂停编码，省 CPU',
+                    isOn: this.throttling,
+                    controlId: 'trans-toggle-throttling',
+                    onChange: (value: boolean) => {
                       this.throttling = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('限速延迟（秒）', '落后这么多秒之后才开始限速',
-                    this.throttleDelay, false,
-                  (value: number) => {
+                    this.throttleDelay, false, 'trans-throttle-delay', 'trans-toggle-throttling',
+                  'trans-downmix-boost', false, true, (value: number) => {
                       this.throttleDelay = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('立体声增益', '多声道降到立体声时的音量倍数',
-                    this.downMixBoost, true,
-                  (value: number) => {
+                    this.downMixBoost, true, 'trans-downmix-boost', 'trans-throttle-delay',
+                  'trans-toggle-subtitle-extract', true, false, (value: number) => {
                       this.downMixBoost = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('提取字幕', '把内嵌字幕抽出来单独传送（否则只能烧录进画面）',
-                    this.subtitleExtraction, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '提取字幕',
+                    subtitle: '把内嵌字幕抽出来单独传送（否则只能烧录进画面）',
+                    isOn: this.subtitleExtraction,
+                    controlId: 'trans-toggle-subtitle-extract',
+                    onChange: (value: boolean) => {
                       this.subtitleExtraction = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('复用队列上限', '网络慢时可适当调大；过大更吃内存',
-                    this.muxingQueue, false,
-                  (value: number) => {
+                    this.muxingQueue, false, 'trans-muxing-queue', 'trans-toggle-subtitle-extract',
+                  'trans-row-deinterlace', true, true, (value: number) => {
                       this.muxingQueue = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
@@ -778,19 +867,27 @@ struct TranscodingSettingsPage {
                     showIcon: true,
                     icon: $r('sys.symbol.aspectratio'),
                     showChevron: true,
+                    controlId: 'trans-row-deinterlace',
                     onTap: () => {
                       this.sheet = 'deinterlace';
                     }
                   })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('隔行扫描倍帧', '按两倍帧率输出（更顺滑，也更吃性能）',
-                    this.deinterlaceDoubleRate, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '隔行扫描倍帧',
+                    subtitle: '按两倍帧率输出（更顺滑，也更吃性能）',
+                    isOn: this.deinterlaceDoubleRate,
+                    controlId: 'trans-toggle-deinterlace-double',
+                    onChange: (value: boolean) => {
                       this.deinterlaceDoubleRate = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.ListRow('按需提取关键帧的容器',
                     '这些容器里的视频会从元数据里找关键帧，而不是整段扫一遍，每行一个（例如 mkv）',
-                    this.keyframeExtractExtensions, 'mkv',
+                    this.keyframeExtractExtensions, 'mkv', 'trans-keyframe-ext',
+                    'trans-toggle-deinterlace-double', 'trans-toggle-tonemapping', true, true,
                     (value: string) => {
                       this.keyframeExtractExtensions = value;
                     })
@@ -801,10 +898,16 @@ struct TranscodingSettingsPage {
               SectionCard({ title: 'HDR 转 SDR（色调映射）', icon: $r('sys.symbol.sun_max'),
                 showHeaderIcon: true }) {
                 Column() {
-                  this.ToggleRow('启用色调映射', '把 HDR 片源转成 SDR 时不至于发灰/过曝',
-                    this.tonemapping, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '启用色调映射',
+                    subtitle: '把 HDR 片源转成 SDR 时不至于发灰/过曝',
+                    isOn: this.tonemapping,
+                    controlId: 'trans-toggle-tonemapping',
+                    onChange: (value: boolean) => {
                       this.tonemapping = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   SettingCell({
                     title: '算法',
@@ -813,6 +916,7 @@ struct TranscodingSettingsPage {
                     showIcon: true,
                     icon: $r('sys.symbol.sun_max'),
                     showChevron: true,
+                    controlId: 'trans-row-algo',
                     onTap: () => {
                       this.sheet = 'algo';
                     }
@@ -825,6 +929,7 @@ struct TranscodingSettingsPage {
                     showIcon: true,
                     icon: $r('sys.symbol.textformat'),
                     showChevron: true,
+                    controlId: 'trans-row-mode',
                     onTap: () => {
                       this.sheet = 'mode';
                     }
@@ -837,43 +942,50 @@ struct TranscodingSettingsPage {
                     showIcon: true,
                     icon: $r('sys.symbol.aspectratio'),
                     showChevron: true,
+                    controlId: 'trans-row-range',
                     onTap: () => {
                       this.sheet = 'range';
                     }
                   })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('峰值亮度', '参考白点（nits）',
-                    this.tonemapPeak, false,
-                  (value: number) => {
+                    this.tonemapPeak, false, 'trans-tonemap-peak', 'trans-row-range',
+                  'trans-tonemap-desat', false, true, (value: number) => {
                       this.tonemapPeak = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('饱和度', '0 表示不调整',
-                    this.tonemapDesat, true,
-                  (value: number) => {
+                    this.tonemapDesat, true, 'trans-tonemap-desat', 'trans-tonemap-peak',
+                  'trans-tonemap-param', false, false, (value: number) => {
                       this.tonemapDesat = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('色调映射参数', '0 表示不传该参数',
-                    this.tonemapParam, true,
-                  (value: number) => {
+                    this.tonemapParam, true, 'trans-tonemap-param', 'trans-tonemap-desat',
+                  'trans-toggle-vpp', true, false, (value: number) => {
                       this.tonemapParam = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('VPP 色调映射', 'Intel VAAPI 的 VPP 色调映射（仅部分硬件支持）',
-                    this.vppTonemapping, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: 'VPP 色调映射',
+                    subtitle: 'Intel VAAPI 的 VPP 色调映射（仅部分硬件支持）',
+                    isOn: this.vppTonemapping,
+                    controlId: 'trans-toggle-vpp',
+                    onChange: (value: boolean) => {
                       this.vppTonemapping = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('VPP 亮度', '仅 VPP 色调映射生效',
-                    this.vppBrightness, false,
-                  (value: number) => {
+                    this.vppBrightness, false, 'trans-vpp-brightness', 'trans-toggle-vpp',
+                  'trans-vpp-contrast', false, true, (value: number) => {
                       this.vppBrightness = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.NumberRow('VPP 对比度', '仅 VPP 色调映射生效',
-                    this.vppContrast, true,
-                  (value: number) => {
+                    this.vppContrast, true, 'trans-vpp-contrast', 'trans-vpp-brightness',
+                  'trans-temp-path', false, false, (value: number) => {
                       this.vppContrast = value;
                     })
                 }
@@ -883,19 +995,27 @@ struct TranscodingSettingsPage {
               SectionCard({ title: '路径与字体', icon: $r('sys.symbol.folder'), showHeaderIcon: true }) {
                 Column() {
                   this.TextRow('转码临时目录', '服务器上存放转码分片的目录（改错会让转码失败）',
-                    this.tempPath, '/var/lib/jellyfin/transcodes',
+                    this.tempPath, '/var/lib/jellyfin/transcodes', 'trans-temp-path',
+                    'trans-vpp-contrast', 'trans-toggle-fallback-font', true, false,
                     (value: string) => {
                       this.tempPath = value;
                     })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
-                  this.ToggleRow('启用回退字体', 'ASS/SSA 字幕缺字体时用回退字体渲染',
-                    this.fallbackFont, (value: boolean) => {
+                  SettingsToggleRow({
+                    title: '启用回退字体',
+                    subtitle: 'ASS/SSA 字幕缺字体时用回退字体渲染',
+                    isOn: this.fallbackFont,
+                    controlId: 'trans-toggle-fallback-font',
+                    onChange: (value: boolean) => {
                       this.fallbackFont = value;
-                    })
+                      this.touch();
+                    }
+                  })
                   Divider().color(this.colors().divider).strokeWidth(0.5)
                   this.TextRow('回退字体路径', '留空则用服务器默认',
                     this.fallbackFontPath, '/usr/share/fonts/truetype/noto',
-                    (value: string) => {
+                    'trans-fallback-font-path', 'trans-toggle-fallback-font',
+                    'trans-settings-save', true, true, (value: string) => {
                       this.fallbackFontPath = value;
                     })
                 }
@@ -918,26 +1038,24 @@ struct TranscodingSettingsPage {
           .scrollBar(BarState.Auto)
 
           Row({ space: 10 }) {
-            Button('恢复')
-              .layoutWeight(1)
-              .height(44)
-              .backgroundColor(this.colors().surfacePressed)
-              .fontColor(this.colors().textPrimary)
-              .enabled(!this.saving && this.isDirty())
-              .onClick(() => {
+            // busy 而不是 .enabled(false)：禁用会退出焦点树，电视上光标停在保存键时整页遥控器失灵
+            SecondaryButton({
+              label: '恢复', fullWidth: false, busy: this.saving || !this.isDirty(),
+              controlId: 'trans-settings-reset',
+              onTap: () => {
                 this.load();
                 this.actionOk = true;
                 this.actionMessage = '已恢复为服务器上的当前设置';
-              })
-            Button(this.saving ? '保存中...' : '保存')
-              .layoutWeight(2)
-              .height(44)
-              .backgroundColor(this.colors().brandPrimary)
-              .fontColor(this.colors().onBrand)
-              .enabled(!this.saving && this.isDirty())
-              .onClick(() => {
+              }
+            }).layoutWeight(1)
+            PrimaryButton({
+              label: this.saving ? '保存中...' : '保存', fullWidth: false,
+              busy: this.saving || !this.isDirty(),
+              controlId: 'trans-settings-save',
+              onTap: () => {
                 this.save();
-              })
+              }
+            }).layoutWeight(2)
           }
           .width('100%')
           .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,
@@ -957,8 +1075,14 @@ struct TranscodingSettingsPage {
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .backgroundColor(this.colors().scrim)
+        // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
+        .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
+        // 弹层节点随 if 新建，焦点不会自己落进来
+        .onAppear(() => {
+          TvMode.requestFocusRetry('trans-sheet-cancel');
+        })
         .onClick(() => {
-          this.sheet = '';
+          this.closeSheet();
         })
       }
     }

@@ -7,6 +7,15 @@ native/app/.hvigor/
 native/app/local.properties
 local.properties
 native/core/tests/out/
+# ArkUI-X 跨端工程：ace modify 生成的 gradle/ios 工程与 NDK 产物均可再生，不入库；
+# 但配置清单（modules / ignoreCrossPlatform）必须入库，否则 android 构建会缺模块登记。
+native/app/.arkui-x/*
+!native/app/.arkui-x/arkui-x-config.json5
+# ace 硬编码读大写的 APPScope（Linux 大小写敏感），本机建符号链接即可
+native/app/APPScope
+native/app/.projectInfo
+# Android NDK 交叉编译产物（scripts/build-apk.sh 生成）
+native/app/build-android/
 
 # FFmpeg（软解码）
 # 源码随仓库提交：native/third_party/ffmpeg/source/（FFmpeg 7.1 原始源码，便于按 LGPL 要求重建）
@@ -84,3 +93,21 @@ AGENTS.md
 .worktrees/
 .omo/
 
+
+# Android 构建的机器相关路径（ArkUI-X/SDK/JDK），不入库
+scripts/android-env.sh
+
+# 本地测试基建与设备实测证据，不入库
+/.tmp/
+# 测试代理（proxy_jellyfin.py）等临时脚本
+/.workbuddy/
+# Agent 工作区记忆/计划
+/.Trash-*/
+# 误删回收目录
+/androguard.db
+# 反汇编 PackageInstallerRenew 生成的缓存
+/productConfig.json
+# hvigor 本地工程配置
+tv-*.png
+# TCL 电视截图（screencap / uiautomator 证据）
+.tv-*.png

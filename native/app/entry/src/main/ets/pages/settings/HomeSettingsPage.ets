@@ -3,6 +3,7 @@ import { JellyfinNative, NativeResult } from '../../plugins/JellyfinNative';
 import { JsonUtil } from '../../common/JsonUtil';
 import { UiState } from '../../common/UiState';
 import { ThemeColors, ThemeConstants } from '../../common/ThemeConstants';
+import { TvMode } from '../../common/TvMode';
 import { AppViewModel } from '../../viewmodel/AppViewModel';
 import { LibraryOptionSet } from '../../common/LibraryModels';
 import { PageHeader } from '../../components/PageHeader';
@@ -10,6 +11,7 @@ import { SectionCard } from '../../components/SectionCard';
 import { SettingCell } from '../../components/SettingCell';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
+import { PrimaryButton } from '../../components/PrimaryButton';
 
 /** 一个用户可见的媒体库视图（`GET /Users/{id}/Views` 的一项） */
 class ViewEntry {
@@ -40,6 +42,14 @@ const SHEET_GROUPED = 'grouped';
 @Entry
 @Component
 struct HomeSettingsPage {
+
+  /**
+   * 排序箭头的焦点键（`order-up-<viewId>` / `order-down-<viewId>`）。
+   *
+   * 不能用单布尔：那是"只加不清"的共享状态 —— 只要有一个节点聚焦，
+   * 同页所有绑它的节点会一起亮焦点环。排序行有 2×N 个箭头，共享状态必然错乱。
+   */
+  @State private focusKey: string = '';
   private base: LibraryOptionSet = new LibraryOptionSet(null);
 
   @State private status: string = UiState.LOADING;
@@ -64,9 +74,16 @@ struct HomeSettingsPage {
   @State private collectionsView: boolean = false;
 
   @State private sheet: string = '';
+  /** 弹层关闭后焦点要回到的设置行 id（电视遥控器） */
+  private sheetFocusReturn: string = '';
 
   private colors(): ThemeColors {
     return AppViewModel.getInstance().colors();
+  }
+
+  private openSheet(kind: string, returnFocusId: string): void {
+    this.sheetFocusReturn = returnFocusId;
+    this.sheet = kind;
   }
 
   aboutToAppear(): void {
@@ -235,6 +252,17 @@ struct HomeSettingsPage {
     this.actionMessage = '';
   }
 
+  /**
+   * 排序行的 ForEach key 带位置（不带上移/下移后行内容不刷新），移动会重建整行、
+   * 旧焦点节点销毁；移完把焦点还给同一方向按钮，否则遥控器会掉回页头。
+   */
+  private moveAndRefocus(id: string, index: number, delta: number): void {
+    this.move(index, delta);
+    setTimeout(() => {
+      TvMode.requestFocus(this.getUIContext(), `${delta < 0 ? 'order-up' : 'order-down'}-${id}`);
+    }, 120);
+  }
+
   private contains(list: string[], id: string): boolean {
     return list.indexOf(id) >= 0;
   }
@@ -328,23 +356,75 @@ struct HomeSettingsPage {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
 
-      // 上移/下移：系统符号里没有 chevron_up（只有 chevron_down），这里直接用箭头字形，
-      // 并用透明度表达"已经在头/尾，不能再移"
-      Text('▲')
+      /*
+       * 上移/下移用「文字标签 Button」而不是 `Text().focusable(true)`：
+       * 本平台只把文字标签 Button 登记为焦点目标，Text 上的 focusable 不生效
+       * （申请焦点不报错、onFocus 永不触发）→ 电视上首页区块的排序根本没有入口。
+       * 系统符号里没有 chevron_up（只有 chevron_down），所以直接用箭头字形。
+       */
+      Button('▲')
+        .id(`order-up-${id}`)
         .fontSize(ThemeConstants.META_SMALL)
         .fontColor(index === 0 ? this.colors().textTertiary : this.colors().brandPrimary)
+        .backgroundColor(Color.Transparent)
         .padding(8)
-        .onClick(() => {
-          this.move(index, -1);
+        .focusable(true)
+        // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
+        .border({
+          width: this.focusKey === `order-up-${id}` ? TvMode.focusRingWidth() : 0,
+          color: this.focusKey === `order-up-${id}` ? this.colors().brandPrimary : Color.Transparent,
+          radius: 6
         })
-      Text('▼')
+        .onFocus(() => {
+          this.focusKey = `order-up-${id}`;
+        })
+        .onBlur(() => {
+          if (this.focusKey === `order-up-${id}`) {
+            this.focusKey = '';
+          }
+        })
+        .onClick(() => {
+          this.moveAndRefocus(id, index, -1);
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleConfirmKey(event, () => {
+            this.moveAndRefocus(id, index, -1);
+          })) {
+            event.stopPropagation();
+          }
+        })
+      Button('▼')
+        .id(`order-down-${id}`)
         .fontSize(ThemeConstants.META_SMALL)
         .fontColor(index === this.ordered.length - 1
           ? this.colors().textTertiary : this.colors().brandPrimary)
+        .backgroundColor(Color.Transparent)
         .padding(8)
         .margin({ left: 4 })
+        .focusable(true)
+        // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
+        .border({
+          width: this.focusKey === `order-down-${id}` ? TvMode.focusRingWidth() : 0,
+          color: this.focusKey === `order-down-${id}` ? this.colors().brandPrimary : Color.Transparent,
+          radius: 6
+        })
+        .onFocus(() => {
+          this.focusKey = `order-down-${id}`;
+        })
+        .onBlur(() => {
+          if (this.focusKey === `order-down-${id}`) {
+            this.focusKey = '';
+          }
+        })
         .onClick(() => {
-          this.move(index, 1);
+          this.moveAndRefocus(id, index, 1);
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleConfirmKey(event, () => {
+            this.moveAndRefocus(id, index, 1);
+          })) {
+            event.stopPropagation();
+          }
         })
     }
     .width('100%')
@@ -365,30 +445,18 @@ struct HomeSettingsPage {
       List({ space: 2 }) {
         ForEach(this.views, (view: ViewEntry) => {
           ListItem() {
-            Row({ space: 8 }) {
-              Column({ space: 2 }) {
-                Text(view.name)
-                  .fontSize(ThemeConstants.BODY_MEDIUM)
-                  .fontColor(this.colors().textPrimary)
-                if (view.collectionType.length > 0) {
-                  Text(view.collectionType)
-                    .fontSize(ThemeConstants.META_SMALL)
-                    .fontColor(this.colors().textTertiary)
-                }
+            HomeViewCheckRow({
+              name: view.name,
+              collectionType: view.collectionType,
+              checked: this.contains(this.sheetSelected(), view.id),
+              controlId: `sheet-view-${view.id}`,
+              onToggle: (value: boolean) => {
+                this.applySheetSelection(view.id, value);
               }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-              Checkbox()
-                .select(this.contains(this.sheetSelected(), view.id))
-                .selectedColor(this.colors().brandPrimary)
-                .onChange((value: boolean) => {
-                  this.applySheetSelection(view.id, value);
-                })
-            }
-            .width('100%')
-            .padding({ top: 8, bottom: 8 })
+            })
           }
-        }, (view: ViewEntry) => `${view.id}-${this.contains(this.sheetSelected(), view.id) ? 1 : 0}`)
+          // key 只用 id：勾选状态变化时重建行会销毁焦点层，遥控器焦点随之丢失
+        }, (view: ViewEntry) => view.id)
       }
       .width('100%')
       .height(300)
@@ -398,8 +466,32 @@ struct HomeSettingsPage {
         .height(44)
         .backgroundColor(this.colors().brandPrimary)
         .fontColor(this.colors().onBrand)
+        .id('home-sheet-done')
+        .stateStyles({
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清，脚本批量转换）
+      .border({
+        width: this.focusKey === 'home-sheet-done' ? TvMode.focusRingWidth() : 0,
+        color: this.colors().textPrimary,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusKey = 'home-sheet-done';
+      })
+      .onBlur(() => {
+        if (this.focusKey === 'home-sheet-done') {
+          this.focusKey = '';
+        }
+      })
         .onClick(() => {
           this.sheet = '';
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (TvMode.handleConfirmKey(event, () => {
+            this.sheet = '';
+          })) {
+            event.stopPropagation();
+          }
         })
     }
     .padding(20)
@@ -407,6 +499,11 @@ struct HomeSettingsPage {
     .borderRadius(12)
     .width('88%')
     .onClick(() => {
+    })
+    // 弹层出现后把焦点送到「完成」：打开它的设置行仍在后台组件树上，
+    // 不主动要焦点的话遥控器会停在外面、勾选列表完全够不到
+    .onAppear(() => {
+      TvMode.requestFocus(this.getUIContext(), 'home-sheet-done');
     })
   }
 
@@ -452,8 +549,9 @@ struct HomeSettingsPage {
               showIcon: true,
               icon: $r('sys.symbol.doc_text'),
               showChevron: true,
+              controlId: 'home-hide-latest',
               onTap: () => {
-                this.sheet = SHEET_LATEST;
+                this.openSheet(SHEET_LATEST, 'home-hide-latest');
               }
             })
             Divider().color(this.colors().divider).strokeWidth(0.5)
@@ -464,8 +562,9 @@ struct HomeSettingsPage {
               showIcon: true,
               icon: $r('sys.symbol.square_grid_2x2'),
               showChevron: true,
+              controlId: 'home-hide-mymedia',
               onTap: () => {
-                this.sheet = SHEET_MYMEDIA;
+                this.openSheet(SHEET_MYMEDIA, 'home-hide-mymedia');
               }
             })
             Divider().color(this.colors().divider).strokeWidth(0.5)
@@ -476,8 +575,9 @@ struct HomeSettingsPage {
               showIcon: true,
               icon: $r('sys.symbol.circle_grid_2x2'),
               showChevron: true,
+              controlId: 'home-merged',
               onTap: () => {
-                this.sheet = SHEET_GROUPED;
+                this.openSheet(SHEET_GROUPED, 'home-merged');
               }
             })
           }
@@ -545,15 +645,15 @@ struct HomeSettingsPage {
         } else {
           this.Body()
           Row({ space: 10 }) {
-            Button('保存')
-              .layoutWeight(1)
-              .height(44)
-              .backgroundColor(this.colors().brandPrimary)
-              .fontColor(this.colors().onBrand)
-              .enabled(!this.saving && this.isDirty())
-              .onClick(() => {
+            // busy 而不是 .enabled(false)：禁用会退出焦点树，电视上光标停在保存键时整页遥控器失灵
+            PrimaryButton({
+              label: this.saving ? '保存中...' : '保存', fullWidth: false,
+              busy: this.saving || !this.isDirty(),
+              controlId: 'home-settings-save',
+              onTap: () => {
                 this.save();
-              })
+              }
+            }).layoutWeight(1)
           }
           .width('100%')
           .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING,
@@ -573,12 +673,138 @@ struct HomeSettingsPage {
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .backgroundColor(this.colors().scrim)
+        // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
+        .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
         .onClick(() => {
           this.sheet = '';
+        })
+        // 关闭后焦点回到打开弹层的设置行（弹层卸载会带走焦点，遥控器随之失效）
+        .onDisAppear(() => {
+          if (this.sheetFocusReturn.length > 0) {
+            TvMode.requestFocus(this.getUIContext(), this.sheetFocusReturn);
+          }
         })
       }
     }
     .width('100%')
     .height('100%')
+  }
+}
+
+/**
+ * 多选弹层的一行：名称（+ 合集类型）+ 复选框。
+ *
+ * 电视上视觉层不参与焦点，上面盖透明的 `Button(' ')` 焦点层 —— 本平台只有
+ * 文字标签 Button 会被登记进焦点树，`Button({type}){子节点}` 与可聚焦容器都不行。
+ * 焦点层高度由内容 `onAreaChange` 实测（写 `'100%'` 会撑满 List 视口）。
+ */
+@Component
+struct HomeViewCheckRow {
+  @Prop name: string = '';
+  @Prop collectionType: string = '';
+  @Prop checked: boolean = false;
+  controlId: string = '';
+  onToggle: (value: boolean) => void = () => {};
+  /**
+   * 行内镜像的勾选态。
+   *
+   * ForEach 用 id 当 key（重建行会丢遥控器焦点），代价是 key 不变时 item 不重建、
+   * `@Prop checked` 永远停在本行首次构建的值 —— 直接用 `!this.checked` 会把同一个值
+   * 反复传回页面（实测第二次按确定键等于重设 false，勾不上）。行内自己翻转让显示立即
+   * 正确；弹层关闭即销毁，重开时按父级最新状态重新初始化。
+   */
+  @State private checkedLocal: boolean = false;
+  @State private focused: boolean = false;
+  @State private bodyHeight: number = 0;
+
+  private colors(): ThemeColors {
+    return AppViewModel.getInstance().colors();
+  }
+
+  aboutToAppear(): void {
+    this.checkedLocal = this.checked;
+  }
+
+  /** 电视焦点层的确定键/点击：先翻行内镜像（立即重绘），再把新值交给页面落状态 */
+  private flip(): void {
+    const next: boolean = !this.checkedLocal;
+    this.checkedLocal = next;
+    this.onToggle(next);
+  }
+
+  @Builder
+  RowBody() {
+    Row({ space: 8 }) {
+      Column({ space: 2 }) {
+        Text(this.name)
+          .fontSize(ThemeConstants.BODY_MEDIUM)
+          .fontColor(this.colors().textPrimary)
+        if (this.collectionType.length > 0) {
+          Text(this.collectionType)
+            .fontSize(ThemeConstants.META_SMALL)
+            .fontColor(this.colors().textTertiary)
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      Checkbox()
+        .select(this.checkedLocal)
+        .selectedColor(this.colors().brandPrimary)
+        // 焦点由整行承担：Checkbox 处理不了遥控器确定键
+        .focusable(false)
+        .onChange((value: boolean) => {
+          this.checkedLocal = value;
+          this.onToggle(value);
+        })
+    }
+    .width('100%')
+    .padding({ top: 8, bottom: 8 })
+    .backgroundColor(this.focused ? this.colors().surfacePressed : Color.Transparent)
+    .borderRadius(8)
+    .border({
+      width: this.focused ? TvMode.focusRingWidth() : 0,
+      color: this.colors().brandPrimary,
+      radius: 8
+    })
+    .onAreaChange((_old: Area, now: Area) => {
+      const h: number = Number(now.height);
+      if (h > 0 && Math.abs(h - this.bodyHeight) > 1) {
+        this.bodyHeight = h;
+      }
+    })
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      this.RowBody()
+
+      if (TvMode.isTv()) {
+        Button(' ')
+          .id(this.controlId)
+          .width('100%')
+          .height(this.bodyHeight)
+          .backgroundColor(Color.Transparent)
+          .borderRadius(8)
+          // 与 SettingCell 一致：显式 focusable，否则确定键不会走到 onClick
+          .focusable(true)
+          .onFocus(() => {
+            this.focused = true;
+          })
+          .onBlur(() => {
+            this.focused = false;
+          })
+          .onClick(() => {
+            this.flip();
+          })
+          .onKeyEvent((event: KeyEvent) => {
+            if (TvMode.handleConfirmKey(event, () => {
+              this.flip();
+            })) {
+              event.stopPropagation();
+            }
+          })
+      }
+    }
+    .width('100%')
   }
 }

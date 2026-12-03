@@ -91,6 +91,8 @@ struct LegalPage {
       PageScaffold({
         title: this.titleText(),
         showBack: true,
+        // 协议页只有静态文本，顶栏返回键是电视上唯一可操作项
+        autoFocusBack: true,
         onBackTap: () => {
           router.back();
         },

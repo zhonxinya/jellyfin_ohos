@@ -1,11 +1,17 @@
 import router from '@ohos.router';
+import promptAction from '@ohos.promptAction';
 import { JellyfinNative, NativeResult } from '../plugins/JellyfinNative';
 import { SessionStore } from '../services/SessionStore';
 import { AppViewModel } from '../viewmodel/AppViewModel';
 import { UiState } from '../common/UiState';
 import { ThemeColors, ThemeConstants } from '../common/ThemeConstants';
+import { TvMode } from '../common/TvMode';
 import { PageHeader } from '../components/PageHeader';
 import { SettingCell } from '../components/SettingCell';
+import { SettingRadioRow } from '../components/SettingRadioRow';
+import { SettingMenuRow } from '../components/SettingMenuRow';
+import { SettingsTile, TvTileData } from '../components/SettingsTile';
+import { SettingsTileGroup } from '../components/SettingsTileGroup';
 import { SectionCard } from '../components/SectionCard';
 import { JsonUtil } from '../common/JsonUtil';
 import { SessionUtil } from '../services/SessionUtil';
@@ -20,8 +26,20 @@ interface SettingsItem {
   info?: boolean;
   route?: string;
   action?: string;
+  /** 电视上进页时是否由该行自己申请焦点（每个页面只应有一个） */
+  autoFocus?: boolean;
   titleParam?: string;
   pathParam?: string;
+}
+
+/** 电视设置页的分类瓦片数据 */
+interface TvTile {
+  icon: string;
+  title: string;
+  subtitle: string;
+  route?: string;
+  action?: string;
+  titleParam?: string;
 }
 
 interface PlayerOption {
@@ -44,6 +62,16 @@ function persistPreference(key: string, value: string): void {
 
 @Component
 export struct SettingsPage {
+
+  /**
+   * 当前持有遥控器焦点的控件键（`''` = 没有）。
+   *
+   * 与 DetailPage/PlayerPage 同一修法：原先全页共用一个 `focusedRing` 布尔，
+   * 弹层里「取消」和「确认」会同时亮框、播放器单选列表整列亮框。
+   */
+  @State private focusKey: string = '';
+  /** 当前真正持有焦点的设置行 id（由 SettingMenuRow.onRowFocus 回报，用于确认式申请） */
+  @State private focusedRowId: string = '';
   @State private themeMode: string = 'dark';
   @State private accent: string = 'ocean';
   @State private message: string = '';
@@ -74,7 +102,52 @@ export struct SettingsPage {
    * 而本页有几行是"现读本地偏好"算出来的（例如短视频模式的「已选 N 个媒体库」）——
    * 没有这个信号的话，改完偏好返回看到的还是旧数字（设备实测过）。
    */
-  @Prop settingsTick: number = 0;
+  @Prop @Watch('onSettingsTickChanged') settingsTick: number = 0;
+
+  /**
+   * 电视上进入本页时的焦点落点 id。
+   *
+   * 为什么必须有：遥控器方向键从"当前焦点节点"出发，设置页是嵌在 Tabs 里的普通组件，
+   * 切到本页签时焦点仍在顶部菜单栏 —— 引擎要从几百个节点里找"正下方"的第一个，
+   * 而本页首屏是**不可聚焦**的用户卡与卡片标题，落点判断经常直接失败
+   * （TCL 实机：在设置页反复按 DOWN，画面完全不动）。显式给一个落点最稳。
+   */
+  private firstFocusId(): string {
+    // 电视布局是瓦片网格：落点是第一个瓦片。手机布局没有瓦片，返回行 id（仅桌面端调试用）。
+    return TvMode.isTv() ? 'settings-tile-local-0'
+      : (AppViewModel.getInstance().isAdmin ? 'settings-row-内容管理-0' : 'settings-display-theme');
+  }
+
+  /** 页签被切到本页（settingsTick 自增）时把光标放进内容区 */
+  private onSettingsTickChanged(): void {
+    this.settingsTick;
+    if (!TvMode.isTv()) {
+      return;
+    }
+    this.requestSettingsFocus(0);
+  }
+
+  /**
+   * 确认式焦点申请：`requestFocus` 返回 HIT 不代表焦点真的驻留
+   * （本平台已知的"假性成功"，见 TvMode.requestCardFocusOnce 的长注释）——
+   * 申请后等行的 `onRowFocus` 回报，没回报就再申请一次。
+   *
+   * 第一轮之前先 `clearFocus()`：切换页签时焦点可能悬挂在被销毁的旧子树节点上，
+   * 悬挂状态下任何显式申请都会被静默吞掉（外壳关抽屉也是同一套处理）。
+   */
+  private requestSettingsFocus(attempt: number): void {
+    const target: string = this.firstFocusId();
+    if (attempt > 3) {
+      TvMode.logFocus(`设置页落焦失败(${target})，回退到外壳页签`);
+      TvMode.requestFocus(this.getUIContext(), 'shell-tab-3');
+      return;
+    }
+    TvMode.requestFocus(this.getUIContext(), target);
+    // 页签切换后内容要晚一帧才完成布局，多申请两轮即可（幂等）
+    setTimeout(() => {
+      this.requestSettingsFocus(attempt + 1);
+    }, 250);
+  }
   async aboutToAppear(): Promise<void> {
     const vm: AppViewModel = AppViewModel.getInstance();
     this.themeMode = vm.themeMode;
@@ -173,6 +246,105 @@ export struct SettingsPage {
     this.serverValues[field] = value;
   }
 
+  /** 本机设置瓦片（所有用户可见） */
+  private readonly tvLocalTiles: TvTile[] = [
+    { icon: 'paintpalette', title: '显示与主题', subtitle: '明暗模式、强调色', route: 'pages/settings/ThemeSettingsPage' },
+    { icon: 'speaker_wave_2', title: '播放与音频', subtitle: '播放器、音轨与音量', route: 'pages/settings/AudioSettingsPage' },
+    { icon: 'doc_text', title: '字幕', subtitle: '字幕语言、字号与样式', route: 'pages/settings/SubtitleSettingsPage' },
+    { icon: 'gamecontroller', title: '控制', subtitle: '遥控器与播放手势', route: 'pages/settings/ControlsSettingsPage' },
+    { icon: 'rectangle_stack', title: '首页', subtitle: '首页区块与推荐', route: 'pages/settings/HomeSettingsPage' },
+    { icon: 'video', title: '短视频模式', subtitle: '选择进入短视频的媒体库', route: 'pages/settings/ShortVideoSettingsPage' },
+  ];
+
+  /** 服务器设置瓦片（仅管理员） */
+  private readonly tvServerTiles: TvTile[] = [
+    { icon: 'folder', title: '媒体库', subtitle: '路径、显示与元数据', route: 'pages/admin/LibrariesAdminPage' },
+    { icon: 'person_2', title: '用户', subtitle: '账号与权限', route: 'pages/admin/UsersPage' },
+    { icon: 'play_circle', title: '服务器播放', subtitle: '码率上限与转码', route: 'pages/admin/PlaybackSettingsPage' },
+    { icon: 'puzzle', title: '插件', subtitle: '已安装插件', route: 'pages/admin/PluginsPage' },
+    { icon: 'display', title: '控制台', subtitle: '服务器信息与操作', route: 'pages/admin/AdminHubPage' },
+    { icon: 'gearshape', title: '常规', subtitle: '名称、语言与性能', route: 'pages/admin/GeneralSettingsPage' },
+    { icon: 'wifi', title: '网络', subtitle: '端口、HTTPS 与代理', route: 'pages/admin/NetworkSettingsPage' },
+    { icon: 'paintpalette', title: '品牌', subtitle: '启动图与自定义 CSS', route: 'pages/admin/BrandingSettingsPage' },
+    { icon: 'key', title: 'API 密钥', subtitle: '第三方访问密钥', route: 'pages/admin/ApiKeysPage' },
+    { icon: 'timer', title: '计划任务', subtitle: '定时任务与执行记录', route: 'pages/admin/TasksPage' },
+    { icon: 'clock', title: '活动', subtitle: '服务器活动日志', route: 'pages/admin/ActivityPage' },
+    { icon: 'externaldrive', title: '设备', subtitle: '已连接设备', route: 'pages/admin/DevicesPage' },
+    { icon: 'doc_text', title: '日志', subtitle: '服务器日志文件', route: 'pages/admin/LogsPage' },
+  ];
+
+  /** 账号与关于瓦片 */
+  private readonly tvAccountTiles: TvTile[] = [
+    { icon: 'power', title: '退出登录', subtitle: '清除本机账号', action: 'logout' },
+    { icon: 'arrow_2_circlepath', title: '更换服务器', subtitle: '重新连接新服务器', action: 'changeServer' },
+    { icon: 'xmark_circle_fill', title: '清除本地数据', subtitle: '会话、地址与偏好', action: 'clearLocalData' },
+    { icon: 'doc_text', title: '隐私政策', subtitle: '信息处理说明', route: 'pages/LegalPage', titleParam: 'privacy' },
+    { icon: 'doc_text', title: '用户协议', subtitle: '使用条款与免责', route: 'pages/LegalPage', titleParam: 'terms' },
+    { icon: 'info_circle', title: '版本', subtitle: JellyfinNative.getVersion(), action: 'version' },
+  ];
+
+  /** 电视瓦片网格的分组标题 */
+  @Builder
+  TvGroupLabel(text: string) {
+    Text(text)
+      .fontSize(ThemeConstants.TITLE_SECTION)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(this.colors().textPrimary)
+      .width('100%')
+      .padding({ left: TvMode.sz(4), top: TvMode.sz(10), bottom: TvMode.sz(2) })
+  }
+
+  /** 把页面瓦片数据转成组件需要的 TvTileData（解析图标） */
+  private toTileData(list: TvTile[]): TvTileData[] {
+    const out: TvTileData[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const t: TvTile = list[i];
+      out.push({
+        icon: this.iconResource(t.icon),
+        title: t.title,
+        subtitle: t.subtitle,
+        route: t.route,
+        action: t.action,
+        titleParam: t.titleParam,
+      });
+    }
+    return out;
+  }
+
+  private onTileTapData(t: TvTileData): void {
+    this.onTileTap({
+      icon: '',
+      title: t.title,
+      subtitle: t.subtitle,
+      route: t.route,
+      action: t.action,
+      titleParam: t.titleParam,
+    });
+  }
+
+  /** 瓦片点击分发：路由 / 本页对话框 */
+  private onTileTap(t: TvTile): void {
+    if (t.action === 'logout') {
+      this.showLogoutConfirm = true;
+      return;
+    }
+    if (t.action === 'changeServer') {
+      this.showChangeServerConfirm = true;
+      return;
+    }
+    if (t.action === 'clearLocalData') {
+      this.showClearDataConfirm = true;
+      return;
+    }
+    if (t.action === 'version') {
+      promptAction.showToast({ message: `Jellyfin 非官方客户端 ${JellyfinNative.getVersion()}`, duration: 2000 });
+      return;
+    }
+    if (t.route !== undefined && t.route.length > 0) {
+      router.pushUrl({ url: t.route, params: { titleParam: t.titleParam } });
+    }
+  }
+
   private colors(): ThemeColors {
     this.themeTick;
     return AppViewModel.getInstance().colors();
@@ -226,8 +398,23 @@ export struct SettingsPage {
   private selectDefaultPlayer(value: string): void {
     this.defaultPlayer = value;
     persistPreference('defaultPlayer', value);
-    this.showPlayerPicker = false;
     this.message = `\u9ed8\u8ba4\u64ad\u653e\u5668\u5df2\u8bbe\u7f6e\u4e3a${this.playerLabel()}`;
+    this.closeDialog();
+  }
+
+  /**
+   * 关闭本页对话框并把焦点还给打开它的设置行。
+   *
+   * 对话框由 `if` 渲染，关闭时焦点所在的节点直接卸载 —— 不补一次申请，
+   * 遥控器就停在"没有焦点的页面"上（方向键与确定键全无响应）。
+   * 落点用 `focusedRowId`（最后真正持焦的设置行，`onBlur` 不清它）。
+   */
+  private closeDialog(): void {
+    this.showClearDataConfirm = false;
+    this.showLogoutConfirm = false;
+    this.showChangeServerConfirm = false;
+    this.showPlayerPicker = false;
+    TvMode.requestFocusActivateRetry(this.getUIContext(), this.focusedRowId);
   }
 
   private async onLogout(): Promise<void> {
@@ -335,16 +522,64 @@ export struct SettingsPage {
             .padding({ left: 12, right: 12 })
             .backgroundColor(Color.Transparent)
             .fontColor(this.colors().brandPrimary)
+            // 可聚焦：弹层打开后遥控器必须能选到「取消 / 确认」
+            .focusable(true)
+            .stateStyles({
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
+      .border({
+        width: this.focusKey === 'settings-confirm-cancel' ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === 'settings-confirm-cancel'
+          ? this.colors().brandPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusKey = 'settings-confirm-cancel';
+      })
+      .onBlur(() => {
+        if (this.focusKey === 'settings-confirm-cancel') {
+          this.focusKey = '';
+        }
+      })
             .onClick(() => {
               onCancel();
             })
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => { onCancel(); })) {
+                event.stopPropagation();
+              }
+            })
           Button(confirmLabel)
+            .id('settings-confirm')
             .height(40)
             .padding({ left: 16, right: 16 })
             .backgroundColor(this.colors().brandPrimary)
             .fontColor(this.colors().onBrand)
+            .focusable(true)
+            .stateStyles({
+      })
+      // 焦点环显式驱动（stateStyles.focused 本平台只加不清）
+      .border({
+        width: this.focusKey === 'settings-confirm' ? TvMode.focusRingWidth() : 0,
+        color: this.focusKey === 'settings-confirm'
+          ? this.colors().textPrimary : Color.Transparent,
+        radius: 8
+      })
+      .onFocus(() => {
+        this.focusKey = 'settings-confirm';
+      })
+      .onBlur(() => {
+        if (this.focusKey === 'settings-confirm') {
+          this.focusKey = '';
+        }
+      })
             .onClick(() => {
               onConfirm();
+            })
+            .onKeyEvent((event: KeyEvent) => {
+              if (TvMode.handleConfirmKey(event, () => { onConfirm(); })) {
+                event.stopPropagation();
+              }
             })
         }
         .width('100%')
@@ -356,12 +591,18 @@ export struct SettingsPage {
       .onClick(() => {
         // 阻断点击冒泡到遮罩层，避免误关闭
       })
+      // 弹层是条件渲染的：出现时把光标放到确认按钮，否则方向键仍在背后的页面上乱走
+      .onAppear(() => {
+        TvMode.requestFocus(this.getUIContext(), 'settings-confirm');
+      })
     }
     .width('100%')
     .height('100%')
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
     .backgroundColor(this.colors().scrim)
+    // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
+    .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
     .onClick(() => {
       onCancel();
     })
@@ -378,38 +619,15 @@ export struct SettingsPage {
           .fontColor(this.colors().textPrimary)
           .width('100%')
         ForEach(PLAYER_OPTIONS, (player: PlayerOption) => {
-          Row({ space: 16 }) {
-            Stack({ alignContent: Alignment.Center }) {
-              Circle()
-                .width(20)
-                .height(20)
-                .fill(Color.Transparent)
-                .stroke(this.defaultPlayer === player.value ? this.colors().brandPrimary : this.colors().textSecondary)
-                .strokeWidth(2)
-              if (this.defaultPlayer === player.value) {
-                Circle()
-                  .width(10)
-                  .height(10)
-                  .fill(this.colors().brandPrimary)
-              }
+          // 单选行统一走 SettingRadioRow：`Button({type}){子节点}` 在本平台进不了焦点树
+          SettingRadioRow({
+            selected: this.defaultPlayer === player.value,
+            title: player.label,
+            subtitle: player.description,
+            controlId: `player-option-${player.value}`,
+            onTap: () => {
+              this.selectDefaultPlayer(player.value);
             }
-            .width(40)
-            .height(40)
-            Column({ space: 2 }) {
-              Text(player.label)
-                .fontSize(ThemeConstants.BODY_MEDIUM)
-                .fontColor(this.colors().textPrimary)
-              Text(player.description)
-                .fontSize(ThemeConstants.LABEL_SMALL)
-                .fontColor(this.colors().textSecondary)
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-          }
-          .width('100%')
-          .padding({ top: 4, bottom: 4 })
-          .onClick(() => {
-            this.selectDefaultPlayer(player.value);
           })
         }, (player: PlayerOption) => player.value)
       }
@@ -420,12 +638,18 @@ export struct SettingsPage {
       .onClick(() => {
         // 阻断点击冒泡到遮罩层
       })
+      // 弹层出现时聚焦当前选中的播放器（条件渲染后原焦点节点已不存在）
+      .onAppear(() => {
+        TvMode.requestFocus(this.getUIContext(), `player-option-${this.defaultPlayer}`);
+      })
     }
     .width('100%')
     .height('100%')
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
     .backgroundColor(this.colors().scrim)
+    // 弹层淡入淡出（弹层由 if 条件渲染，创建/销毁时自动播放）
+    .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
     .onClick(() => {
       onCancel();
     })
@@ -437,8 +661,8 @@ export struct SettingsPage {
     Row({ space: 12 }) {
       Stack({ alignContent: Alignment.Center }) {
         Circle()
-          .width(52)
-          .height(52)
+          .width(TvMode.sz(52))
+          .height(TvMode.sz(52))
           .fill(this.colors().surfacePressed)
         Text(AppViewModel.getInstance().userName.length > 0 ?
           AppViewModel.getInstance().userName.substring(0, 1).toUpperCase() : '?')
@@ -471,48 +695,6 @@ export struct SettingsPage {
     .borderRadius(12)
     .margin({ top: 16, bottom: 8 })
     .alignItems(VerticalAlign.Center)
-  }
-
-  /**
-   * 设置行（菜单型）—— 对齐 mybooks_ohos 的 `SettingCell`：
-   * 标题 16fp `text_primary`、副标题 12fp `text_secondary`、尾部 chevron 16fp `text_tertiary`、
-   * 四边 16vp 内边距、按下态 `surface_pressed`。
-   */
-  @Builder
-  MenuTile(icon: string, title: string, subtitle: string, onTap: () => void) {
-    Row({ space: 12 }) {
-      SymbolGlyph(this.iconResource(icon))
-        .fontSize(ThemeConstants.TITLE_LARGE)
-        .fontColor([this.colors().brandPrimary])
-        .width(28)
-      Column({ space: 4 }) {
-        Text(title)
-          .fontSize(ThemeConstants.TITLE_MEDIUM)
-          .fontColor(this.colors().textPrimary)
-        if (subtitle.length > 0) {
-          Text(subtitle)
-            .fontSize(ThemeConstants.META_SMALL)
-            .fontColor(this.colors().textSecondary)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(ThemeConstants.TITLE_MEDIUM)
-        .fontColor([this.colors().textTertiary])
-    }
-    .width('100%')
-    .padding(ThemeConstants.PAGE_PADDING)
-    .stateStyles({
-      pressed: {
-        .backgroundColor(this.colors().surfacePressed)
-      }
-    })
-    .onClick(() => {
-      onTap();
-    })
   }
 
   /** 信息行 —— 对齐参考项目 `SettingCell` 的 valueText 分支（label 16fp 主色、值 14fp 次级） */
@@ -625,8 +807,20 @@ export struct SettingsPage {
         if (child.info === true) {
           this.InfoTile(child.title, child.subtitle)
         } else {
-          this.MenuTile(child.icon, child.title, child.subtitle, () => {
-            this.onSectionItemTap(child);
+          // 必须是**独立组件**而不是 @Builder：@Builder 节点与可聚焦容器都不登记焦点，
+          // 用 @Builder 的 Row 渲染时电视遥控器进不了设置页（见 SettingMenuRow 文件头）
+          SettingMenuRow({
+            icon: this.iconResource(child.icon),
+            title: child.title,
+            subtitle: child.subtitle,
+            controlId: `settings-row-${title}-${index}`,
+            autoFocus: child.autoFocus === true,
+            onRowFocus: (id: string) => {
+              this.focusedRowId = id;
+            },
+            onTap: () => {
+              this.onSectionItemTap(child);
+            }
           })
         }
       }, (_child: SettingsItem, index: number) => `${title}_${index}`)
@@ -654,6 +848,67 @@ export struct SettingsPage {
 
   build() {
     Stack() {
+      if (TvMode.isTv()) {
+        Column() {
+          // 压栈形态（电视入口）需要自己的页头：返回键 + 标题。
+          // **必须保留 autoFocusBack**：本平台实测，整页没有任何焦点锚点时
+          // 显式 requestFocus 会全部落空、方向键也完全无响应；先让返回键拿到焦点，
+          // 引擎才有"当前焦点"可以据此向下走到瓦片（媒体库等压栈页正是这个形态）。
+          if (!this.embedded) {
+            PageHeader({
+              title: $r('app.string.settings_title'),
+              onBack: () => {
+                router.back();
+              }
+            })
+          }
+        Scroll() {
+        Column({ space: TvMode.sz(16) }) {
+          SettingsTileGroup({
+            tiles: this.toTileData(this.tvLocalTiles),
+            idPrefix: 'settings-local',
+            focusFirst: true,
+            onSelect: (t: TvTileData) => {
+              this.onTileTapData(t);
+            }
+          })
+
+          if (AppViewModel.getInstance().isAdmin) {
+            SettingsTileGroup({
+              tiles: this.toTileData(this.tvServerTiles),
+              idPrefix: 'settings-server',
+              groupTitle: '服务器',
+              onSelect: (t: TvTileData) => {
+                this.onTileTapData(t);
+              }
+            })
+          }
+
+          SettingsTileGroup({
+            tiles: this.toTileData(this.tvAccountTiles),
+            idPrefix: 'settings-account',
+            groupTitle: '账号与关于',
+            onSelect: (t: TvTileData) => {
+              this.onTileTapData(t);
+            }
+          })
+        }
+        .width('100%')
+        .padding({
+          left: ThemeConstants.PAGE_PADDING,
+          right: ThemeConstants.PAGE_PADDING,
+          top: TvMode.sz(8),
+          bottom: TvMode.sz(16)
+        })
+        .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Off)
+        }
+        .width('100%')
+        .height('100%')
+      } else {
       Scroll() {
         Column() {
           if (!this.embedded) {
@@ -663,15 +918,18 @@ export struct SettingsPage {
                 router.back();
               }
             })
-          } else {
+          } else if (!TvMode.isTv()) {
             // M3 AppBar 语义：56 高，titleLarge(22) 左对齐
+            // **电视上不画**：外壳顶部菜单栏已经把「设置」作为选中页签高亮显示，
+            // 再来一行同名标题既重复又白吃 84vp（1080p 下正好是一行设置的高度）。
+            // 手机端没有顶部菜单栏，仍需这行标题提供页面上下文。
             Text($r('app.string.settings_title'))
               .fontSize(ThemeConstants.TITLE_XLARGE)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.colors().textPrimary)
               .width('100%')
-              .height(56)
-              .padding({ left: 16, right: 16 })
+              .height(TvMode.sz(56))
+              .padding({ left: ThemeConstants.PAGE_PADDING, right: ThemeConstants.PAGE_PADDING })
               .backgroundColor(this.colors().cardBackground)
           }
 
@@ -685,7 +943,7 @@ export struct SettingsPage {
            */
           if (AppViewModel.getInstance().isAdmin) {
             this.SectionCard('内容管理', 'folder', [
-            { icon: 'folder', title: '媒体库', subtitle: '媒体库管理、显示、元数据与 NFO 设置', route: 'pages/admin/LibrariesAdminPage' },
+            { icon: 'folder', title: '媒体库', subtitle: '媒体库管理、显示、元数据与 NFO 设置', route: 'pages/admin/LibrariesAdminPage', autoFocus: true },
             { icon: 'person_2', title: '用户', subtitle: '添加和管理服务器用户', route: 'pages/admin/UsersPage' },
             { icon: 'play_circle', title: '播放', subtitle: '服务器级播放：远程码率上限与相关设置入口', route: 'pages/admin/PlaybackSettingsPage' },
             { icon: 'puzzle', title: '插件', subtitle: '已安装的服务器插件', route: 'pages/admin/PluginsPage' },
@@ -726,6 +984,8 @@ export struct SettingsPage {
           Column() {
             SectionCard({ title: '显示', icon: $r('sys.symbol.display'), showHeaderIcon: true }) {
               SettingCell({
+                // 非管理员的第一个可聚焦行：电视上进页时把光标放这里（管理员落在「内容管理」首行）
+                controlId: 'settings-display-theme',
                 title: '\u4e3b\u9898\u4e0e\u663e\u793a',
                 subtitle: this.themeSubtitle(),
                 showIcon: true,
@@ -882,8 +1142,15 @@ export struct SettingsPage {
       }
       .width('100%')
       .height('100%')
-      .align(Alignment.Top)
       .scrollBar(BarState.Off)
+      // 首次装载（冷启动直接停在「设置」页签）时同样给一个落点
+      .onAppear(() => {
+        if (TvMode.isTv()) {
+          this.requestSettingsFocus(0);
+        }
+      })
+
+      }
 
       if (this.showClearDataConfirm) {
         this.ConfirmDialog('\u6e05\u9664\u5168\u90e8\u672c\u5730\u6570\u636e',
@@ -891,14 +1158,14 @@ export struct SettingsPage {
           '\u6e05\u9664', () => {
             this.clearLocalData();
           }, () => {
-            this.showClearDataConfirm = false;
+            this.closeDialog();
           });
       }
       if (this.showLogoutConfirm) {
         this.ConfirmDialog('\u9000\u51fa\u767b\u5f55', '\u786e\u5b9a\u8981\u9000\u51fa\u5f53\u524d\u8d26\u53f7\u5417\uff1f', '\u9000\u51fa', () => {
           this.onLogout();
         }, () => {
-          this.showLogoutConfirm = false;
+          this.closeDialog();
         })
       }
 
@@ -908,13 +1175,13 @@ export struct SettingsPage {
           '\u6e05\u9664', () => {
             this.onChangeServer();
           }, () => {
-            this.showChangeServerConfirm = false;
+            this.closeDialog();
           })
       }
 
       if (this.showPlayerPicker) {
         this.PlayerPickerDialog(() => {
-          this.showPlayerPicker = false;
+          this.closeDialog();
         })
       }
 

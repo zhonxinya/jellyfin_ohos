@@ -1,5 +1,5 @@
 {
-  "modelVersion": "5.1.0",
+  "modelVersion": "6.1.1",
   "name": "jellyfin_hmos",
   "version": "1.1.0",
   "description": "Jellyfin HarmonyOS native client (Stage model, no Flutter).",
