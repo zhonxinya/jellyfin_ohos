@@ -515,7 +515,7 @@ v1001138：网络页「自动创建端口映射」关→开（出现未保存）
 
 - 现象：《功夫》切音轨后进度回 0:00；详情页 9:55 续播实际从 0 播起（shot26 的 0:28
   = 从 0 播了 28 秒）。
-- 根因链（依据 vendored `docs/jellyfin-10.8.12/` 源码）：本工程 `postPlaybackInfo` 请求体
+- 根因链（依据 vendored `upstream-reference/jellyfin/jellyfin-10.8.12/` 源码）：本工程 `postPlaybackInfo` 请求体
   从不带 `StartTimeTicks`，续播/切轨回位全靠本机 `MediaPlayer.seekTo('.m3u8')` ——
   而这台 TCL 对 HLS 的 seek 要么无声忽略、要么 `what=-38` 打崩会话。
   服务端机制其实完全可用：`MediaInfoController` 接收 `StartTimeTicks` →
