@@ -1,6 +1,6 @@
 # 设置 → 媒体库管理
 
-本页对照 Jellyfin 服务端源码（`docs/jellyfin-10.8.12`）实现「媒体库管理」的完整能力，
+本页对照 Jellyfin 服务端源码（`upstream-reference/jellyfin/jellyfin-10.8.12`）实现「媒体库管理」的完整能力，
 请求构造与响应解析集中在 C++（`native/core/api/library_admin_api.*`），ArkTS 页面只做展示与表单状态。
 
 ## 覆盖的服务端端点

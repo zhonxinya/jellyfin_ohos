@@ -6,7 +6,7 @@
 音乐条目的专属差异见下文「[音乐条目](#音乐条目专辑--艺术家--曲目)」一节。
 
 请求构造与响应解析集中在 C++（`native/core/api/item_metadata_api.*`），ArkTS 页面只做展示与表单状态。
-本页对照 Jellyfin 服务端源码（`docs/jellyfin-10.8.12`）实现，下面每一条服务端语义都标了出处。
+本页对照 Jellyfin 服务端源码（`upstream-reference/jellyfin/jellyfin-10.8.12`）实现，下面每一条服务端语义都标了出处。
 
 ## 覆盖的服务端端点
 

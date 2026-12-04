@@ -52,7 +52,7 @@ repeatedly compared to another value yields different results.
 [WRN] ... Slow HTTP Response from .../Items?...&SortBy=Random ... with Status Code 400
 ```
 
-### 服务端源码（本仓库 `docs/jellyfin-10.8.12/`）
+### 服务端源码（仓外只读快照 `upstream-reference/jellyfin/jellyfin-10.8.12/`）
 
 `Emby.Server.Implementations/Sorting/RandomComparer.cs`：
 
@@ -159,7 +159,7 @@ GET /Users/<uid>/Items?Recursive=true&...&Limit=60&SortBy=SortName
    这时才确定要去读服务端日志 —— 空 body 的 400 基本意味着**服务端抛异常**而不是参数校验失败。
 2. **服务端日志是决定性证据**。`ArgumentException: ... IComparer ... inconsistent results`
    直接把范围从"客户端请求有问题"改成"服务端排序实现有问题"，一步到位。
-3. **本仓库里带着 Jellyfin 服务端源码**（`docs/jellyfin-10.8.12/`），
+3. **Jellyfin 服务端源码放在仓外只读快照**（`upstream-reference/jellyfin/jellyfin-10.8.12/`），
    拿到异常类型后可以直接读 `RandomComparer.cs` 与 `LibraryManager.Sort()` 确认调用链，
    不必靠猜或翻外网。
 4. **偶发问题要跑够次数**。8% 的命中率意味着 10 次里大概率一次都碰不到；

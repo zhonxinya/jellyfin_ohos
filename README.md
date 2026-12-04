@@ -50,6 +50,11 @@ native/
 scripts/         # 构建、单测、发布校验与设备脚本
 ```
 
+**上游参考源码不在仓内**：Jellyfin 服务端源码（10.8.12，2187 个文件/16M）2026-12-04 起放在
+`/vol3/1000/Public/Share/upstream-reference/jellyfin/jellyfin-10.8.12/`（仓外只读快照，
+不占项目工作区）；文档里的 `upstream-reference/jellyfin/…` 都以 `/vol3/1000/Public/Share/`
+为根相对书写，仓库内不放符号链。
+
 ## 当前能力
 
 - 服务器配置、登录会话（经 C++ NAPI）
