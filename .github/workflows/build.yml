@@ -110,6 +110,10 @@ jobs:
         uses: ./.github/actions/build-hap
         with:
           build-mode: debug
+          # 可用仓库变量覆盖自托管资产地址；为空时用 action 内置默认值
+          # （与 mybooks_ohos 共用同一份 toolchain-6.1.1.300 release 资产）。
+          tools-url: ${{ vars.HARMONY_TOOLS_URL }}
+          arkuix-sdk-url: ${{ vars.ARKUIX_SDK_URL }}
 
       # 编译校验顺带守住"软件自带 FFmpeg"这条线：HAP 里必须带着 FFmpeg 五个库，
       # 且 libjellyfin_native.so 的 DT_NEEDED 依赖闭包在包内完整。
