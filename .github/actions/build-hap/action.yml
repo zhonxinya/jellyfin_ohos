@@ -73,6 +73,11 @@ runs:
 
         chmod -R +x "$TOOLS_DIR/bin"
 
+        # hvigor wrapper 在 $HOME 查找 .npmrc；GitHub runner 默认没有该文件，
+        # 导致 @ohos 作用域包回落到 npmjs.org 报 404（存量环境缺陷）。
+        # 只需 registry 映射，public 包仍走默认源；不引入 token / 凭据。
+        printf '%s\n' '@ohos:registry=https://repo.harmonyos.com/npm/' >> "$HOME/.npmrc"
+
     # 仓库不保存任何签名材料，CI 固定使用无签名配置
     - name: Apply CI Build Profile
       shell: bash
@@ -80,6 +85,16 @@ runs:
         set -euo pipefail
         cp native/app/build-profile.ci.json5 native/app/build-profile.json5
         echo "已生成无签名 native/app/build-profile.json5"
+
+        # 本地 hvigor-config 是 DevEco 6.1.1 生成的 modelVersion 6.1.1；
+        # CI 工具链 6.1.0.816 只认 6.1.0，构建前换成 CI 专用配置（依赖版本不变）。
+        cp native/app/hvigor/hvigor-config.ci.json5 native/app/hvigor/hvigor-config.json5
+        echo "已生成 CI 用 native/app/hvigor/hvigor-config.json5（modelVersion 6.1.0）"
+
+        # hvigor 要求 hvigor-config 与 oh-package 的 modelVersion 一致；本地为 6.1.1，
+        # CI 侧随命令行工具链统一降到 6.1.0（oh-package 依赖清单与本地完全相同）。
+        cp native/app/oh-package.ci.json5 native/app/oh-package.json5
+        echo "已生成 CI 用 native/app/oh-package.json5（modelVersion 6.1.0）"
 
     - name: Install Dependencies
       shell: bash
