@@ -147,6 +147,13 @@ runs:
         cp native/app/build-profile.ci.json5 native/app/build-profile.json5
         echo "已生成无签名 native/app/build-profile.json5"
 
+        # native/app/entry/libs/armeabi-v7a 是 Android APK（TCL 电视）用的 FFmpeg 库，
+        # 随仓库提交；HAP 没有 32 位 ARM 的 libjellyfin_native.so，hvigor 仍会把该目录
+        # 打进 HAP，导致 verify_hap_ffmpeg.sh 按设计拒绝这个多余 ABI。CI 只构建 HAP，
+        # 故构建前移除——这不是「本地残留」，干净检出同样存在（见 README §FFmpeg）。
+        rm -rf native/app/entry/libs/armeabi-v7a
+        echo "已移除 HAP 用不到的 entry/libs/armeabi-v7a（Android APK 专用）"
+
     - name: Install Dependencies
       shell: bash
       working-directory: native/app
