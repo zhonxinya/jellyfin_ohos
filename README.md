@@ -38,6 +38,55 @@
 首次构建前请在 `native/app/build-profile.json5` 配置本地签名（`signingConfigs`），
 勿将证书与密码提交到仓库；模板见根目录 `build-profile.json5.template`。
 
+## Linux 侧构建（命令行工具链）
+
+上面的「快速开始」是 Windows / DevEco Studio 视角；Linux 下无需 DevEco，直接用鸿蒙
+命令行工具链（与 CI 同一套命令）。以下命令均在本机实跑通过，日志见
+`/vol3/1000/Public/Share/workspace/_review/jellyfin-docs/`。
+
+前置：
+
+- HarmonyOS Command Line Tools（本机实测 `6.1.1.300` / API 24；CI 用 `6.1.0.816`，
+  见 `.github/actions/build-hap/action.yml`）
+- `native/app/local.properties` 里设置 `hwsdk.dir=<命令行工具链>/sdk`（机器相关路径，
+  已被 `.gitignore` 排除）
+- `native/app/build-profile.json5`：无签名编译校验可直接复制 `native/app/build-profile.ci.json5`
+  （同样已 gitignore）；需安装到设备则按[签名](#签名)章节配置
+
+```bash
+# 加载工具链环境（source 后才有 hvigorw / ohpm；脚本路径按本机 SDK 位置替换）
+source /path/to/harmony-sdk-6.1.1/setenv.sh
+
+cd native/app
+ohpm install --all
+hvigorw assembleHap -p module=entry@default -p product=default -p buildMode=debug --no-daemon
+```
+
+产物：`native/app/entry/build/default/outputs/default/entry-default-unsigned.hap`。
+`buildMode` 可换 `release`；`product=phone` 为仅 arm64-v8a 的真机包，`default` 为双 ABI。
+无签名配置时产物无法安装，仅用于编译校验。
+
+C++ 核心单测为主机侧测试，Linux 下按 CI 的 `core-tests` 作业同款编译运行
+（每个测试源文件对应一组额外源文件，完整清单见 `.github/workflows/build.yml`）：
+
+```bash
+INC="-I native/core -I native/core/api -I native/feature/player -I native/third_party -I native/third_party/nlohmann"
+OUT=$(mktemp -d)
+g++ -std=c++17 -pthread $INC native/core/tests/test_url_util.cpp native/core/url_util.cpp -o "$OUT/test_url_util"
+"$OUT/test_url_util"
+```
+
+FFmpeg 门禁校验（发布/CI 都跑）：
+
+```bash
+LC_ALL=C bash scripts/verify_hap_ffmpeg.sh <hap 路径> arm64-v8a x86_64
+```
+
+> 两个本机实测坑：`LC_ALL=C` 不能省——中文 locale 下 `readelf -h` 输出「系统架构」
+> 而非 `Machine:`，脚本按英文解析会误报 ELF 机器字「未知」；若同工作区跑过 Android APK
+> 构建，HAP 里会多出 `libs/armeabi-v7a/`，该目录没有对应的 `libjellyfin_native.so`，
+> 门禁会因此失败，用干净检出重新构建即可（CI 本身是干净检出）。
+
 ## 工程结构
 
 ```text
