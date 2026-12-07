@@ -1,4 +1,6 @@
 // CI 专用：构建动作下载的命令行工具链为 6.1.0.816，仅支持 modelVersion 6.1.0；
 // 仓内 hvigor-config.json5 为本地 DevEco 6.1.1 生成（modelVersion 6.1.1）。
 // 由 .github/actions/build-hap/action.yml 在构建前覆盖，依赖版本与本地保持一致。
-{modelVersion:'6.1.0',dependencies:{'@ohos/hvigor-ohos-arkui-x-plugin':'4.24.1'}}
+// CI 只构建 HAP，不需要跨端插件；带上它会强制查找 arkui-x.dir / ARKUIX_SDK_HOME，
+// 而 runner 没有 ArkUI-X SDK。本地 DevEco 工程的插件依赖保持不变。
+{modelVersion:'6.1.0',dependencies:{}}

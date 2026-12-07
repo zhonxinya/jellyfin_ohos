@@ -92,7 +92,7 @@ runs:
         echo "已生成 CI 用 native/app/hvigor/hvigor-config.json5（modelVersion 6.1.0）"
 
         # hvigor 要求 hvigor-config 与 oh-package 的 modelVersion 一致；本地为 6.1.1，
-        # CI 侧随命令行工具链统一降到 6.1.0（依赖清单与本地完全相同）。
+        # CI 侧随命令行工具链统一降到 6.1.0（oh-package 依赖清单与本地完全相同）。
         cp native/app/oh-package.ci.json5 native/app/oh-package.json5
         echo "已生成 CI 用 native/app/oh-package.json5（modelVersion 6.1.0）"
 
