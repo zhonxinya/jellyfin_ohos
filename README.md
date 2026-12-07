@@ -82,10 +82,14 @@ FFmpeg 门禁校验（发布/CI 都跑）：
 LC_ALL=C bash scripts/verify_hap_ffmpeg.sh <hap 路径> arm64-v8a x86_64
 ```
 
-> 两个本机实测坑：`LC_ALL=C` 不能省——中文 locale 下 `readelf -h` 输出「系统架构」
-> 而非 `Machine:`，脚本按英文解析会误报 ELF 机器字「未知」；若同工作区跑过 Android APK
-> 构建，HAP 里会多出 `libs/armeabi-v7a/`，该目录没有对应的 `libjellyfin_native.so`，
-> 门禁会因此失败，用干净检出重新构建即可（CI 本身是干净检出）。
+> 两个实测坑：`LC_ALL=C` 不能省——中文 locale 下 `readelf -h` 输出「系统架构」
+> 而非 `Machine:`，脚本按英文解析会误报 ELF 机器字「未知」；
+> **`native/app/entry/libs/armeabi-v7a/` 是随仓库提交的 Android 侧 FFmpeg 库**（给
+> TCL 电视的 armeabi-v7a APK 用，见 `scripts/build_ffmpeg_android.sh`），但 HAP 没有
+> 32 位 ARM 的 `libjellyfin_native.so`，hvigor 会把这个目录一起打进 HAP，门禁按设计
+> 拒绝该多余 ABI。**干净检出同样会命中**（库是入库文件，不是构建残留），因此 CI 在
+> 构建前显式移除该目录；本机要跑门禁时同样先 `rm -rf native/app/entry/libs/armeabi-v7a`
+> 再构建，或直接以 CI 产物为准。
 
 ## 工程结构
 

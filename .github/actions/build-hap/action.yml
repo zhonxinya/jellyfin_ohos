@@ -1,5 +1,13 @@
 name: Build HarmonyOS HAP
-description: 准备鸿蒙命令行工具链与无签名工程配置，在 native/app 执行 hvigor 构建并输出 HAP 路径
+description: 准备鸿蒙命令行工具链与 ArkUI-X SDK，在 native/app 执行 hvigor 构建并输出 HAP 路径
+
+# 为什么不用公开镜像的 6.1.0.816：本工程 hvigorfile 直接 `import { AppTasksForArkUIX, HapTasks }
+# from '@ohos/hvigor-ohos-arkui-x-plugin'`，插件要求工程带 ArkUI-X SDK（arkui-x.dir）；
+# 而 hvigor-config / oh-package 的 modelVersion 是 6.1.1，6.1.0.816 的工具链只认 6.1.0
+# 且要一份华为云已下架的 ArkUI-X 6.1.0.28。因此与参考工程 mybooks_ohos 对齐：用自托管的
+# 6.1.1.300 工具链 + 6.1.1.111 ArkUI-X SDK（二者均为公开 release 资产，runner 免鉴权可拉）。
+# 历史：公开镜像路线在 #467 之前一直红（00303137 缺 npmrc → 00303028 modelVersion →
+# 00303207 缺 arkui-x.dir），逐层踩过，别再回退到那条路。
 
 inputs:
   build-mode:
@@ -7,9 +15,25 @@ inputs:
     required: false
     default: debug
   tools-version:
-    description: 鸿蒙命令行工具链版本（对应 commandline-tools-linux-x64 发布包）
+    description: 鸿蒙命令行工具链版本（须与工程 modelVersion 配套：6.1.1.x）
     required: false
-    default: '6.1.0.816'
+    default: '6.1.1.300'
+  tools-url:
+    description: 命令行工具链 zip 完整地址（留空用本仓默认的自托管地址；可传 vars.HARMONY_TOOLS_URL 覆盖）
+    required: false
+    default: ''
+  arkuix-sdk-version:
+    description: ArkUI-X SDK 版本
+    required: false
+    default: '6.1.1.111'
+  arkuix-sdk-url:
+    description: ArkUI-X SDK zip 完整地址（留空用华为云官方镜像；可传 vars.ARKUIX_SDK_URL 覆盖）
+    required: false
+    default: ''
+  arkuix-sdk-sha256:
+    description: ArkUI-X SDK zip 的 SHA256（官方镜像与自托管包同一份字节）
+    required: false
+    default: 'eddddab0e8a8da99079035d2fe2e07c01351d795477671e7d99ec8a67e674857'
   product:
     description: 产品/目标名（对应 build-profile 里的 product 与 entry 的 target）
     required: false
@@ -31,7 +55,7 @@ runs:
       with:
         node-version: '22'
 
-    # 工具链约 2GB，缓存命中可省去大量下载时间
+    # 工具链约 2GB：缓存命中可省掉整段下载（首次 cold run 约 3-5 分钟）
     - name: Cache Command Line Tools
       id: cache-tools
       uses: actions/cache@v6
@@ -45,33 +69,75 @@ runs:
       run: |
         set -euo pipefail
         VER="${{ inputs.tools-version }}"
-        URL="https://github.com/Okysu/harmony-auto-build/releases/download/commandline-tools-linux-x64-${VER}/commandline-tools-linux-x64-${VER}.zip"
+        URL="${{ inputs.tools-url }}"
+        if [ -z "$URL" ]; then
+          # 与 mybooks_ohos 共用同一份自托管资产（同 owner 公开 release，跨仓可直接拉）
+          URL="https://github.com/zhonxinya/mybooks_ohos/releases/download/toolchain-${VER}/commandline-tools-linux-x64-${VER}.zip"
+        fi
         echo "下载鸿蒙命令行工具链: $URL"
         curl -fL --retry 3 --retry-delay 5 -o tools.zip "$URL"
-        unzip -q tools.zip
+        # 同一次 job 内重复进入（或缓存半解压）时避免 unzip 交互式覆盖询问
+        if [ -d command-line-tools/bin ]; then
+          echo "工具链目录已存在，跳过解压"
+        else
+          unzip -oq tools.zip
+        fi
         rm -f tools.zip
 
+    - name: Cache ArkUI-X SDK
+      id: cache-arkuix
+      uses: actions/cache@v6
+      with:
+        path: ./arkui-x-sdk
+        key: ${{ runner.os }}-arkuix-${{ inputs.arkuix-sdk-version }}
+
+    # SDK 落地与环境配置放在同一 shell 进程内（实测跨步骤偶发看不到刚下载的目录）
     - name: Setup Build Environment
       shell: bash
       run: |
         set -euo pipefail
         TOOLS_DIR="$(pwd)/command-line-tools"
+        ARKUIX_DIR="$(pwd)/arkui-x-sdk"
 
-        # hvigor 通过 native/app/local.properties 的 hwsdk.dir 定位 SDK
-        # （该文件含机器相关路径，已被 .gitignore 排除，不入库）
+        if [ "${{ steps.cache-arkuix.outputs.cache-hit }}" != "true" ] && [ ! -d "$ARKUIX_DIR/24/arkui-x" ]; then
+          VER="${{ inputs.arkuix-sdk-version }}"
+          URL="${{ inputs.arkuix-sdk-url }}"
+          if [ -z "$URL" ]; then
+            URL="https://repo.huaweicloud.com/arkui-crossplatform/sdk/${VER}/linux/arkui-x-linux-x64-${VER}-Release.zip"
+          fi
+          echo "下载 ArkUI-X SDK: $URL"
+          curl -fL --retry 3 --retry-delay 5 -o arkuix.zip "$URL"
+          echo "${{ inputs.arkuix-sdk-sha256 }}  arkuix.zip" | sha256sum -c -
+
+          # 目录名必须是纯数字（= arkui-x.json 的 apiVersion，本例 24）
+          rm -rf arkuix_tmp
+          mkdir -p arkuix_tmp "$ARKUIX_DIR/24"
+          unzip -q arkuix.zip -d arkuix_tmp
+          rm -rf "$ARKUIX_DIR/24/arkui-x"
+          mv arkuix_tmp/arkui-x "$ARKUIX_DIR/24/arkui-x"
+          rm -rf arkuix_tmp arkuix.zip
+        fi
+        echo "ArkUI-X SDK 落地检查："
+        ls "$ARKUIX_DIR/24/arkui-x" | head -3
+
+        # hvigor 通过 local.properties 定位两套 SDK（该文件含机器相关路径，已被 .gitignore 排除）
         echo "hwsdk.dir=$TOOLS_DIR/sdk" > native/app/local.properties
+        echo "arkui-x.dir=$ARKUIX_DIR" >> native/app/local.properties
 
         echo "$TOOLS_DIR/bin" >> "$GITHUB_PATH"
         echo "OHPM_HOME=$TOOLS_DIR/ohpm" >> "$GITHUB_ENV"
         echo "HOS_SDK_HOME=$TOOLS_DIR/sdk" >> "$GITHUB_ENV"
         echo "DEVECO_SDK_HOME=$TOOLS_DIR/sdk" >> "$GITHUB_ENV"
 
-        # 工具链自带 JDK（如有）
         if [ -d "$TOOLS_DIR/jbr" ]; then
           echo "JAVA_HOME=$TOOLS_DIR/jbr" >> "$GITHUB_ENV"
         fi
 
         chmod -R +x "$TOOLS_DIR/bin"
+
+        # hvigor wrapper 在 $HOME 查 .npmrc；GitHub runner 默认没有该文件，
+        # 缺它会让 @ohos 作用域包回落 npmjs.org 报 404（实测过的存量坑）。
+        printf '%s\n' '@ohos:registry=https://repo.harmonyos.com/npm/' >> "$HOME/.npmrc"
 
     # 仓库不保存任何签名材料，CI 固定使用无签名配置
     - name: Apply CI Build Profile
@@ -80,6 +146,13 @@ runs:
         set -euo pipefail
         cp native/app/build-profile.ci.json5 native/app/build-profile.json5
         echo "已生成无签名 native/app/build-profile.json5"
+
+        # native/app/entry/libs/armeabi-v7a 是 Android APK（TCL 电视）用的 FFmpeg 库，
+        # 随仓库提交；HAP 没有 32 位 ARM 的 libjellyfin_native.so，hvigor 仍会把该目录
+        # 打进 HAP，导致 verify_hap_ffmpeg.sh 按设计拒绝这个多余 ABI。CI 只构建 HAP，
+        # 故构建前移除——这不是「本地残留」，干净检出同样存在（见 README §FFmpeg）。
+        rm -rf native/app/entry/libs/armeabi-v7a
+        echo "已移除 HAP 用不到的 entry/libs/armeabi-v7a（Android APK 专用）"
 
     - name: Install Dependencies
       shell: bash
