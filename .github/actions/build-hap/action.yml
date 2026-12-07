@@ -73,6 +73,11 @@ runs:
 
         chmod -R +x "$TOOLS_DIR/bin"
 
+        # hvigor wrapper 在 $HOME 查找 .npmrc；GitHub runner 默认没有该文件，
+        # 导致 @ohos 作用域包回落到 npmjs.org 报 404（存量环境缺陷）。
+        # 只需 registry 映射，public 包仍走默认源；不引入 token / 凭据。
+        printf '%s\n' '@ohos:registry=https://repo.harmonyos.com/npm/' >> "$HOME/.npmrc"
+
     # 仓库不保存任何签名材料，CI 固定使用无签名配置
     - name: Apply CI Build Profile
       shell: bash
