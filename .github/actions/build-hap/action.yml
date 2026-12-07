@@ -86,6 +86,11 @@ runs:
         cp native/app/build-profile.ci.json5 native/app/build-profile.json5
         echo "已生成无签名 native/app/build-profile.json5"
 
+        # 本地 hvigor-config 是 DevEco 6.1.1 生成的 modelVersion 6.1.1；
+        # CI 工具链 6.1.0.816 只认 6.1.0，构建前换成 CI 专用配置（依赖版本不变）。
+        cp native/app/hvigor/hvigor-config.ci.json5 native/app/hvigor/hvigor-config.json5
+        echo "已生成 CI 用 native/app/hvigor/hvigor-config.json5（modelVersion 6.1.0）"
+
     - name: Install Dependencies
       shell: bash
       working-directory: native/app

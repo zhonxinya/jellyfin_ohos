@@ -1,0 +1,4 @@
+// CI 专用：构建动作下载的命令行工具链为 6.1.0.816，仅支持 modelVersion 6.1.0；
+// 仓内 hvigor-config.json5 为本地 DevEco 6.1.1 生成（modelVersion 6.1.1）。
+// 由 .github/actions/build-hap/action.yml 在构建前覆盖，依赖版本与本地保持一致。
+{modelVersion:'6.1.0',dependencies:{'@ohos/hvigor-ohos-arkui-x-plugin':'4.24.1'}}
